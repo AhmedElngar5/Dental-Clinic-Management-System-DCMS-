@@ -1,0 +1,209 @@
+using DentalClinic.Application.Common;
+using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Entities;
+using DentalClinic.Domain.Exceptions;
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+
+namespace DentalClinic.Application.Features.Prescriptions;
+
+public sealed record PrescriptionItemDto(
+    int Id,
+    string MedicationName,
+    string Dosage,
+    string Frequency,
+    int DurationDays,
+    string? Quantity,
+    string? Instructions);
+
+public sealed record PrescriptionDto(
+    int Id,
+    string PrescriptionNumber,
+    int PatientId,
+    string PatientName,
+    int DoctorId,
+    string DoctorName,
+    string DoctorSpecialization,
+    int? MedicalRecordId,
+    int? AppointmentId,
+    DateTime IssuedAtUtc,
+    string? Notes,
+    IReadOnlyList<PrescriptionItemDto> Items);
+
+public sealed record PrescriptionItemInput(
+    string MedicationName,
+    string Dosage,
+    string Frequency,
+    int DurationDays,
+    string? Quantity,
+    string? Instructions);
+
+public sealed record CreatePrescriptionRequest(
+    int PatientId,
+    int? MedicalRecordId,
+    int? AppointmentId,
+    string? Notes,
+    IReadOnlyList<PrescriptionItemInput> Items);
+
+public sealed class CreatePrescriptionValidator : AbstractValidator<CreatePrescriptionRequest>
+{
+    public CreatePrescriptionValidator()
+    {
+        RuleFor(x => x.PatientId).GreaterThan(0);
+        RuleFor(x => x.Items).NotEmpty().WithMessage("At least one medication item is required.");
+        RuleForEach(x => x.Items).ChildRules(i =>
+        {
+            i.RuleFor(m => m.MedicationName).NotEmpty().MaximumLength(150);
+            i.RuleFor(m => m.Dosage).NotEmpty().MaximumLength(80);
+            i.RuleFor(m => m.Frequency).NotEmpty().MaximumLength(100);
+            i.RuleFor(m => m.DurationDays).GreaterThan(0).LessThanOrEqualTo(365);
+        });
+    }
+}
+
+public interface IPrescriptionService
+{
+    Task<PagedResult<PrescriptionDto>> ListAsync(PagedQuery query, int? patientId, CancellationToken ct = default);
+    Task<IReadOnlyList<PrescriptionDto>> GetByPatientAsync(int patientId, CancellationToken ct = default);
+    Task<PrescriptionDto> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<PrescriptionDto> CreateAsync(CreatePrescriptionRequest request, CancellationToken ct = default);
+}
+
+public class PrescriptionService : IPrescriptionService
+{
+    private readonly IApplicationDbContext _db;
+    private readonly ICurrentUserService _currentUser;
+    private readonly IDateTimeProvider _dateTime;
+    private readonly IAuditService _audit;
+    private readonly IValidator<CreatePrescriptionRequest> _validator;
+
+    public PrescriptionService(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        IDateTimeProvider dateTime,
+        IAuditService audit,
+        IValidator<CreatePrescriptionRequest> validator)
+    {
+        _db = db;
+        _currentUser = currentUser;
+        _dateTime = dateTime;
+        _audit = audit;
+        _validator = validator;
+    }
+
+    public async Task<PagedResult<PrescriptionDto>> ListAsync(PagedQuery query, int? patientId, CancellationToken ct = default)
+    {
+        var q = _db.Prescriptions.AsNoTracking()
+            .Include(p => p.Patient)
+            .Include(p => p.Doctor)
+            .Include(p => p.Items)
+            .AsQueryable();
+
+        if (patientId.HasValue) q = q.Where(p => p.PatientId == patientId.Value);
+
+        var paged = await q.OrderByDescending(p => p.IssuedAtUtc)
+            .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+
+        return new PagedResult<PrescriptionDto>(
+            paged.Items.Select(MapDto).ToList(),
+            paged.PageNumber,
+            paged.PageSize,
+            paged.TotalCount,
+            paged.TotalPages);
+    }
+
+    public async Task<IReadOnlyList<PrescriptionDto>> GetByPatientAsync(int patientId, CancellationToken ct = default)
+    {
+        if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
+            throw new NotFoundException(nameof(Patient), patientId);
+
+        var items = await _db.Prescriptions.AsNoTracking()
+            .Where(p => p.PatientId == patientId)
+            .Include(p => p.Patient)
+            .Include(p => p.Doctor)
+            .Include(p => p.Items)
+            .OrderByDescending(p => p.IssuedAtUtc)
+            .ToListAsync(ct);
+
+        return items.Select(MapDto).ToList();
+    }
+
+    public async Task<PrescriptionDto> GetByIdAsync(int id, CancellationToken ct = default)
+    {
+        var p = await _db.Prescriptions.AsNoTracking()
+            .Include(x => x.Patient)
+            .Include(x => x.Doctor)
+            .Include(x => x.Items)
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
+            ?? throw new NotFoundException(nameof(Prescription), id);
+
+        return MapDto(p);
+    }
+
+    public async Task<PrescriptionDto> CreateAsync(CreatePrescriptionRequest request, CancellationToken ct = default)
+    {
+        await _validator.EnsureValidAsync(request, ct);
+        var doctorId = _currentUser.DoctorId
+            ?? throw new ForbiddenException("Only authenticated Doctors may issue prescriptions.");
+
+        if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId, ct))
+            throw new NotFoundException(nameof(Patient), request.PatientId);
+
+        if (request.MedicalRecordId.HasValue &&
+            !await _db.MedicalRecords.AnyAsync(m => m.Id == request.MedicalRecordId.Value && m.PatientId == request.PatientId, ct))
+            throw new NotFoundException(nameof(MedicalRecord), request.MedicalRecordId.Value);
+
+        if (request.AppointmentId.HasValue &&
+            !await _db.Appointments.AnyAsync(a => a.Id == request.AppointmentId.Value && a.PatientId == request.PatientId, ct))
+            throw new NotFoundException(nameof(Appointment), request.AppointmentId.Value);
+
+        var now = _dateTime.UtcNow;
+        var nextNum = (await _db.Prescriptions.MaxAsync(p => (int?)p.Id, ct) ?? 0) + 1;
+
+        var rx = new Prescription
+        {
+            PrescriptionNumber = $"RX-{now:yyyy}-{nextNum:D4}",
+            PatientId = request.PatientId,
+            DoctorId = doctorId,
+            MedicalRecordId = request.MedicalRecordId,
+            AppointmentId = request.AppointmentId,
+            IssuedAtUtc = now,
+            Notes = request.Notes?.Trim()
+        };
+
+        foreach (var item in request.Items)
+        {
+            rx.Items.Add(new PrescriptionItem
+            {
+                MedicationName = item.MedicationName.Trim(),
+                Dosage = item.Dosage.Trim(),
+                Frequency = item.Frequency.Trim(),
+                DurationDays = item.DurationDays,
+                Quantity = item.Quantity?.Trim(),
+                Instructions = item.Instructions?.Trim()
+            });
+        }
+
+        _db.Prescriptions.Add(rx);
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.LogAsync("PrescriptionIssued", nameof(Prescription), rx.Id.ToString(), null, new { rx.PrescriptionNumber, request.PatientId }, ct: ct);
+        return await GetByIdAsync(rx.Id, ct);
+    }
+
+    private static PrescriptionDto MapDto(Prescription p) =>
+        new(
+            p.Id,
+            p.PrescriptionNumber,
+            p.PatientId,
+            p.Patient.FullName,
+            p.DoctorId,
+            p.Doctor.FullName,
+            p.Doctor.Specialization,
+            p.MedicalRecordId,
+            p.AppointmentId,
+            p.IssuedAtUtc,
+            p.Notes,
+            p.Items.Select(i => new PrescriptionItemDto(
+                i.Id, i.MedicationName, i.Dosage, i.Frequency, i.DurationDays, i.Quantity, i.Instructions)).ToList());
+}

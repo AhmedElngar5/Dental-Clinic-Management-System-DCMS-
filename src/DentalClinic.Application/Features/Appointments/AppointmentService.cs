@@ -1,0 +1,433 @@
+using DentalClinic.Application.Common;
+using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Constants;
+using DentalClinic.Domain.Entities;
+using DentalClinic.Domain.Enums;
+using DentalClinic.Domain.Exceptions;
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+
+namespace DentalClinic.Application.Features.Appointments;
+
+public sealed record AppointmentDto(
+    int Id,
+    int PatientId,
+    string PatientCode,
+    string PatientName,
+    string PatientPhone,
+    bool PatientHasMedicalAlerts,
+    int DoctorId,
+    string DoctorName,
+    string DoctorColorHex,
+    int? OperatoryId,
+    string? OperatoryName,
+    int? TreatmentItemId,
+    DateTime StartAtUtc,
+    DateTime EndAtUtc,
+    int DurationMinutes,
+    AppointmentStatus Status,
+    string VisitType,
+    string? Notes,
+    string? CancellationReason,
+    DateTime? CheckedInAtUtc,
+    DateTime? CompletedAtUtc,
+    byte[] RowVersion,
+    DateTime CreatedAtUtc);
+
+public sealed record CreateAppointmentRequest(
+    int PatientId,
+    int DoctorId,
+    int? OperatoryId,
+    int? TreatmentItemId,
+    DateTime StartAtUtc,
+    int DurationMinutes,
+    string VisitType,
+    string? Notes);
+
+public sealed record UpdateAppointmentRequest(
+    int DoctorId,
+    int? OperatoryId,
+    DateTime StartAtUtc,
+    int DurationMinutes,
+    string VisitType,
+    string? Notes,
+    byte[]? RowVersion);
+
+public sealed record UpdateAppointmentStatusRequest(
+    AppointmentStatus NewStatus,
+    string? CancellationReason);
+
+public sealed class CreateAppointmentRequestValidator : AbstractValidator<CreateAppointmentRequest>
+{
+    public CreateAppointmentRequestValidator()
+    {
+        RuleFor(x => x.PatientId).GreaterThan(0);
+        RuleFor(x => x.DoctorId).GreaterThan(0);
+        RuleFor(x => x.DurationMinutes).InclusiveBetween(10, 480)
+            .Must(d => d % 5 == 0).WithMessage("Duration must be a multiple of 5 minutes.");
+        RuleFor(x => x.VisitType).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.Notes).MaximumLength(500);
+    }
+}
+
+public sealed class UpdateAppointmentRequestValidator : AbstractValidator<UpdateAppointmentRequest>
+{
+    public UpdateAppointmentRequestValidator()
+    {
+        RuleFor(x => x.DoctorId).GreaterThan(0);
+        RuleFor(x => x.DurationMinutes).InclusiveBetween(10, 480)
+            .Must(d => d % 5 == 0).WithMessage("Duration must be a multiple of 5 minutes.");
+        RuleFor(x => x.VisitType).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.Notes).MaximumLength(500);
+    }
+}
+
+public interface IAppointmentService
+{
+    Task<PagedResult<AppointmentDto>> ListAsync(
+        PagedQuery query,
+        DateTime? fromUtc,
+        DateTime? toUtc,
+        int? doctorId,
+        int? patientId,
+        int? operatoryId,
+        AppointmentStatus? status,
+        CancellationToken ct = default);
+
+    Task<AppointmentDto> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<AppointmentDto> CreateAsync(CreateAppointmentRequest request, CancellationToken ct = default);
+    Task<AppointmentDto> UpdateAsync(int id, UpdateAppointmentRequest request, CancellationToken ct = default);
+    Task<AppointmentDto> TransitionStatusAsync(int id, UpdateAppointmentStatusRequest request, CancellationToken ct = default);
+}
+
+public class AppointmentService : IAppointmentService
+{
+    private readonly IApplicationDbContext _db;
+    private readonly ICurrentUserService _currentUser;
+    private readonly IDateTimeProvider _dateTime;
+    private readonly IAuditService _audit;
+    private readonly IValidator<CreateAppointmentRequest> _createValidator;
+    private readonly IValidator<UpdateAppointmentRequest> _updateValidator;
+
+    public AppointmentService(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        IDateTimeProvider dateTime,
+        IAuditService audit,
+        IValidator<CreateAppointmentRequest> createValidator,
+        IValidator<UpdateAppointmentRequest> updateValidator)
+    {
+        _db = db;
+        _currentUser = currentUser;
+        _dateTime = dateTime;
+        _audit = audit;
+        _createValidator = createValidator;
+        _updateValidator = updateValidator;
+    }
+
+    public async Task<PagedResult<AppointmentDto>> ListAsync(
+        PagedQuery query,
+        DateTime? fromUtc,
+        DateTime? toUtc,
+        int? doctorId,
+        int? patientId,
+        int? operatoryId,
+        AppointmentStatus? status,
+        CancellationToken ct = default)
+    {
+        var q = _db.Appointments.AsNoTracking();
+
+        if (fromUtc.HasValue) q = q.Where(a => a.EndAtUtc >= fromUtc.Value);
+        if (toUtc.HasValue) q = q.Where(a => a.StartAtUtc <= toUtc.Value);
+        if (doctorId.HasValue) q = q.Where(a => a.DoctorId == doctorId.Value);
+        if (patientId.HasValue) q = q.Where(a => a.PatientId == patientId.Value);
+        if (operatoryId.HasValue) q = q.Where(a => a.OperatoryId == operatoryId.Value);
+        if (status.HasValue) q = q.Where(a => a.Status == status.Value);
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var s = query.Search.Trim().ToLower();
+            q = q.Where(a =>
+                (a.Patient.FirstName + " " + a.Patient.LastName).ToLower().Contains(s) ||
+                a.Patient.PatientCode.ToLower().Contains(s) ||
+                a.Doctor.FullName.ToLower().Contains(s) ||
+                a.VisitType.ToLower().Contains(s));
+        }
+
+        bool isClinicalOrFrontDesk =
+            _currentUser.IsInRole(ClinicRoles.Admin) ||
+            _currentUser.IsInRole(ClinicRoles.Doctor) ||
+            _currentUser.IsInRole(ClinicRoles.Receptionist);
+
+        var ordered = query.SortDescending
+            ? q.OrderByDescending(a => a.StartAtUtc)
+            : q.OrderBy(a => a.StartAtUtc);
+
+        return await ordered
+            .Select(a => new AppointmentDto(
+                a.Id,
+                a.PatientId,
+                a.Patient.PatientCode,
+                a.Patient.FirstName + " " + a.Patient.LastName,
+                a.Patient.Phone,
+                isClinicalOrFrontDesk && ((a.Patient.Allergies != null && a.Patient.Allergies != "") || (a.Patient.ChronicConditions != null && a.Patient.ChronicConditions != "")),
+                a.DoctorId,
+                a.Doctor.FullName,
+                a.Doctor.ColorHex,
+                a.OperatoryId,
+                a.Operatory != null ? a.Operatory.Name : null,
+                a.TreatmentItemId,
+                a.StartAtUtc,
+                a.EndAtUtc,
+                a.DurationMinutes,
+                a.Status,
+                a.VisitType,
+                a.Notes,
+                a.CancellationReason,
+                a.CheckedInAtUtc,
+                a.CompletedAtUtc,
+                a.RowVersion,
+                a.CreatedAtUtc))
+            .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+    }
+
+    public async Task<AppointmentDto> GetByIdAsync(int id, CancellationToken ct = default)
+    {
+        bool isClinicalOrFrontDesk =
+            _currentUser.IsInRole(ClinicRoles.Admin) ||
+            _currentUser.IsInRole(ClinicRoles.Doctor) ||
+            _currentUser.IsInRole(ClinicRoles.Receptionist);
+
+        return await _db.Appointments.AsNoTracking()
+            .Where(a => a.Id == id)
+            .Select(a => new AppointmentDto(
+                a.Id,
+                a.PatientId,
+                a.Patient.PatientCode,
+                a.Patient.FirstName + " " + a.Patient.LastName,
+                a.Patient.Phone,
+                isClinicalOrFrontDesk && ((a.Patient.Allergies != null && a.Patient.Allergies != "") || (a.Patient.ChronicConditions != null && a.Patient.ChronicConditions != "")),
+                a.DoctorId,
+                a.Doctor.FullName,
+                a.Doctor.ColorHex,
+                a.OperatoryId,
+                a.Operatory != null ? a.Operatory.Name : null,
+                a.TreatmentItemId,
+                a.StartAtUtc,
+                a.EndAtUtc,
+                a.DurationMinutes,
+                a.Status,
+                a.VisitType,
+                a.Notes,
+                a.CancellationReason,
+                a.CheckedInAtUtc,
+                a.CompletedAtUtc,
+                a.RowVersion,
+                a.CreatedAtUtc))
+            .FirstOrDefaultAsync(ct) ?? throw new NotFoundException(nameof(Appointment), id);
+    }
+
+    public async Task<AppointmentDto> CreateAsync(CreateAppointmentRequest request, CancellationToken ct = default)
+    {
+        await _createValidator.EnsureValidAsync(request, ct);
+
+        var startUtc = DateTime.SpecifyKind(request.StartAtUtc, DateTimeKind.Utc);
+        var endUtc = startUtc.AddMinutes(request.DurationMinutes);
+
+        if (startUtc < _dateTime.UtcNow.AddMinutes(-5))
+            throw new ValidationAppException("startAtUtc", "Appointments cannot be booked in the past.");
+
+        var patientActive = await _db.Patients.AnyAsync(p => p.Id == request.PatientId && p.IsActive, ct);
+        if (!patientActive)
+            throw new NotFoundException("Active Patient", request.PatientId);
+
+        if (request.TreatmentItemId.HasValue)
+        {
+            var validItem = await _db.TreatmentItems
+                .AnyAsync(ti => ti.Id == request.TreatmentItemId.Value && ti.TreatmentPlan.PatientId == request.PatientId && ti.Status != TreatmentItemStatus.Cancelled, ct);
+            if (!validItem)
+                throw new ValidationAppException("treatmentItemId", "Specified treatment item does not belong to this patient or is cancelled.");
+        }
+
+        var createdId = await _db.ExecuteInTransactionAsync(async innerCt =>
+        {
+            await _db.AcquireBookingLockAsync(request.DoctorId, request.OperatoryId, innerCt);
+            await ValidateDoctorScheduleAndConflictsAsync(request.DoctorId, request.OperatoryId, startUtc, endUtc, excludeAppointmentId: null, innerCt);
+
+            var entity = new Appointment
+            {
+                PatientId = request.PatientId,
+                DoctorId = request.DoctorId,
+                OperatoryId = request.OperatoryId,
+                TreatmentItemId = request.TreatmentItemId,
+                StartAtUtc = startUtc,
+                EndAtUtc = endUtc,
+                DurationMinutes = request.DurationMinutes,
+                Status = AppointmentStatus.Scheduled,
+                VisitType = request.VisitType.Trim(),
+                Notes = request.Notes?.Trim(),
+                CreatedByUserId = _currentUser.UserIdRequired
+            };
+
+            _db.Appointments.Add(entity);
+            await _db.SaveChangesAsync(innerCt);
+            return entity.Id;
+        }, ct);
+
+        await _audit.LogAsync("AppointmentCreated", nameof(Appointment), createdId.ToString(), null, new { request.PatientId, request.DoctorId, startUtc, request.DurationMinutes }, ct: ct);
+        return await GetByIdAsync(createdId, ct);
+    }
+
+    public async Task<AppointmentDto> UpdateAsync(int id, UpdateAppointmentRequest request, CancellationToken ct = default)
+    {
+        await _updateValidator.EnsureValidAsync(request, ct);
+
+        var startUtc = DateTime.SpecifyKind(request.StartAtUtc, DateTimeKind.Utc);
+        var endUtc = startUtc.AddMinutes(request.DurationMinutes);
+
+        await _db.ExecuteInTransactionAsync(async innerCt =>
+        {
+            var existing = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == id, innerCt)
+                ?? throw new NotFoundException(nameof(Appointment), id);
+
+            if (existing.IsTerminal)
+                throw new ConflictException($"Appointment #{id} is in terminal status '{existing.Status}' and cannot be rescheduled.");
+
+            if (request.RowVersion is { Length: > 0 } && !existing.RowVersion.SequenceEqual(request.RowVersion))
+                throw new ConflictException("Appointment was modified by another user. Please refresh.");
+
+            await _db.AcquireBookingLockAsync(request.DoctorId, request.OperatoryId, innerCt);
+            await ValidateDoctorScheduleAndConflictsAsync(request.DoctorId, request.OperatoryId, startUtc, endUtc, excludeAppointmentId: id, innerCt);
+
+            existing.DoctorId = request.DoctorId;
+            existing.OperatoryId = request.OperatoryId;
+            existing.StartAtUtc = startUtc;
+            existing.EndAtUtc = endUtc;
+            existing.DurationMinutes = request.DurationMinutes;
+            existing.VisitType = request.VisitType.Trim();
+            existing.Notes = request.Notes?.Trim();
+
+            try
+            {
+                await _db.SaveChangesAsync(innerCt);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ConflictException("Appointment was concurrently modified. Please refresh and retry.");
+            }
+            return true;
+        }, ct);
+
+        await _audit.LogAsync("AppointmentRescheduled", nameof(Appointment), id.ToString(), null, new { request.DoctorId, startUtc, request.DurationMinutes }, ct: ct);
+        return await GetByIdAsync(id, ct);
+    }
+
+    public async Task<AppointmentDto> TransitionStatusAsync(int id, UpdateAppointmentStatusRequest request, CancellationToken ct = default)
+    {
+        var appt = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == id, ct)
+            ?? throw new NotFoundException(nameof(Appointment), id);
+
+        if (!_currentUser.IsInRole(ClinicRoles.Admin))
+        {
+            bool isDoctor = _currentUser.IsInRole(ClinicRoles.Doctor);
+            bool isReceptionist = _currentUser.IsInRole(ClinicRoles.Receptionist);
+
+            if (isDoctor && !isReceptionist)
+            {
+                if (_currentUser.DoctorId != appt.DoctorId)
+                    throw new ForbiddenException("Doctors can only update status for their own appointments.");
+
+                if (request.NewStatus is not (AppointmentStatus.Completed or AppointmentStatus.NoShow))
+                    throw new ForbiddenException("Doctors may only transition assigned appointments to Completed or NoShow.");
+            }
+            else if (isReceptionist && !isDoctor)
+            {
+                if (request.NewStatus == AppointmentStatus.Completed)
+                    throw new ForbiddenException("Only the treating Doctor or Admin can mark an appointment Completed.");
+            }
+        }
+
+        var prevStatus = appt.Status;
+        appt.TransitionTo(request.NewStatus, request.CancellationReason, _dateTime.UtcNow);
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.LogAsync("AppointmentStatusChanged", nameof(Appointment), id.ToString(), new { status = prevStatus }, new { status = appt.Status }, ct: ct);
+        return await GetByIdAsync(id, ct);
+    }
+
+    private async Task ValidateDoctorScheduleAndConflictsAsync(
+        int doctorId,
+        int? operatoryId,
+        DateTime startUtc,
+        DateTime endUtc,
+        int? excludeAppointmentId,
+        CancellationToken ct)
+    {
+        var doctor = await _db.Doctors.AsNoTracking()
+            .Include(d => d.Schedules)
+            .FirstOrDefaultAsync(d => d.Id == doctorId && d.IsActive, ct)
+            ?? throw new NotFoundException("Active Doctor", doctorId);
+
+        if (operatoryId.HasValue)
+        {
+            var opExists = await _db.Operatories.AnyAsync(o => o.Id == operatoryId.Value && o.IsActive, ct);
+            if (!opExists)
+                throw new NotFoundException("Active Operatory", operatoryId.Value);
+        }
+
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstAsync(ct);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+
+        var startLocal = TimeZoneInfo.ConvertTimeFromUtc(startUtc, tz);
+        var endLocal = TimeZoneInfo.ConvertTimeFromUtc(endUtc, tz);
+
+        if (startLocal.Date != endLocal.Date)
+            throw new ValidationAppException("startAtUtc", "Appointment cannot span across midnight in clinic local time.");
+
+        var startTime = TimeOnly.FromDateTime(startLocal);
+        var endTime = TimeOnly.FromDateTime(endLocal);
+
+        var coversSchedule = doctor.Schedules.Any(s =>
+            s.IsActive &&
+            s.DayOfWeek == startLocal.DayOfWeek &&
+            s.StartTime <= startTime &&
+            s.EndTime >= endTime);
+
+        if (!coversSchedule)
+            throw new DomainException($"Doctor '{doctor.FullName}' is not scheduled to work on {startLocal.DayOfWeek} between {startTime:HH:mm} and {endTime:HH:mm}.");
+
+        var hasTimeOff = await _db.DoctorTimeOffs.AnyAsync(t =>
+            t.DoctorId == doctorId &&
+            t.IsApproved &&
+            t.StartAtUtc < endUtc &&
+            t.EndAtUtc > startUtc, ct);
+
+        if (hasTimeOff)
+            throw new ConflictException($"Doctor '{doctor.FullName}' has approved time-off during the requested time slot.");
+
+        var doctorConflict = await _db.Appointments.AnyAsync(a =>
+            a.DoctorId == doctorId &&
+            (!excludeAppointmentId.HasValue || a.Id != excludeAppointmentId.Value) &&
+            a.Status != AppointmentStatus.Cancelled &&
+            a.Status != AppointmentStatus.NoShow &&
+            a.StartAtUtc < endUtc &&
+            a.EndAtUtc > startUtc, ct);
+
+        if (doctorConflict)
+            throw new ConflictException($"Doctor '{doctor.FullName}' already has an overlapping appointment during this time window.");
+
+        if (operatoryId.HasValue)
+        {
+            var operatoryConflict = await _db.Appointments.AnyAsync(a =>
+                a.OperatoryId == operatoryId.Value &&
+                (!excludeAppointmentId.HasValue || a.Id != excludeAppointmentId.Value) &&
+                a.Status != AppointmentStatus.Cancelled &&
+                a.Status != AppointmentStatus.NoShow &&
+                a.StartAtUtc < endUtc &&
+                a.EndAtUtc > startUtc, ct);
+
+            if (operatoryConflict)
+                throw new ConflictException("The selected dental chair/operatory is already reserved during this time window.");
+        }
+    }
+}

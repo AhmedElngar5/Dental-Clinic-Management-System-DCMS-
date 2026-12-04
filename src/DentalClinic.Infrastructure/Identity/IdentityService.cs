@@ -1,0 +1,287 @@
+using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Constants;
+using DentalClinic.Domain.Exceptions;
+using DentalClinic.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace DentalClinic.Infrastructure.Identity;
+
+public class IdentityService : IIdentityService
+{
+    private readonly UserManager<ApplicationUser> _userManager;
+    private readonly RoleManager<ApplicationRole> _roleManager;
+    private readonly ApplicationDbContext _db;
+    private readonly IDateTimeProvider _dateTime;
+
+    public IdentityService(
+        UserManager<ApplicationUser> userManager,
+        RoleManager<ApplicationRole> roleManager,
+        ApplicationDbContext db,
+        IDateTimeProvider dateTime)
+    {
+        _userManager = userManager;
+        _roleManager = roleManager;
+        _db = db;
+        _dateTime = dateTime;
+    }
+
+    public async Task<(bool Succeeded, IdentityUserSummary? User, string? Error)> ValidateCredentialsAsync(
+        string email,
+        string password,
+        CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByEmailAsync(email.Trim());
+        if (user is null)
+            return (false, null, "Invalid email or password.");
+
+        if (!user.IsActive)
+            return (false, null, "Your account is deactivated. Contact the clinic administrator.");
+
+        if (await _userManager.IsLockedOutAsync(user))
+            return (false, null, "Account temporarily locked due to repeated failed attempts. Try again later.");
+
+        var valid = await _userManager.CheckPasswordAsync(user, password);
+        if (!valid)
+        {
+            await _userManager.AccessFailedAsync(user);
+            return (false, null, "Invalid email or password.");
+        }
+
+        await _userManager.ResetAccessFailedCountAsync(user);
+        var summary = await BuildSummaryAsync(user, ct);
+        return (true, summary, null);
+    }
+
+    public async Task<IdentityUserSummary?> GetUserByIdAsync(int userId, CancellationToken ct = default)
+    {
+        var user = await _userManager.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        return user is null ? null : await BuildSummaryAsync(user, ct);
+    }
+
+    public async Task<IReadOnlyList<IdentityUserSummary>> ListUsersAsync(
+        string? search,
+        string? role,
+        bool? isActive,
+        CancellationToken ct = default)
+    {
+        var query = _userManager.Users.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(u =>
+                u.FullName.ToLower().Contains(term) ||
+                (u.Email != null && u.Email.ToLower().Contains(term)));
+        }
+
+        if (isActive.HasValue)
+            query = query.Where(u => u.IsActive == isActive.Value);
+
+        var users = await query.OrderBy(u => u.FullName).ToListAsync(ct);
+        var doctorLookup = await _db.Doctors.AsNoTracking()
+            .ToDictionaryAsync(d => d.UserId, d => (int?)d.Id, ct);
+
+        var results = new List<IdentityUserSummary>(users.Count);
+        foreach (var user in users)
+        {
+            var roles = (await _userManager.GetRolesAsync(user)).ToList();
+            if (!string.IsNullOrWhiteSpace(role) && !roles.Contains(role, StringComparer.OrdinalIgnoreCase))
+                continue;
+
+            doctorLookup.TryGetValue(user.Id, out var doctorId);
+            results.Add(new IdentityUserSummary(
+                user.Id,
+                user.Email ?? string.Empty,
+                user.FullName,
+                user.IsActive,
+                roles,
+                doctorId,
+                user.CreatedAtUtc));
+        }
+
+        return results;
+    }
+
+    public async Task<IdentityUserSummary> CreateUserAsync(
+        string email,
+        string fullName,
+        string password,
+        IEnumerable<string> roles,
+        CancellationToken ct = default)
+    {
+        var normalizedEmail = email.Trim();
+        var roleList = roles.Select(r => r.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (roleList.Count == 0)
+            throw new ValidationAppException("roles", "At least one role must be assigned.");
+
+        foreach (var r in roleList)
+        {
+            if (!await _roleManager.RoleExistsAsync(r))
+                throw new ValidationAppException("roles", $"Role '{r}' does not exist.");
+        }
+
+        var existing = await _userManager.FindByEmailAsync(normalizedEmail);
+        if (existing is not null)
+            throw new ConflictException($"A user with email '{normalizedEmail}' already exists.");
+
+        var user = new ApplicationUser
+        {
+            UserName = normalizedEmail,
+            Email = normalizedEmail,
+            EmailConfirmed = true,
+            FullName = fullName.Trim(),
+            IsActive = true,
+            CreatedAtUtc = _dateTime.UtcNow
+        };
+
+        var createResult = await _userManager.CreateAsync(user, password);
+        EnsureIdentitySucceeded(createResult);
+
+        var roleResult = await _userManager.AddToRolesAsync(user, roleList);
+        EnsureIdentitySucceeded(roleResult);
+
+        return await BuildSummaryAsync(user, ct);
+    }
+
+    public async Task SetUserActiveAsync(int userId, bool isActive, CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByIdAsync(userId.ToString())
+            ?? throw new NotFoundException(nameof(ApplicationUser), userId);
+
+        if (!isActive && await _userManager.IsInRoleAsync(user, ClinicRoles.Admin))
+        {
+            var activeAdminCount = await CountActiveUsersInRoleAsync(ClinicRoles.Admin, ct);
+            if (user.IsActive && activeAdminCount <= 1)
+                throw new ConflictException("Cannot deactivate the last active clinic Admin.");
+        }
+
+        user.IsActive = isActive;
+        var res = await _userManager.UpdateAsync(user);
+        EnsureIdentitySucceeded(res);
+
+        if (!isActive)
+        {
+            var activeTokens = await _db.RefreshTokens
+                .Where(t => t.UserId == userId && t.RevokedAtUtc == null)
+                .ToListAsync(ct);
+            var now = _dateTime.UtcNow;
+            foreach (var token in activeTokens)
+                token.RevokedAtUtc = now;
+
+            // Keep linked Doctor profile synchronized on deactivation
+            var doc = await _db.Doctors.FirstOrDefaultAsync(d => d.UserId == userId, ct);
+            if (doc is not null)
+                doc.IsActive = false;
+
+            await _db.SaveChangesAsync(ct);
+        }
+    }
+
+    public async Task UpdateUserRolesAsync(int userId, IEnumerable<string> roles, CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByIdAsync(userId.ToString())
+            ?? throw new NotFoundException(nameof(ApplicationUser), userId);
+
+        var requestedRoles = roles.Select(r => r.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (requestedRoles.Count == 0)
+            throw new ValidationAppException("roles", "At least one role is required.");
+
+        foreach (var r in requestedRoles)
+        {
+            if (!await _roleManager.RoleExistsAsync(r))
+                throw new ValidationAppException("roles", $"Role '{r}' does not exist.");
+        }
+
+        var currentRoles = await _userManager.GetRolesAsync(user);
+        if (currentRoles.Contains(ClinicRoles.Admin) && !requestedRoles.Contains(ClinicRoles.Admin, StringComparer.OrdinalIgnoreCase))
+        {
+            var activeAdmins = await CountActiveUsersInRoleAsync(ClinicRoles.Admin, ct);
+            if (user.IsActive && activeAdmins <= 1)
+                throw new ConflictException("Cannot remove Admin role from the last active clinic Admin.");
+        }
+
+        var removeRes = await _userManager.RemoveFromRolesAsync(user, currentRoles);
+        EnsureIdentitySucceeded(removeRes);
+
+        var addRes = await _userManager.AddToRolesAsync(user, requestedRoles);
+        EnsureIdentitySucceeded(addRes);
+    }
+
+    public async Task ChangeOwnPasswordAsync(int userId, string currentPassword, string newPassword, CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByIdAsync(userId.ToString())
+            ?? throw new NotFoundException(nameof(ApplicationUser), userId);
+
+        var result = await _userManager.ChangePasswordAsync(user, currentPassword, newPassword);
+        EnsureIdentitySucceeded(result);
+
+        var activeTokens = await _db.RefreshTokens
+            .Where(t => t.UserId == userId && t.RevokedAtUtc == null)
+            .ToListAsync(ct);
+        var now = _dateTime.UtcNow;
+        foreach (var token in activeTokens)
+            token.RevokedAtUtc = now;
+
+        await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task AdminResetPasswordAsync(int userId, string newPassword, CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByIdAsync(userId.ToString())
+            ?? throw new NotFoundException(nameof(ApplicationUser), userId);
+
+        var token = await _userManager.GeneratePasswordResetTokenAsync(user);
+        var result = await _userManager.ResetPasswordAsync(user, token, newPassword);
+        EnsureIdentitySucceeded(result);
+
+        var activeTokens = await _db.RefreshTokens
+            .Where(t => t.UserId == userId && t.RevokedAtUtc == null)
+            .ToListAsync(ct);
+        var now = _dateTime.UtcNow;
+        foreach (var rt in activeTokens)
+            rt.RevokedAtUtc = now;
+
+        await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task<bool> UserExistsInRoleAsync(int userId, string role, CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByIdAsync(userId.ToString());
+        return user is not null && await _userManager.IsInRoleAsync(user, role);
+    }
+
+    public async Task<int> CountActiveUsersInRoleAsync(string role, CancellationToken ct = default)
+    {
+        var usersInRole = await _userManager.GetUsersInRoleAsync(role);
+        return usersInRole.Count(u => u.IsActive);
+    }
+
+    private async Task<IdentityUserSummary> BuildSummaryAsync(ApplicationUser user, CancellationToken ct)
+    {
+        var roles = (await _userManager.GetRolesAsync(user)).ToList();
+        var doctorId = await _db.Doctors.AsNoTracking()
+            .Where(d => d.UserId == user.Id)
+            .Select(d => (int?)d.Id)
+            .FirstOrDefaultAsync(ct);
+
+        return new IdentityUserSummary(
+            user.Id,
+            user.Email ?? string.Empty,
+            user.FullName,
+            user.IsActive,
+            roles,
+            doctorId,
+            user.CreatedAtUtc);
+    }
+
+    private static void EnsureIdentitySucceeded(IdentityResult result)
+    {
+        if (result.Succeeded)
+            return;
+
+        var errors = result.Errors
+            .GroupBy(e => e.Code)
+            .ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray());
+        throw new ValidationAppException(errors);
+    }
+}

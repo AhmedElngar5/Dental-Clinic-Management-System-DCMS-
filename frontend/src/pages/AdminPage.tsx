@@ -1,0 +1,527 @@
+import { useEffect, useState } from 'react';
+import { apiFetch } from '../api/client';
+import type {
+  AuditLog,
+  ClinicSettings,
+  Employee,
+  Operatory,
+  PagedResult,
+  Procedure,
+  UserSummary
+} from '../types/api';
+
+export function AdminPage() {
+  const [users, setUsers] = useState<UserSummary[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [procedures, setProcedures] = useState<Procedure[]>([]);
+  const [operatories, setOperatories] = useState<Operatory[]>([]);
+  const [settings, setSettings] = useState<ClinicSettings | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditActionFilter, setAuditActionFilter] = useState('');
+  const [tab, setTab] = useState<'users' | 'employees' | 'catalog' | 'settings' | 'audit'>('users');
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const [newUser, setNewUser] = useState({ email: '', fullName: '', password: '', role: 'Receptionist' });
+  const [newEmp, setNewEmp] = useState({ fullName: '', jobTitle: '', phone: '', email: '', hireDate: new Date().toISOString().slice(0, 10), baseSalary: '7000' });
+  const [newOp, setNewOp] = useState({ roomCode: '', name: '' });
+  const [newProc, setNewProc] = useState({ code: '', name: '', category: 3, defaultDurationMinutes: 30, defaultPrice: '1000', requiresTooth: true, requiresSurface: false });
+  const [settingsForm, setSettingsForm] = useState({
+    clinicName: '',
+    phone: '',
+    email: '',
+    address: '',
+    taxRegistrationNumber: '',
+    timeZoneId: 'Africa/Cairo',
+    defaultSlotMinutes: 30,
+    currencyCode: 'EGP',
+    defaultTaxRatePercent: 0
+  });
+
+  const load = () => {
+    apiFetch<UserSummary[]>('/api/users').then(setUsers).catch(() => {});
+    apiFetch<PagedResult<Employee>>('/api/employees?pageSize=50').then((r) => setEmployees(r.items)).catch(() => {});
+    apiFetch<Procedure[]>('/api/procedures').then(setProcedures).catch(() => {});
+    apiFetch<Operatory[]>('/api/clinic/operatories').then(setOperatories).catch(() => {});
+    apiFetch<ClinicSettings>('/api/clinic/settings')
+      .then((s) => {
+        setSettings(s);
+        setSettingsForm({
+          clinicName: s.clinicName,
+          phone: s.phone,
+          email: s.email ?? '',
+          address: s.address,
+          taxRegistrationNumber: s.taxRegistrationNumber ?? '',
+          timeZoneId: s.timeZoneId,
+          defaultSlotMinutes: s.defaultSlotMinutes,
+          currencyCode: s.currencyCode,
+          defaultTaxRatePercent: s.defaultTaxRatePercent
+        });
+      })
+      .catch(() => {});
+  };
+
+  const loadAuditLogs = () => {
+    const q = new URLSearchParams({ pageSize: '40' });
+    if (auditActionFilter.trim()) q.set('action', auditActionFilter.trim());
+    apiFetch<PagedResult<AuditLog>>(`/api/clinic/audit-logs?${q.toString()}`).then((r) => setAuditLogs(r.items)).catch(() => {});
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadAuditLogs();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [auditActionFilter]);
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: newUser.email,
+          fullName: newUser.fullName,
+          password: newUser.password,
+          roles: [newUser.role]
+        })
+      });
+      setNewUser({ email: '', fullName: '', password: '', role: 'Receptionist' });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed creating user.');
+    }
+  };
+
+  const toggleUserStatus = async (u: UserSummary) => {
+    setError(null);
+    try {
+      await apiFetch(`/api/users/${u.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !u.isActive })
+      });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Status update failed.');
+    }
+  };
+
+  const handleResetUserPassword = async (u: UserSummary) => {
+    const newPassword = window.prompt(`Enter new password (8+ chars, mixed case, digit, symbol) for ${u.email}:`);
+    if (!newPassword) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/users/${u.id}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ newPassword })
+      });
+      loadAuditLogs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Password reset failed.');
+    }
+  };
+
+  const handleCreateEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch('/api/employees', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: null,
+          fullName: newEmp.fullName,
+          jobTitle: newEmp.jobTitle,
+          phone: newEmp.phone,
+          email: newEmp.email || null,
+          hireDate: newEmp.hireDate,
+          baseSalary: Number(newEmp.baseSalary),
+          isActive: true
+        })
+      });
+      setNewEmp({ fullName: '', jobTitle: '', phone: '', email: '', hireDate: new Date().toISOString().slice(0, 10), baseSalary: '7000' });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed adding employee.');
+    }
+  };
+
+  const handleCreateOperatory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch('/api/clinic/operatories', {
+        method: 'POST',
+        body: JSON.stringify({ roomCode: newOp.roomCode, name: newOp.name, isActive: true })
+      });
+      setNewOp({ roomCode: '', name: '' });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed creating chair.');
+    }
+  };
+
+  const handleCreateProcedure = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch('/api/procedures', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: newProc.code,
+          name: newProc.name,
+          category: Number(newProc.category),
+          defaultDurationMinutes: Number(newProc.defaultDurationMinutes),
+          defaultPrice: Number(newProc.defaultPrice),
+          requiresTooth: newProc.requiresTooth,
+          requiresSurface: newProc.requiresSurface,
+          isActive: true
+        })
+      });
+      setNewProc({ code: '', name: '', category: 3, defaultDurationMinutes: 30, defaultPrice: '1000', requiresTooth: true, requiresSurface: false });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed adding procedure.');
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/clinic/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          clinicName: settingsForm.clinicName,
+          phone: settingsForm.phone,
+          email: settingsForm.email || null,
+          address: settingsForm.address,
+          taxRegistrationNumber: settingsForm.taxRegistrationNumber || null,
+          timeZoneId: settingsForm.timeZoneId,
+          defaultSlotMinutes: Number(settingsForm.defaultSlotMinutes),
+          currencyCode: settingsForm.currencyCode,
+          defaultTaxRatePercent: Number(settingsForm.defaultTaxRatePercent)
+        })
+      });
+      setSuccessMsg('Clinic settings saved successfully.');
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed updating clinic settings.');
+    }
+  };
+
+  const toggleEmployeeActive = async (emp: Employee) => {
+    setError(null);
+    try {
+      await apiFetch(`/api/employees/${emp.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          userId: emp.userId,
+          fullName: emp.fullName,
+          jobTitle: emp.jobTitle,
+          phone: emp.phone,
+          email: emp.email,
+          hireDate: emp.hireDate,
+          baseSalary: emp.baseSalary,
+          isActive: !emp.isActive
+        })
+      });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed updating employee.');
+    }
+  };
+
+  const toggleProcedureActive = async (proc: Procedure) => {
+    setError(null);
+    try {
+      await apiFetch(`/api/procedures/${proc.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          code: proc.code,
+          name: proc.name,
+          category: proc.category,
+          defaultDurationMinutes: proc.defaultDurationMinutes,
+          defaultPrice: proc.defaultPrice,
+          requiresTooth: proc.requiresTooth,
+          requiresSurface: proc.requiresSurface,
+          isActive: !proc.isActive
+        })
+      });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed updating procedure.');
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Clinic Administration & Security</h1>
+        <p className="text-sm text-slate-500">
+          {settings ? `${settings.clinicName} · ${settings.address} · Currency: ${settings.currencyCode}` : 'System configuration'}
+        </p>
+      </div>
+
+      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>}
+      {successMsg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{successMsg}</div>}
+
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+        {[
+          { id: 'users' as const, label: 'Users & Roles' },
+          { id: 'employees' as const, label: 'Employees' },
+          { id: 'catalog' as const, label: 'Procedures & Chairs' },
+          { id: 'settings' as const, label: 'Clinic Settings' },
+          { id: 'audit' as const, label: 'Security Audit Log' }
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+              tab === t.id ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'users' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateUser} autoComplete="off" className="bg-white p-5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <input required autoComplete="off" placeholder="Full Name" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input required type="email" autoComplete="off" placeholder="Email" value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input required type="password" autoComplete="new-password" placeholder="Password (8+ chars)" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+              <option value="Admin">Admin</option>
+              <option value="Receptionist">Receptionist</option>
+              <option value="Doctor">Doctor</option>
+              <option value="Accountant">Accountant</option>
+            </select>
+            <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">Create User</button>
+          </form>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b">
+                <tr>
+                  <th className="px-4 py-3">Name</th>
+                  <th className="px-4 py-3">Email</th>
+                  <th className="px-4 py-3">Roles</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-4 py-3 font-semibold">{u.fullName}</td>
+                    <td className="px-4 py-3 text-slate-600">{u.email}</td>
+                    <td className="px-4 py-3">{u.roles.join(', ')}</td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${u.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
+                        {u.isActive ? 'Active' : 'Deactivated'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right space-x-1.5">
+                      <button onClick={() => handleResetUserPassword(u)} className="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer">
+                        Reset Password
+                      </button>
+                      <button onClick={() => toggleUserStatus(u)} className="px-3 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer">
+                        {u.isActive ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'employees' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateEmployee} className="bg-white p-5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-3">
+            <input required placeholder="Full Name" value={newEmp.fullName} onChange={(e) => setNewEmp({ ...newEmp, fullName: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input required placeholder="Job Title" value={newEmp.jobTitle} onChange={(e) => setNewEmp({ ...newEmp, jobTitle: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input required placeholder="Phone" value={newEmp.phone} onChange={(e) => setNewEmp({ ...newEmp, phone: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input type="date" required value={newEmp.hireDate} onChange={(e) => setNewEmp({ ...newEmp, hireDate: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input required type="number" min="0" placeholder="Salary" value={newEmp.baseSalary} onChange={(e) => setNewEmp({ ...newEmp, baseSalary: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">Add Employee</button>
+          </form>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b">
+                <tr>
+                  <th className="px-4 py-3">Code</th>
+                  <th className="px-4 py-3">Name</th>
+                  <th className="px-4 py-3">Job Title</th>
+                  <th className="px-4 py-3">Phone</th>
+                  <th className="px-4 py-3">Hire Date</th>
+                  <th className="px-4 py-3 text-right">Base Salary</th>
+                  <th className="px-4 py-3 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {employees.map((e) => (
+                  <tr key={e.id}>
+                    <td className="px-4 py-3 font-mono text-xs">{e.employeeCode}</td>
+                    <td className="px-4 py-3 font-semibold">{e.fullName}</td>
+                    <td className="px-4 py-3">{e.jobTitle}</td>
+                    <td className="px-4 py-3">{e.phone}</td>
+                    <td className="px-4 py-3">{e.hireDate}</td>
+                    <td className="px-4 py-3 text-right font-semibold">{e.baseSalary.toLocaleString()} EGP</td>
+                    <td className="px-4 py-3 text-right">
+                      <button type="button" onClick={() => toggleEmployeeActive(e)} className={`px-2.5 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${e.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
+                        {e.isActive ? 'Active' : 'Inactive'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'catalog' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <h2 className="text-sm font-bold text-slate-800">Dental Chairs / Operatories</h2>
+            <form onSubmit={handleCreateOperatory} className="space-y-2">
+              <input required placeholder="Code (e.g. CHR-04)" value={newOp.roomCode} onChange={(e) => setNewOp({ ...newOp, roomCode: e.target.value })} className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+              <input required placeholder="Chair Name" value={newOp.name} onChange={(e) => setNewOp({ ...newOp, name: e.target.value })} className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+              <button type="submit" className="w-full py-1.5 rounded bg-teal-600 text-white text-xs font-semibold cursor-pointer">+ Add Operatory</button>
+            </form>
+            <div className="space-y-1.5">
+              {operatories.map((o) => (
+                <div key={o.id} className="p-2.5 rounded-lg bg-slate-50 flex justify-between text-sm">
+                  <span className="font-semibold">{o.name}</span>
+                  <span className="font-mono text-xs text-teal-700">{o.roomCode}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-2 space-y-3">
+            <form onSubmit={handleCreateProcedure} className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-2 items-center">
+              <input required placeholder="Code (D9999)" value={newProc.code} onChange={(e) => setNewProc({ ...newProc, code: e.target.value })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+              <input required placeholder="Procedure Name" value={newProc.name} onChange={(e) => setNewProc({ ...newProc, name: e.target.value })} className="sm:col-span-2 border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+              <input required type="number" min="0" placeholder="Price" value={newProc.defaultPrice} onChange={(e) => setNewProc({ ...newProc, defaultPrice: e.target.value })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+              <button type="submit" className="py-1.5 rounded bg-teal-600 text-white text-xs font-semibold cursor-pointer">+ Add Procedure</button>
+            </form>
+
+            <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b">
+                  <tr>
+                    <th className="px-4 py-3">Code</th>
+                    <th className="px-4 py-3">Procedure</th>
+                    <th className="px-4 py-3">Duration</th>
+                    <th className="px-4 py-3 text-right">Default Fee</th>
+                    <th className="px-4 py-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {procedures.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-4 py-2.5 font-mono text-xs font-bold">{p.code}</td>
+                      <td className="px-4 py-2.5">{p.name}</td>
+                      <td className="px-4 py-2.5">{p.defaultDurationMinutes} min</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{p.defaultPrice.toLocaleString()} EGP</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button type="button" onClick={() => toggleProcedureActive(p)} className={`px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${p.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
+                          {p.isActive ? 'Active' : 'Inactive'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'settings' && (
+        <form onSubmit={handleSaveSettings} className="bg-white p-6 rounded-xl border border-slate-200 space-y-4 max-w-2xl">
+          <h2 className="text-sm font-bold text-slate-800">Clinic Configuration</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Clinic Name</label>
+              <input required value={settingsForm.clinicName} onChange={(e) => setSettingsForm({ ...settingsForm, clinicName: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Phone</label>
+              <input required value={settingsForm.phone} onChange={(e) => setSettingsForm({ ...settingsForm, phone: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs text-slate-500 mb-1">Address</label>
+              <input required value={settingsForm.address} onChange={(e) => setSettingsForm({ ...settingsForm, address: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Tax Registration #</label>
+              <input value={settingsForm.taxRegistrationNumber} onChange={(e) => setSettingsForm({ ...settingsForm, taxRegistrationNumber: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Default Tax Rate (%)</label>
+              <input type="number" min="0" max="100" step="0.01" value={settingsForm.defaultTaxRatePercent} onChange={(e) => setSettingsForm({ ...settingsForm, defaultTaxRatePercent: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Default Slot Minutes</label>
+              <input type="number" min="10" max="120" value={settingsForm.defaultSlotMinutes} onChange={(e) => setSettingsForm({ ...settingsForm, defaultSlotMinutes: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Currency Code</label>
+              <input required value={settingsForm.currencyCode} onChange={(e) => setSettingsForm({ ...settingsForm, currencyCode: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+          </div>
+          <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">Save Clinic Settings</button>
+        </form>
+      )}
+
+      {tab === 'audit' && (
+        <div className="space-y-3">
+          <div className="bg-white p-3 rounded-xl border border-slate-200 flex gap-3">
+            <input
+              placeholder="Filter by exact Action (e.g. LoginSuccess, PaymentRecorded)..."
+              value={auditActionFilter}
+              onChange={(e) => setAuditActionFilter(e.target.value)}
+              className="flex-1 max-w-md border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+            />
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 uppercase text-slate-500 border-b">
+                <tr>
+                  <th className="px-4 py-3">Timestamp (UTC)</th>
+                  <th className="px-4 py-3">User ID</th>
+                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Entity</th>
+                  <th className="px-4 py-3">Entity ID</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {auditLogs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="px-4 py-2.5 font-mono">{new Date(l.timestampUtc).toLocaleString()}</td>
+                    <td className="px-4 py-2.5">{l.userId ?? 'Anon'}</td>
+                    <td className="px-4 py-2.5 font-semibold text-teal-700">{l.action}</td>
+                    <td className="px-4 py-2.5">{l.entityName}</td>
+                    <td className="px-4 py-2.5">{l.entityId ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

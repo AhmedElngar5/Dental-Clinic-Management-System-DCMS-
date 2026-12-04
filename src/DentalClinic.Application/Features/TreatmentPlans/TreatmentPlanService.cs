@@ -1,0 +1,492 @@
+using DentalClinic.Application.Common;
+using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Constants;
+using DentalClinic.Domain.Entities;
+using DentalClinic.Domain.Enums;
+using DentalClinic.Domain.Exceptions;
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+
+namespace DentalClinic.Application.Features.TreatmentPlans;
+
+// ── Procedure Catalog DTOs & Service ───────────────────────────
+public sealed record ProcedureDto(
+    int Id,
+    string Code,
+    string Name,
+    ProcedureCategory Category,
+    int DefaultDurationMinutes,
+    decimal DefaultPrice,
+    bool RequiresTooth,
+    bool RequiresSurface,
+    bool IsActive);
+
+public sealed record UpsertProcedureRequest(
+    string Code,
+    string Name,
+    ProcedureCategory Category,
+    int DefaultDurationMinutes,
+    decimal DefaultPrice,
+    bool RequiresTooth,
+    bool RequiresSurface,
+    bool IsActive = true);
+
+public interface IProcedureService
+{
+    Task<IReadOnlyList<ProcedureDto>> ListAsync(string? search, ProcedureCategory? category, bool? isActive, CancellationToken ct = default);
+    Task<ProcedureDto> CreateAsync(UpsertProcedureRequest request, CancellationToken ct = default);
+    Task<ProcedureDto> UpdateAsync(int id, UpsertProcedureRequest request, CancellationToken ct = default);
+}
+
+public class ProcedureService : IProcedureService
+{
+    private readonly IApplicationDbContext _db;
+    private readonly IAuditService _audit;
+
+    public ProcedureService(IApplicationDbContext db, IAuditService audit)
+    {
+        _db = db;
+        _audit = audit;
+    }
+
+    public async Task<IReadOnlyList<ProcedureDto>> ListAsync(string? search, ProcedureCategory? category, bool? isActive, CancellationToken ct = default)
+    {
+        var q = _db.Procedures.AsNoTracking();
+        if (category.HasValue) q = q.Where(p => p.Category == category.Value);
+        if (isActive.HasValue) q = q.Where(p => p.IsActive == isActive.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var s = search.Trim().ToLower();
+            q = q.Where(p => p.Name.ToLower().Contains(s) || p.Code.ToLower().Contains(s));
+        }
+
+        return await q.OrderBy(p => p.Category).ThenBy(p => p.Name)
+            .Select(p => new ProcedureDto(
+                p.Id, p.Code, p.Name, p.Category, p.DefaultDurationMinutes, p.DefaultPrice,
+                p.RequiresTooth, p.RequiresSurface, p.IsActive))
+            .ToListAsync(ct);
+    }
+
+    public async Task<ProcedureDto> CreateAsync(UpsertProcedureRequest request, CancellationToken ct = default)
+    {
+        ValidateProcedure(request);
+        var code = request.Code.Trim().ToUpperInvariant();
+        if (await _db.Procedures.AnyAsync(p => p.Code == code, ct))
+            throw new ConflictException($"Procedure code '{code}' already exists.");
+
+        var entity = new Procedure
+        {
+            Code = code,
+            Name = request.Name.Trim(),
+            Category = request.Category,
+            DefaultDurationMinutes = request.DefaultDurationMinutes,
+            DefaultPrice = Math.Round(request.DefaultPrice, 2, MidpointRounding.AwayFromZero),
+            RequiresTooth = request.RequiresTooth,
+            RequiresSurface = request.RequiresSurface,
+            IsActive = request.IsActive
+        };
+        _db.Procedures.Add(entity);
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("ProcedureCreated", nameof(Procedure), entity.Id.ToString(), ct: ct);
+
+        return new ProcedureDto(entity.Id, entity.Code, entity.Name, entity.Category, entity.DefaultDurationMinutes, entity.DefaultPrice, entity.RequiresTooth, entity.RequiresSurface, entity.IsActive);
+    }
+
+    public async Task<ProcedureDto> UpdateAsync(int id, UpsertProcedureRequest request, CancellationToken ct = default)
+    {
+        ValidateProcedure(request);
+        var entity = await _db.Procedures.FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new NotFoundException(nameof(Procedure), id);
+
+        var code = request.Code.Trim().ToUpperInvariant();
+        if (await _db.Procedures.AnyAsync(p => p.Id != id && p.Code == code, ct))
+            throw new ConflictException($"Procedure code '{code}' belongs to another procedure.");
+
+        entity.Code = code;
+        entity.Name = request.Name.Trim();
+        entity.Category = request.Category;
+        entity.DefaultDurationMinutes = request.DefaultDurationMinutes;
+        entity.DefaultPrice = Math.Round(request.DefaultPrice, 2, MidpointRounding.AwayFromZero);
+        entity.RequiresTooth = request.RequiresTooth;
+        entity.RequiresSurface = request.RequiresSurface;
+        entity.IsActive = request.IsActive;
+
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("ProcedureUpdated", nameof(Procedure), entity.Id.ToString(), ct: ct);
+
+        return new ProcedureDto(entity.Id, entity.Code, entity.Name, entity.Category, entity.DefaultDurationMinutes, entity.DefaultPrice, entity.RequiresTooth, entity.RequiresSurface, entity.IsActive);
+    }
+
+    private static void ValidateProcedure(UpsertProcedureRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.Name))
+            throw new ValidationAppException("procedure", "Code and Name are required.");
+        if (request.DefaultDurationMinutes <= 0)
+            throw new ValidationAppException("defaultDurationMinutes", "Duration must be positive.");
+        if (request.DefaultPrice < 0m)
+            throw new ValidationAppException("defaultPrice", "Default price cannot be negative.");
+    }
+}
+
+// ── Treatment Plans DTOs & Service ─────────────────────────────
+public sealed record TreatmentItemDto(
+    int Id,
+    int ProcedureId,
+    string ProcedureCode,
+    string ProcedureNameSnapshot,
+    int? AssignedDoctorId,
+    string? AssignedDoctorName,
+    byte? ToothNumber,
+    string? Surfaces,
+    decimal UnitPrice,
+    decimal DiscountAmount,
+    decimal NetPrice,
+    int PriorityOrder,
+    TreatmentItemStatus Status,
+    bool IsInvoiced,
+    DateTime? CompletedAtUtc,
+    string? Notes);
+
+public sealed record TreatmentPlanDto(
+    int Id,
+    string PlanNumber,
+    int PatientId,
+    string PatientCode,
+    string PatientName,
+    int DoctorId,
+    string DoctorName,
+    string Title,
+    string? ClinicalNotes,
+    TreatmentPlanStatus Status,
+    decimal TotalEstimatedAmount,
+    decimal CompletionPercentage,
+    DateTime CreatedAtUtc,
+    DateTime? CompletedAtUtc,
+    byte[] RowVersion,
+    IReadOnlyList<TreatmentItemDto> Items);
+
+public sealed record TreatmentItemInput(
+    int ProcedureId,
+    int? AssignedDoctorId,
+    byte? ToothNumber,
+    string? Surfaces,
+    decimal? CustomPrice,
+    decimal DiscountAmount = 0m,
+    int PriorityOrder = 1,
+    string? Notes = null);
+
+public sealed record CreateTreatmentPlanRequest(
+    int PatientId,
+    string Title,
+    string? ClinicalNotes,
+    TreatmentPlanStatus InitialStatus,
+    IReadOnlyList<TreatmentItemInput> Items);
+
+public sealed record UpdateTreatmentPlanRequest(
+    string Title,
+    string? ClinicalNotes,
+    TreatmentPlanStatus Status,
+    IReadOnlyList<TreatmentItemInput>? NewItemsToAdd,
+    byte[]? RowVersion);
+
+public sealed record UpdateTreatmentItemStatusRequest(TreatmentItemStatus Status, string? Notes);
+
+public sealed class CreateTreatmentPlanValidator : AbstractValidator<CreateTreatmentPlanRequest>
+{
+    public CreateTreatmentPlanValidator()
+    {
+        RuleFor(x => x.PatientId).GreaterThan(0);
+        RuleFor(x => x.Title).NotEmpty().MaximumLength(150);
+        RuleFor(x => x.Items).NotEmpty().WithMessage("At least one procedure item is required.");
+    }
+}
+
+public interface ITreatmentPlanService
+{
+    Task<PagedResult<TreatmentPlanDto>> ListAsync(PagedQuery query, int? patientId, int? doctorId, TreatmentPlanStatus? status, CancellationToken ct = default);
+    Task<TreatmentPlanDto> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<TreatmentPlanDto> CreateAsync(CreateTreatmentPlanRequest request, CancellationToken ct = default);
+    Task<TreatmentPlanDto> UpdateAsync(int id, UpdateTreatmentPlanRequest request, CancellationToken ct = default);
+    Task<TreatmentPlanDto> UpdateItemStatusAsync(int planId, int itemId, UpdateTreatmentItemStatusRequest request, CancellationToken ct = default);
+}
+
+public class TreatmentPlanService : ITreatmentPlanService
+{
+    private readonly IApplicationDbContext _db;
+    private readonly ICurrentUserService _currentUser;
+    private readonly IDateTimeProvider _dateTime;
+    private readonly IAuditService _audit;
+    private readonly IValidator<CreateTreatmentPlanRequest> _validator;
+
+    public TreatmentPlanService(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        IDateTimeProvider dateTime,
+        IAuditService audit,
+        IValidator<CreateTreatmentPlanRequest> validator)
+    {
+        _db = db;
+        _currentUser = currentUser;
+        _dateTime = dateTime;
+        _audit = audit;
+        _validator = validator;
+    }
+
+    public async Task<PagedResult<TreatmentPlanDto>> ListAsync(
+        PagedQuery query,
+        int? patientId,
+        int? doctorId,
+        TreatmentPlanStatus? status,
+        CancellationToken ct = default)
+    {
+        var q = _db.TreatmentPlans.AsNoTracking()
+            .Include(tp => tp.Patient)
+            .Include(tp => tp.Doctor)
+            .Include(tp => tp.Items).ThenInclude(i => i.Procedure)
+            .Include(tp => tp.Items).ThenInclude(i => i.AssignedDoctor)
+            .AsQueryable();
+
+        if (patientId.HasValue) q = q.Where(tp => tp.PatientId == patientId.Value);
+        if (doctorId.HasValue) q = q.Where(tp => tp.DoctorId == doctorId.Value);
+        if (status.HasValue) q = q.Where(tp => tp.Status == status.Value);
+
+        var paged = await q.OrderByDescending(tp => tp.CreatedAtUtc)
+            .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+
+        var itemIds = paged.Items.SelectMany(tp => tp.Items.Select(i => i.Id)).ToList();
+        var invoicedIds = await _db.InvoiceItems.AsNoTracking()
+            .Where(ii => ii.TreatmentItemId != null && !ii.IsVoided && itemIds.Contains(ii.TreatmentItemId.Value))
+            .Select(ii => ii.TreatmentItemId!.Value)
+            .ToHashSetAsync(ct);
+
+        return new PagedResult<TreatmentPlanDto>(
+            paged.Items.Select(tp => MapDto(tp, invoicedIds)).ToList(),
+            paged.PageNumber,
+            paged.PageSize,
+            paged.TotalCount,
+            paged.TotalPages);
+    }
+
+    public async Task<TreatmentPlanDto> GetByIdAsync(int id, CancellationToken ct = default)
+    {
+        var tp = await _db.TreatmentPlans.AsNoTracking()
+            .Include(x => x.Patient)
+            .Include(x => x.Doctor)
+            .Include(x => x.Items).ThenInclude(i => i.Procedure)
+            .Include(x => x.Items).ThenInclude(i => i.AssignedDoctor)
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
+            ?? throw new NotFoundException(nameof(TreatmentPlan), id);
+
+        var itemIds = tp.Items.Select(i => i.Id).ToList();
+        var invoicedIds = await _db.InvoiceItems.AsNoTracking()
+            .Where(ii => ii.TreatmentItemId != null && !ii.IsVoided && itemIds.Contains(ii.TreatmentItemId.Value))
+            .Select(ii => ii.TreatmentItemId!.Value)
+            .ToHashSetAsync(ct);
+
+        return MapDto(tp, invoicedIds);
+    }
+
+    public async Task<TreatmentPlanDto> CreateAsync(CreateTreatmentPlanRequest request, CancellationToken ct = default)
+    {
+        await _validator.EnsureValidAsync(request, ct);
+        var doctorId = _currentUser.DoctorId
+            ?? throw new ForbiddenException("Only authenticated Doctors may create treatment plans.");
+
+        if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId && p.IsActive, ct))
+            throw new NotFoundException("Active Patient", request.PatientId);
+
+        var now = _dateTime.UtcNow;
+        var nextNum = (await _db.TreatmentPlans.MaxAsync(tp => (int?)tp.Id, ct) ?? 0) + 1;
+
+        var plan = new TreatmentPlan
+        {
+            PlanNumber = $"TP-{now:yyyy}-{nextNum:D4}",
+            PatientId = request.PatientId,
+            DoctorId = doctorId,
+            Title = request.Title.Trim(),
+            ClinicalNotes = request.ClinicalNotes?.Trim(),
+            Status = request.InitialStatus is TreatmentPlanStatus.Draft or TreatmentPlanStatus.Proposed or TreatmentPlanStatus.Approved
+                ? request.InitialStatus
+                : TreatmentPlanStatus.Proposed
+        };
+
+        await AddValidatedItemsAsync(plan, request.Items, doctorId, ct);
+
+        _db.TreatmentPlans.Add(plan);
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("TreatmentPlanCreated", nameof(TreatmentPlan), plan.Id.ToString(), null, new { plan.PlanNumber, request.PatientId }, ct: ct);
+
+        return await GetByIdAsync(plan.Id, ct);
+    }
+
+    public async Task<TreatmentPlanDto> UpdateAsync(int id, UpdateTreatmentPlanRequest request, CancellationToken ct = default)
+    {
+        var doctorId = _currentUser.DoctorId
+            ?? throw new ForbiddenException("Only authenticated Doctors may modify treatment plans.");
+
+        var plan = await _db.TreatmentPlans
+            .Include(tp => tp.Items)
+            .FirstOrDefaultAsync(tp => tp.Id == id, ct)
+            ?? throw new NotFoundException(nameof(TreatmentPlan), id);
+
+        if (request.RowVersion is { Length: > 0 } && !plan.RowVersion.SequenceEqual(request.RowVersion))
+            throw new ConflictException("Treatment plan was modified concurrently. Refresh and retry.");
+
+        if (plan.Status == TreatmentPlanStatus.Cancelled)
+            throw new ConflictException("Cancelled treatment plans cannot be edited.");
+
+        plan.Title = request.Title.Trim();
+        plan.ClinicalNotes = request.ClinicalNotes?.Trim();
+        if (request.Status == TreatmentPlanStatus.Cancelled)
+        {
+            plan.Status = TreatmentPlanStatus.Cancelled;
+        }
+        else if (plan.Status != TreatmentPlanStatus.Completed)
+        {
+            plan.Status = request.Status;
+        }
+
+        if (request.NewItemsToAdd is { Count: > 0 })
+        {
+            await AddValidatedItemsAsync(plan, request.NewItemsToAdd, doctorId, ct);
+            plan.RecalculateStatus(_dateTime.UtcNow);
+        }
+
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("TreatmentPlanUpdated", nameof(TreatmentPlan), plan.Id.ToString(), ct: ct);
+        return await GetByIdAsync(plan.Id, ct);
+    }
+
+    public async Task<TreatmentPlanDto> UpdateItemStatusAsync(
+        int planId,
+        int itemId,
+        UpdateTreatmentItemStatusRequest request,
+        CancellationToken ct = default)
+    {
+        _ = _currentUser.DoctorId
+            ?? throw new ForbiddenException("Only authenticated Doctors may update procedure progress.");
+
+        var plan = await _db.TreatmentPlans
+            .Include(tp => tp.Items)
+            .FirstOrDefaultAsync(tp => tp.Id == planId, ct)
+            ?? throw new NotFoundException(nameof(TreatmentPlan), planId);
+
+        var item = plan.Items.FirstOrDefault(i => i.Id == itemId)
+            ?? throw new NotFoundException(nameof(TreatmentItem), itemId);
+
+        if (plan.Status == TreatmentPlanStatus.Cancelled)
+            throw new ConflictException("Cannot update procedures on a cancelled treatment plan.");
+
+        var now = _dateTime.UtcNow;
+        item.Status = request.Status;
+        if (request.Notes is not null)
+            item.Notes = request.Notes.Trim();
+
+        item.CompletedAtUtc = request.Status == TreatmentItemStatus.Completed ? now : null;
+        plan.RecalculateStatus(now);
+
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("TreatmentItemStatusUpdated", nameof(TreatmentItem), item.Id.ToString(), null, new { request.Status }, ct: ct);
+
+        return await GetByIdAsync(plan.Id, ct);
+    }
+
+    private async Task AddValidatedItemsAsync(TreatmentPlan plan, IReadOnlyList<TreatmentItemInput> inputs, int defaultDoctorId, CancellationToken ct)
+    {
+        var procIds = inputs.Select(i => i.ProcedureId).Distinct().ToList();
+        var procMap = await _db.Procedures.AsNoTracking()
+            .Where(p => procIds.Contains(p.Id) && p.IsActive)
+            .ToDictionaryAsync(p => p.Id, ct);
+
+        var currentConditions = await _db.ToothConditions.AsNoTracking()
+            .Where(tc => tc.PatientId == plan.PatientId && tc.IsCurrent)
+            .ToListAsync(ct);
+
+        foreach (var input in inputs)
+        {
+            if (!procMap.TryGetValue(input.ProcedureId, out var proc))
+                throw new NotFoundException("Active Procedure", input.ProcedureId);
+
+            if (proc.RequiresTooth && !input.ToothNumber.HasValue)
+                throw new ValidationAppException("toothNumber", $"Procedure '{proc.Name}' requires a valid FDI tooth number.");
+
+            string? normalizedSurfaces = null;
+            if (input.ToothNumber.HasValue)
+            {
+                FdiToothCatalog.GetRequired(input.ToothNumber.Value);
+                if (!string.IsNullOrWhiteSpace(input.Surfaces))
+                {
+                    normalizedSurfaces = FdiToothCatalog.ParseSurfaces(input.ToothNumber.Value, input.Surfaces).Normalized;
+                }
+                else if (proc.RequiresSurface)
+                {
+                    throw new ValidationAppException("surfaces", $"Procedure '{proc.Name}' requires at least one tooth surface (M/O/I/D/B/L).");
+                }
+
+                // BR-17: Guard against planning restorative/endodontic work on missing/extracted teeth
+                bool isMissingOrExtracted = currentConditions.Any(tc =>
+                    tc.ToothNumber == input.ToothNumber.Value &&
+                    tc.ConditionType is ToothConditionType.Missing or ToothConditionType.Extracted);
+
+                if (isMissingOrExtracted && proc.Category is not (ProcedureCategory.Prosthodontics or ProcedureCategory.Diagnostic))
+                {
+                    throw new DomainException($"Tooth #{input.ToothNumber.Value} is currently marked Missing/Extracted and cannot receive '{proc.Name}' ({proc.Category}).");
+                }
+            }
+
+            var unitPrice = Math.Round(input.CustomPrice ?? proc.DefaultPrice, 2, MidpointRounding.AwayFromZero);
+            var discount = Math.Round(input.DiscountAmount, 2, MidpointRounding.AwayFromZero);
+            if (unitPrice < 0m || discount < 0m || discount > unitPrice)
+                throw new ValidationAppException("price", "Unit price and discount must be non-negative and discount cannot exceed unit price.");
+
+            plan.Items.Add(new TreatmentItem
+            {
+                ProcedureId = proc.Id,
+                AssignedDoctorId = input.AssignedDoctorId ?? defaultDoctorId,
+                ToothNumber = input.ToothNumber,
+                Surfaces = normalizedSurfaces,
+                ProcedureNameSnapshot = proc.Name, // BR-18 snapshot
+                UnitPrice = unitPrice,
+                DiscountAmount = discount,
+                PriorityOrder = input.PriorityOrder < 1 ? 1 : input.PriorityOrder,
+                Status = TreatmentItemStatus.Planned,
+                Notes = input.Notes?.Trim()
+            });
+        }
+    }
+
+    private static TreatmentPlanDto MapDto(TreatmentPlan tp, HashSet<int> invoicedIds) =>
+        new(
+            tp.Id,
+            tp.PlanNumber,
+            tp.PatientId,
+            tp.Patient.PatientCode,
+            tp.Patient.FullName,
+            tp.DoctorId,
+            tp.Doctor.FullName,
+            tp.Title,
+            tp.ClinicalNotes,
+            tp.Status,
+            tp.TotalEstimatedAmount,
+            tp.CompletionPercentage,
+            tp.CreatedAtUtc,
+            tp.CompletedAtUtc,
+            tp.RowVersion,
+            tp.Items.OrderBy(i => i.PriorityOrder).ThenBy(i => i.Id).Select(i => new TreatmentItemDto(
+                i.Id,
+                i.ProcedureId,
+                i.Procedure.Code,
+                i.ProcedureNameSnapshot,
+                i.AssignedDoctorId,
+                i.AssignedDoctor?.FullName,
+                i.ToothNumber,
+                i.Surfaces,
+                i.UnitPrice,
+                i.DiscountAmount,
+                i.NetPrice,
+                i.PriorityOrder,
+                i.Status,
+                invoicedIds.Contains(i.Id),
+                i.CompletedAtUtc,
+                i.Notes)).ToList());
+}

@@ -1,0 +1,504 @@
+using DentalClinic.Application.Common;
+using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Constants;
+using DentalClinic.Domain.Entities;
+using DentalClinic.Domain.Enums;
+using DentalClinic.Domain.Exceptions;
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+
+namespace DentalClinic.Application.Features.Patients;
+
+public sealed record PatientSummaryDto(
+    int Id,
+    string PatientCode,
+    string FullName,
+    DateOnly DateOfBirth,
+    Gender Gender,
+    string Phone,
+    string? Email,
+    bool HasMedicalAlerts,
+    bool IsActive,
+    DateTime CreatedAtUtc);
+
+public sealed record PatientDetailDto(
+    int Id,
+    string PatientCode,
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    Gender Gender,
+    string Phone,
+    string? AlternatePhone,
+    string? Email,
+    string? NationalId,
+    string? Address,
+    string? EmergencyContactName,
+    string? EmergencyContactPhone,
+    string? Allergies,
+    string? ChronicConditions,
+    string? MedicalNotes,
+    bool HasMedicalAlerts,
+    bool IsActive,
+    byte[] RowVersion,
+    DateTime CreatedAtUtc);
+
+public sealed record CreatePatientRequest(
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    Gender Gender,
+    string Phone,
+    string? AlternatePhone,
+    string? Email,
+    string? NationalId,
+    string? Address,
+    string? EmergencyContactName,
+    string? EmergencyContactPhone,
+    string? Allergies,
+    string? ChronicConditions,
+    string? MedicalNotes);
+
+public sealed record UpdatePatientRequest(
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    Gender Gender,
+    string Phone,
+    string? AlternatePhone,
+    string? Email,
+    string? NationalId,
+    string? Address,
+    string? EmergencyContactName,
+    string? EmergencyContactPhone,
+    string? Allergies,
+    string? ChronicConditions,
+    string? MedicalNotes,
+    bool IsActive,
+    byte[]? RowVersion);
+
+public sealed record PatientAttachmentDto(
+    int Id,
+    int PatientId,
+    int? MedicalRecordId,
+    AttachmentCategory Category,
+    string OriginalFileName,
+    string ContentType,
+    long FileSizeBytes,
+    string? Notes,
+    DateTime UploadedAtUtc);
+
+public sealed record PatientOverviewDto(
+    PatientDetailDto Patient,
+    int TotalAppointments,
+    int UpcomingAppointments,
+    int CompletedVisits,
+    int ActiveTreatmentPlans,
+    decimal TotalBilledAmount,
+    decimal TotalPaidAmount,
+    decimal OutstandingBalance,
+    IReadOnlyList<PatientOverviewAppointmentDto> RecentAppointments);
+
+public sealed record PatientOverviewAppointmentDto(
+    int Id,
+    DateTime StartAtUtc,
+    int DurationMinutes,
+    string DoctorName,
+    string VisitType,
+    AppointmentStatus Status);
+
+public sealed class CreatePatientRequestValidator : AbstractValidator<CreatePatientRequest>
+{
+    public CreatePatientRequestValidator()
+    {
+        RuleFor(x => x.FirstName).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.LastName).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.DateOfBirth).LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow));
+        RuleFor(x => x.Gender).IsInEnum();
+        RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
+        RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
+        RuleFor(x => x.NationalId).MaximumLength(30);
+    }
+}
+
+public sealed class UpdatePatientRequestValidator : AbstractValidator<UpdatePatientRequest>
+{
+    public UpdatePatientRequestValidator()
+    {
+        RuleFor(x => x.FirstName).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.LastName).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.DateOfBirth).LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow));
+        RuleFor(x => x.Gender).IsInEnum();
+        RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
+        RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
+    }
+}
+
+public interface IPatientService
+{
+    Task<PagedResult<PatientSummaryDto>> SearchAsync(PagedQuery query, Gender? gender, bool? isActive, bool? hasAlerts, CancellationToken ct = default);
+    Task<PatientDetailDto> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<PatientOverviewDto> GetOverviewAsync(int id, CancellationToken ct = default);
+    Task<PatientDetailDto> CreateAsync(CreatePatientRequest request, CancellationToken ct = default);
+    Task<PatientDetailDto> UpdateAsync(int id, UpdatePatientRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<PatientAttachmentDto>> ListAttachmentsAsync(int patientId, CancellationToken ct = default);
+    Task<PatientAttachmentDto> UploadAttachmentAsync(int patientId, AttachmentCategory category, int? medicalRecordId, string? notes, string fileName, string contentType, Stream stream, long length, CancellationToken ct = default);
+    Task<(Stream Content, string ContentType, string FileName)> DownloadAttachmentAsync(int patientId, int attachmentId, CancellationToken ct = default);
+    Task DeleteAttachmentAsync(int patientId, int attachmentId, CancellationToken ct = default);
+}
+
+public class PatientService : IPatientService
+{
+    private readonly IApplicationDbContext _db;
+    private readonly ICurrentUserService _currentUser;
+    private readonly IDateTimeProvider _dateTime;
+    private readonly IFileStorageService _fileStorage;
+    private readonly IAuditService _audit;
+    private readonly IValidator<CreatePatientRequest> _createValidator;
+    private readonly IValidator<UpdatePatientRequest> _updateValidator;
+
+    public PatientService(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        IDateTimeProvider dateTime,
+        IFileStorageService fileStorage,
+        IAuditService audit,
+        IValidator<CreatePatientRequest> createValidator,
+        IValidator<UpdatePatientRequest> updateValidator)
+    {
+        _db = db;
+        _currentUser = currentUser;
+        _dateTime = dateTime;
+        _fileStorage = fileStorage;
+        _audit = audit;
+        _createValidator = createValidator;
+        _updateValidator = updateValidator;
+    }
+
+    public async Task<PagedResult<PatientSummaryDto>> SearchAsync(
+        PagedQuery query,
+        Gender? gender,
+        bool? isActive,
+        bool? hasAlerts,
+        CancellationToken ct = default)
+    {
+        var q = _db.Patients.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var s = query.Search.Trim().ToLower();
+            q = q.Where(p =>
+                p.FirstName.ToLower().Contains(s) ||
+                p.LastName.ToLower().Contains(s) ||
+                (p.FirstName + " " + p.LastName).ToLower().Contains(s) ||
+                p.PatientCode.ToLower().Contains(s) ||
+                p.Phone.Contains(s));
+        }
+
+        if (gender.HasValue) q = q.Where(p => p.Gender == gender.Value);
+        if (isActive.HasValue) q = q.Where(p => p.IsActive == isActive.Value);
+        if (hasAlerts == true)
+            q = q.Where(p => (p.Allergies != null && p.Allergies != "") || (p.ChronicConditions != null && p.ChronicConditions != ""));
+
+        bool canSeeClinicalAlertFlag = !_currentUser.IsInRole(ClinicRoles.Accountant) || _currentUser.IsInRole(ClinicRoles.Admin);
+
+        q = query.SortBy?.ToLowerInvariant() switch
+        {
+            "name" => query.SortDescending ? q.OrderByDescending(p => p.LastName).ThenByDescending(p => p.FirstName) : q.OrderBy(p => p.LastName).ThenBy(p => p.FirstName),
+            "code" => query.SortDescending ? q.OrderByDescending(p => p.PatientCode) : q.OrderBy(p => p.PatientCode),
+            _ => query.SortDescending ? q.OrderBy(p => p.CreatedAtUtc) : q.OrderByDescending(p => p.CreatedAtUtc)
+        };
+
+        return await q
+            .Select(p => new PatientSummaryDto(
+                p.Id,
+                p.PatientCode,
+                p.FirstName + " " + p.LastName,
+                p.DateOfBirth,
+                p.Gender,
+                p.Phone,
+                p.Email,
+                canSeeClinicalAlertFlag && ((p.Allergies != null && p.Allergies != "") || (p.ChronicConditions != null && p.ChronicConditions != "")),
+                p.IsActive,
+                p.CreatedAtUtc))
+            .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+    }
+
+    public async Task<PatientDetailDto> GetByIdAsync(int id, CancellationToken ct = default)
+    {
+        var p = await _db.Patients.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
+            ?? throw new NotFoundException(nameof(Patient), id);
+
+        return MapDetailDto(p);
+    }
+
+    public async Task<PatientOverviewDto> GetOverviewAsync(int id, CancellationToken ct = default)
+    {
+        var patient = await _db.Patients.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new NotFoundException(nameof(Patient), id);
+
+        var now = _dateTime.UtcNow;
+        var totalAppts = await _db.Appointments.CountAsync(a => a.PatientId == id, ct);
+        var upcomingAppts = await _db.Appointments.CountAsync(a =>
+            a.PatientId == id && a.StartAtUtc >= now &&
+            (a.Status == AppointmentStatus.Scheduled || a.Status == AppointmentStatus.Confirmed), ct);
+        var completedVisits = await _db.Appointments.CountAsync(a => a.PatientId == id && a.Status == AppointmentStatus.Completed, ct);
+
+        var activePlans = await _db.TreatmentPlans.CountAsync(tp =>
+            tp.PatientId == id &&
+            tp.Status != TreatmentPlanStatus.Completed &&
+            tp.Status != TreatmentPlanStatus.Cancelled, ct);
+
+        var invoiceTotals = await _db.Invoices.AsNoTracking()
+            .Where(i => i.PatientId == id && i.Status != InvoiceStatus.Voided && i.Status != InvoiceStatus.Draft)
+            .GroupBy(_ => 1)
+            .Select(g => new { Billed = g.Sum(x => x.TotalAmount), Paid = g.Sum(x => x.PaidAmount) })
+            .FirstOrDefaultAsync(ct);
+
+        decimal billed = invoiceTotals?.Billed ?? 0m;
+        decimal paid = invoiceTotals?.Paid ?? 0m;
+
+        var recentAppts = await _db.Appointments.AsNoTracking()
+            .Where(a => a.PatientId == id)
+            .OrderByDescending(a => a.StartAtUtc)
+            .Take(8)
+            .Select(a => new PatientOverviewAppointmentDto(
+                a.Id, a.StartAtUtc, a.DurationMinutes, a.Doctor.FullName, a.VisitType, a.Status))
+            .ToListAsync(ct);
+
+        return new PatientOverviewDto(
+            MapDetailDto(patient),
+            totalAppts,
+            upcomingAppts,
+            completedVisits,
+            activePlans,
+            billed,
+            paid,
+            Math.Max(0m, billed - paid),
+            recentAppts);
+    }
+
+    public async Task<PatientDetailDto> CreateAsync(CreatePatientRequest request, CancellationToken ct = default)
+    {
+        await _createValidator.EnsureValidAsync(request, ct);
+
+        var nationalId = string.IsNullOrWhiteSpace(request.NationalId) ? null : request.NationalId.Trim();
+        if (nationalId is not null && await _db.Patients.AnyAsync(p => p.NationalId == nationalId, ct))
+            throw new ConflictException($"A patient with National ID '{nationalId}' already exists.");
+
+        var nextNum = (await _db.Patients.MaxAsync(p => (int?)p.Id, ct) ?? 0) + 1;
+        var entity = new Patient
+        {
+            PatientCode = $"PAT-{nextNum:D4}",
+            FirstName = request.FirstName.Trim(),
+            LastName = request.LastName.Trim(),
+            DateOfBirth = request.DateOfBirth,
+            Gender = request.Gender,
+            Phone = request.Phone.Trim(),
+            AlternatePhone = request.AlternatePhone?.Trim(),
+            Email = request.Email?.Trim(),
+            NationalId = nationalId,
+            Address = request.Address?.Trim(),
+            EmergencyContactName = request.EmergencyContactName?.Trim(),
+            EmergencyContactPhone = request.EmergencyContactPhone?.Trim(),
+            Allergies = request.Allergies?.Trim(),
+            ChronicConditions = request.ChronicConditions?.Trim(),
+            MedicalNotes = request.MedicalNotes?.Trim(),
+            IsActive = true
+        };
+
+        _db.Patients.Add(entity);
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("PatientCreated", nameof(Patient), entity.Id.ToString(), null, new { entity.PatientCode }, ct: ct);
+
+        return MapDetailDto(entity);
+    }
+
+    public async Task<PatientDetailDto> UpdateAsync(int id, UpdatePatientRequest request, CancellationToken ct = default)
+    {
+        await _updateValidator.EnsureValidAsync(request, ct);
+
+        var entity = await _db.Patients.FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new NotFoundException(nameof(Patient), id);
+
+        if (request.RowVersion is { Length: > 0 } && !entity.RowVersion.SequenceEqual(request.RowVersion))
+            throw new ConflictException("Patient record was modified by another user. Refresh and try again.");
+
+        var nationalId = string.IsNullOrWhiteSpace(request.NationalId) ? null : request.NationalId.Trim();
+        if (nationalId is not null && await _db.Patients.AnyAsync(p => p.Id != id && p.NationalId == nationalId, ct))
+            throw new ConflictException($"Another patient already has National ID '{nationalId}'.");
+
+        entity.FirstName = request.FirstName.Trim();
+        entity.LastName = request.LastName.Trim();
+        entity.DateOfBirth = request.DateOfBirth;
+        entity.Gender = request.Gender;
+        entity.Phone = request.Phone.Trim();
+        entity.AlternatePhone = request.AlternatePhone?.Trim();
+        entity.Email = request.Email?.Trim();
+        entity.NationalId = nationalId;
+        entity.Address = request.Address?.Trim();
+        entity.EmergencyContactName = request.EmergencyContactName?.Trim();
+        entity.EmergencyContactPhone = request.EmergencyContactPhone?.Trim();
+        entity.IsActive = request.IsActive;
+
+        // Only Doctors or Admin can update clinical allergy/chronic medical alerts; Receptionists update demographics only
+        if (_currentUser.IsInRole(ClinicRoles.Doctor) || _currentUser.IsInRole(ClinicRoles.Admin))
+        {
+            entity.Allergies = request.Allergies?.Trim();
+            entity.ChronicConditions = request.ChronicConditions?.Trim();
+            entity.MedicalNotes = request.MedicalNotes?.Trim();
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflictException("Patient record was concurrently modified. Please refresh and retry.");
+        }
+
+        await _audit.LogAsync("PatientUpdated", nameof(Patient), entity.Id.ToString(), ct: ct);
+        return MapDetailDto(entity);
+    }
+
+    public async Task<IReadOnlyList<PatientAttachmentDto>> ListAttachmentsAsync(int patientId, CancellationToken ct = default)
+    {
+        if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
+            throw new NotFoundException(nameof(Patient), patientId);
+
+        bool onlyAdministrative = IsReceptionistOnly();
+        var q = _db.PatientAttachments.AsNoTracking()
+            .Where(a => a.PatientId == patientId && !a.IsDeleted);
+
+        if (onlyAdministrative)
+        {
+            q = q.Where(a => a.Category == AttachmentCategory.ConsentForm || a.Category == AttachmentCategory.IdDocument);
+        }
+
+        return await q
+            .OrderByDescending(a => a.UploadedAtUtc)
+            .Select(a => new PatientAttachmentDto(
+                a.Id, a.PatientId, a.MedicalRecordId, a.Category,
+                a.OriginalFileName, a.ContentType, a.FileSizeBytes, a.Notes, a.UploadedAtUtc))
+            .ToListAsync(ct);
+    }
+
+    public async Task<PatientAttachmentDto> UploadAttachmentAsync(
+        int patientId,
+        AttachmentCategory category,
+        int? medicalRecordId,
+        string? notes,
+        string fileName,
+        string contentType,
+        Stream stream,
+        long length,
+        CancellationToken ct = default)
+    {
+        if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
+            throw new NotFoundException(nameof(Patient), patientId);
+
+        if (IsReceptionistOnly() && category is not (AttachmentCategory.ConsentForm or AttachmentCategory.IdDocument))
+            throw new ForbiddenException("Receptionists may only upload Consent Forms or ID Documents.");
+
+        if (medicalRecordId.HasValue)
+        {
+            var mrExists = await _db.MedicalRecords.AnyAsync(m => m.Id == medicalRecordId.Value && m.PatientId == patientId, ct);
+            if (!mrExists)
+                throw new NotFoundException("MedicalRecord", medicalRecordId.Value);
+        }
+
+        var stored = await _fileStorage.SaveValidatedPatientFileAsync(patientId, fileName, contentType, stream, length, ct);
+
+        var entity = new PatientAttachment
+        {
+            PatientId = patientId,
+            MedicalRecordId = medicalRecordId,
+            UploadedByUserId = _currentUser.UserIdRequired,
+            Category = category,
+            OriginalFileName = stored.SanitizedOriginalName,
+            StoredFileName = stored.StoredFileName,
+            ContentType = stored.ContentType,
+            FileSizeBytes = stored.FileSizeBytes,
+            Notes = notes?.Trim(),
+            UploadedAtUtc = _dateTime.UtcNow
+        };
+
+        _db.PatientAttachments.Add(entity);
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("PatientAttachmentUploaded", nameof(PatientAttachment), entity.Id.ToString(), null, new { patientId, category, stored.FileSizeBytes }, ct: ct);
+
+        return new PatientAttachmentDto(
+            entity.Id, entity.PatientId, entity.MedicalRecordId, entity.Category,
+            entity.OriginalFileName, entity.ContentType, entity.FileSizeBytes, entity.Notes, entity.UploadedAtUtc);
+    }
+
+    public async Task<(Stream Content, string ContentType, string FileName)> DownloadAttachmentAsync(
+        int patientId,
+        int attachmentId,
+        CancellationToken ct = default)
+    {
+        var att = await _db.PatientAttachments.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == attachmentId && a.PatientId == patientId && !a.IsDeleted, ct)
+            ?? throw new NotFoundException(nameof(PatientAttachment), attachmentId);
+
+        if (IsReceptionistOnly() && att.Category is not (AttachmentCategory.ConsentForm or AttachmentCategory.IdDocument))
+            throw new ForbiddenException("Receptionists are not authorized to access clinical X-rays or medical reports.");
+
+        var stream = await _fileStorage.OpenReadAsync(patientId, att.StoredFileName, ct);
+        await _audit.LogAsync("PatientAttachmentDownloaded", nameof(PatientAttachment), att.Id.ToString(), ct: ct);
+        return (stream, att.ContentType, att.OriginalFileName);
+    }
+
+    public async Task DeleteAttachmentAsync(int patientId, int attachmentId, CancellationToken ct = default)
+    {
+        var att = await _db.PatientAttachments
+            .FirstOrDefaultAsync(a => a.Id == attachmentId && a.PatientId == patientId && !a.IsDeleted, ct)
+            ?? throw new NotFoundException(nameof(PatientAttachment), attachmentId);
+
+        if (!_currentUser.IsInRole(ClinicRoles.Admin) && att.UploadedByUserId != _currentUser.UserIdRequired)
+            throw new ForbiddenException("Only Admin or the uploading Doctor may remove this attachment.");
+
+        att.IsDeleted = true;
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogAsync("PatientAttachmentDeleted", nameof(PatientAttachment), att.Id.ToString(), ct: ct);
+    }
+
+    private bool IsReceptionistOnly() =>
+        _currentUser.IsInRole(ClinicRoles.Receptionist) &&
+        !_currentUser.IsInRole(ClinicRoles.Admin) &&
+        !_currentUser.IsInRole(ClinicRoles.Doctor);
+
+    private PatientDetailDto MapDetailDto(Patient p)
+    {
+        bool isAdminOrDoctor = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.IsInRole(ClinicRoles.Doctor);
+        bool isReceptionist = _currentUser.IsInRole(ClinicRoles.Receptionist);
+
+        // Accountants never receive clinical alerts or notes; Receptionists receive safety alert banner (Allergies/Chronic) but not clinical medical notes
+        string? allergies = (isAdminOrDoctor || isReceptionist) ? p.Allergies : null;
+        string? chronic = (isAdminOrDoctor || isReceptionist) ? p.ChronicConditions : null;
+        string? medicalNotes = isAdminOrDoctor ? p.MedicalNotes : null;
+
+        return new PatientDetailDto(
+            p.Id,
+            p.PatientCode,
+            p.FirstName,
+            p.LastName,
+            p.DateOfBirth,
+            p.Gender,
+            p.Phone,
+            p.AlternatePhone,
+            p.Email,
+            p.NationalId,
+            p.Address,
+            p.EmergencyContactName,
+            p.EmergencyContactPhone,
+            allergies,
+            chronic,
+            medicalNotes,
+            (isAdminOrDoctor || isReceptionist) && p.HasMedicalAlerts,
+            p.IsActive,
+            p.RowVersion,
+            p.CreatedAtUtc);
+    }
+}
