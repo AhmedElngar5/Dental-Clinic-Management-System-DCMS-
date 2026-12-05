@@ -193,6 +193,19 @@ public class DoctorService : IDoctorService
 
     public async Task<DoctorDto> UpdateAsync(int id, UpdateDoctorRequest request, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Trim().Length > 150)
+            throw new ValidationAppException("fullName", "Full name is required and cannot exceed 150 characters.");
+        if (string.IsNullOrWhiteSpace(request.Specialization) || request.Specialization.Trim().Length > 100)
+            throw new ValidationAppException("specialization", "Specialization is required and cannot exceed 100 characters.");
+        if (string.IsNullOrWhiteSpace(request.LicenseNumber) || request.LicenseNumber.Trim().Length > 50)
+            throw new ValidationAppException("licenseNumber", "License number is required and cannot exceed 50 characters.");
+        if (string.IsNullOrWhiteSpace(request.Phone) || request.Phone.Trim().Length > 30)
+            throw new ValidationAppException("phone", "Phone is required and cannot exceed 30 characters.");
+        if (string.IsNullOrWhiteSpace(request.ColorHex) || request.ColorHex.Trim().Length > 10)
+            throw new ValidationAppException("colorHex", "Color hex is required and cannot exceed 10 characters.");
+        if (request.ConsultationFee < 0m)
+            throw new ValidationAppException("consultationFee", "Consultation fee cannot be negative.");
+
         var doc = await _db.Doctors.FirstOrDefaultAsync(d => d.Id == id, ct)
             ?? throw new NotFoundException(nameof(Doctor), id);
 
@@ -293,8 +306,8 @@ public class DoctorService : IDoctorService
         if (request.EndAtUtc <= request.StartAtUtc)
             throw new ValidationAppException("endAtUtc", "Time-off end time must be after start time.");
 
-        if (string.IsNullOrWhiteSpace(request.Reason))
-            throw new ValidationAppException("reason", "Time-off reason is required.");
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 250)
+            throw new ValidationAppException("reason", "Time-off reason is required and cannot exceed 250 characters.");
 
         var hasBookings = await _db.Appointments.AnyAsync(a =>
             a.DoctorId == doctorId &&

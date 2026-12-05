@@ -313,8 +313,14 @@ public class ClinicAdminService : IClinicAdminService
 
     public async Task<ClinicSettingsDto> UpdateSettingsAsync(UpdateClinicSettingsRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.ClinicName))
-            throw new ValidationAppException("clinicName", "Clinic name is required.");
+        if (string.IsNullOrWhiteSpace(request.ClinicName) || request.ClinicName.Trim().Length > 150)
+            throw new ValidationAppException("clinicName", "Clinic name is required and cannot exceed 150 characters.");
+        if (string.IsNullOrWhiteSpace(request.Phone) || request.Phone.Trim().Length > 30)
+            throw new ValidationAppException("phone", "Phone is required and cannot exceed 30 characters.");
+        if (string.IsNullOrWhiteSpace(request.Address) || request.Address.Trim().Length > 300)
+            throw new ValidationAppException("address", "Address is required and cannot exceed 300 characters.");
+        if (string.IsNullOrWhiteSpace(request.CurrencyCode) || request.CurrencyCode.Trim().Length > 10)
+            throw new ValidationAppException("currencyCode", "Currency code is required and cannot exceed 10 characters.");
         if (request.DefaultSlotMinutes is <= 0 or > 120)
             throw new ValidationAppException("defaultSlotMinutes", "Slot minutes must be between 1 and 120.");
         if (request.DefaultTaxRatePercent is < 0 or > 100)
@@ -358,8 +364,9 @@ public class ClinicAdminService : IClinicAdminService
 
     public async Task<OperatoryDto> CreateOperatoryAsync(UpsertOperatoryRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.RoomCode) || string.IsNullOrWhiteSpace(request.Name))
-            throw new ValidationAppException("operatory", "Room code and name are required.");
+        if (string.IsNullOrWhiteSpace(request.RoomCode) || request.RoomCode.Trim().Length > 20 ||
+            string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 60)
+            throw new ValidationAppException("operatory", "Room code (max 20) and name (max 60) are required.");
 
         var settings = await _db.ClinicSettings.OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
             ?? throw new NotFoundException("ClinicSettings", 1);
@@ -384,6 +391,10 @@ public class ClinicAdminService : IClinicAdminService
 
     public async Task<OperatoryDto> UpdateOperatoryAsync(int id, UpsertOperatoryRequest request, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(request.RoomCode) || request.RoomCode.Trim().Length > 20 ||
+            string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 60)
+            throw new ValidationAppException("operatory", "Room code (max 20) and name (max 60) are required.");
+
         var op = await _db.Operatories.FirstOrDefaultAsync(o => o.Id == id, ct)
             ?? throw new NotFoundException(nameof(Operatory), id);
 
