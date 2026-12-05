@@ -14,6 +14,8 @@ using DentalClinic.Application.Features.TreatmentPlans;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Enums;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DentalClinic.Tests.Integration;
 
@@ -408,6 +410,53 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
         // Audit logs contain recorded admin actions
         var logs = await admin.GetFromJsonAsync<PagedResult<AuditLogDto>>("/api/clinic/audit-logs?action=OperatoryCreated");
         Assert.NotEmpty(logs!.Items);
+    }
+
+    [Fact]
+    public async Task ProductionSeed_InitialAdminBootstrap_CreatesAdminWithoutDemoUsers()
+    {
+        var dbName = $"DentalClinic_ProdSeed_{Guid.NewGuid():N}";
+        using var prodFactory = new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production");
+                builder.UseSetting("ConnectionStrings:DefaultConnection",
+                    $"Server=(localdb)\\MSSQLLocalDB;Database={dbName};Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True");
+                builder.UseSetting("Jwt:SigningKey", "Prod-Seed-Test-256Bit-Jwt-Key-Do-Not-Use-In-Real-Prod-2026!");
+                builder.UseSetting("Database:AutoMigrateOnStartup", "true");
+                builder.UseSetting("Database:AutoSeedOnStartup", "true");
+                builder.UseSetting("Seed:EnableDemoUsers", "false");
+                builder.UseSetting("Seed:InitialAdmin:Email", "owner@clientclinic.local");
+                builder.UseSetting("Seed:InitialAdmin:FullName", "Client Owner");
+                builder.UseSetting("Seed:InitialAdmin:Password", "ClientAdmin@2026!");
+            });
+
+        var client = prodFactory.CreateClient();
+        try
+        {
+            // Initial admin can log in
+            var adminLogin = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest("owner@clientclinic.local", "ClientAdmin@2026!"));
+            Assert.Equal(HttpStatusCode.OK, adminLogin.StatusCode);
+            var auth = (await adminLogin.Content.ReadFromJsonAsync<AuthResponse>())!;
+            Assert.Contains(ClinicRoles.Admin, auth.User.Roles);
+
+            // Demo users MUST NOT exist when EnableDemoUsers = false
+            var demoLogin = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest("dr.salma@dentalclinic.local", "ClinicUser@2026!"));
+            Assert.Equal(HttpStatusCode.Unauthorized, demoLogin.StatusCode);
+
+            // ClinicSettings & Procedures & FDI catalog were seeded
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+            var settings = await client.GetFromJsonAsync<ClinicSettingsDto>("/api/clinic/settings");
+            Assert.NotNull(settings);
+            var procs = await client.GetFromJsonAsync<List<ProcedureDto>>("/api/procedures");
+            Assert.NotEmpty(procs!);
+        }
+        finally
+        {
+            using var scope = prodFactory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>();
+            await db.Database.EnsureDeletedAsync();
+        }
     }
 
     private static DateOnly NextWeekday(DateOnly start, DayOfWeek target)

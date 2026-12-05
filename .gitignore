@@ -2,6 +2,8 @@
 bin/
 obj/
 out/
+publish/
+release/
 .vs/
 .vscode/
 .idea/
