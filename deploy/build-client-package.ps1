@@ -1,6 +1,9 @@
 param(
     [string]$OutputDir = "release\DCMS-Client-Package",
-    [string]$ZipPath = "release\DCMS-Client-Release.zip"
+    [string]$ZipPath = "release\DCMS-Client-Release.zip",
+    [switch]$SelfContained,
+    [switch]$EnableDemoUsers,
+    [string]$RuntimeIdentifier = "win-x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,10 +19,21 @@ if (Test-Path $fullOut) {
 New-Item -ItemType Directory -Path $fullOut | Out-Null
 
 Write-Host "1/4 Publishing ASP.NET Core API (Release)..." -ForegroundColor Cyan
-dotnet publish "src\DentalClinic.API\DentalClinic.API.csproj" -c Release -o $fullOut --no-restore
+$publishArgs = @(
+    "publish", "src\DentalClinic.API\DentalClinic.API.csproj",
+    "-c", "Release",
+    "-o", $fullOut
+)
+if ($SelfContained) {
+    $publishArgs += @("-r", $RuntimeIdentifier, "--self-contained", "true")
+} else {
+    $publishArgs += "--no-restore"
+}
+
+& dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
-# Remove development settings from client release package so demo users/dev keys cannot accidentally ship
+# Remove development settings from release package
 $devJson = Join-Path $fullOut "appsettings.Development.json"
 if (Test-Path $devJson) { Remove-Item $devJson -Force }
 $httpFile = Join-Path $fullOut "DentalClinic.API.http"
@@ -37,7 +51,10 @@ $wwwroot = Join-Path $fullOut "wwwroot"
 New-Item -ItemType Directory -Path $wwwroot -Force | Out-Null
 Copy-Item -Path "frontend\dist\*" -Destination $wwwroot -Recurse -Force
 
-Write-Host "4/4 Copying database script, production template, and setup guide..." -ForegroundColor Cyan
+$storageDir = Join-Path $fullOut "SecureStorage"
+New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
+
+Write-Host "4/4 Copying database script, production template, and guides..." -ForegroundColor Cyan
 $sqlDir = Join-Path $fullOut "Database"
 New-Item -ItemType Directory -Path $sqlDir -Force | Out-Null
 Copy-Item "deploy\migrate.sql" (Join-Path $sqlDir "migrate.sql") -Force
@@ -45,10 +62,27 @@ Copy-Item "deploy\appsettings.Production.template.json" (Join-Path $fullOut "app
 Copy-Item "deploy\Setup-And-Run.ps1" (Join-Path $fullOut "Setup-And-Run.ps1") -Force
 Copy-Item "deploy\Start-Clinic.bat" (Join-Path $fullOut "Start-Clinic.bat") -Force
 Copy-Item "deploy\CLIENT_HANDOVER_GUIDE.md" (Join-Path $fullOut "CLIENT_HANDOVER_GUIDE.md") -Force
+if (Test-Path "deploy\FREE_HOSTING_GUIDE.md") {
+    Copy-Item "deploy\FREE_HOSTING_GUIDE.md" (Join-Path $fullOut "FREE_HOSTING_GUIDE.md") -Force
+}
+
+if ($EnableDemoUsers) {
+    $cfg = Get-Content "deploy\appsettings.Production.template.json" -Raw | ConvertFrom-Json
+    $bytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $cfg.Jwt.SigningKey = [System.BitConverter]::ToString($bytes).Replace("-", "")
+    $cfg.ConnectionStrings.DefaultConnection = "REPLACE_WITH_YOUR_SQL_SERVER_CONNECTION_STRING"
+    $cfg.Database.AutoMigrateOnStartup = $true
+    $cfg.Database.AutoSeedOnStartup = $true
+    $cfg.Server.EnableHttpsRedirection = $false
+    $cfg.Seed.EnableDemoUsers = $true
+    $cfg.Seed | Add-Member -NotePropertyName "DefaultPassword" -NotePropertyValue "ClinicUser@2026!" -Force
+    $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path (Join-Path $fullOut "appsettings.Production.json") -Encoding UTF8
+}
 
 if (Test-Path $fullZip) { Remove-Item $fullZip -Force }
 Compress-Archive -Path (Join-Path $fullOut "*") -DestinationPath $fullZip -CompressionLevel Optimal
 
-Write-Host "Client delivery package ready:" -ForegroundColor Green
+Write-Host "Package ready:" -ForegroundColor Green
 Write-Host "  Folder: $fullOut"
 Write-Host "  Zip:    $fullZip"
