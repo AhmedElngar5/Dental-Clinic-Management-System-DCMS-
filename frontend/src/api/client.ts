@@ -67,11 +67,11 @@ async function tryRefreshToken(): Promise<string | null> {
   return refreshPromise;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise<Response> {
   const { accessToken } = getStoredAuth();
   const headers = new Headers(init.headers);
 
-  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+  if (!(init.body instanceof FormData) && !headers.has('Content-Type') && init.body !== undefined) {
     headers.set('Content-Type', 'application/json');
   }
   if (accessToken) {
@@ -87,6 +87,12 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       res = await fetch(path, { ...init, headers });
     }
   }
+
+  return res;
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetchWithAuthRetry(path, init);
 
   if (res.status === 204) {
     return undefined as T;
@@ -110,10 +116,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 }
 
 export async function apiDownloadBlob(path: string): Promise<Blob> {
-  const { accessToken } = getStoredAuth();
-  const res = await fetch(path, {
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
-  });
+  const res = await fetchWithAuthRetry(path);
   if (!res.ok) {
     throw new ApiError(`Download failed (${res.status})`, res.status);
   }

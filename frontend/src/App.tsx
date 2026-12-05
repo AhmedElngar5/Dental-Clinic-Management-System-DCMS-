@@ -11,10 +11,17 @@ import { LoginPage } from './pages/LoginPage';
 import { PatientProfilePage } from './pages/PatientProfilePage';
 import { PatientsPage } from './pages/PatientsPage';
 
+import type { RoleName } from './types/api';
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="min-h-screen flex items-center justify-center text-slate-500">Loading clinic session...</div>;
   return user ? <>{children}</> : <Navigate to="/login" replace />;
+}
+
+function RoleRoute({ roles, children }: { roles: RoleName[]; children: React.ReactNode }) {
+  const { hasRole } = useAuth();
+  return hasRole(...roles) ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 export function App() {
@@ -35,8 +42,22 @@ export function App() {
             <Route path="/patients" element={<PatientsPage />} />
             <Route path="/patients/:id" element={<PatientProfilePage />} />
             <Route path="/doctors" element={<DoctorsPage />} />
-            <Route path="/billing" element={<BillingPage />} />
-            <Route path="/admin" element={<AdminPage />} />
+            <Route
+              path="/billing"
+              element={
+                <RoleRoute roles={['Admin', 'Accountant', 'Receptionist']}>
+                  <BillingPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <RoleRoute roles={['Admin']}>
+                  <AdminPage />
+                </RoleRoute>
+              }
+            />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
