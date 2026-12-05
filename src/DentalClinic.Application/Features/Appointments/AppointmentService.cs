@@ -285,6 +285,9 @@ public class AppointmentService : IAppointmentService
         var startUtc = DateTime.SpecifyKind(request.StartAtUtc, DateTimeKind.Utc);
         var endUtc = startUtc.AddMinutes(request.DurationMinutes);
 
+        if (startUtc < _dateTime.UtcNow.AddMinutes(-5))
+            throw new ValidationAppException("startAtUtc", "Appointments cannot be rescheduled into the past.");
+
         await _db.ExecuteInTransactionAsync(async innerCt =>
         {
             var existing = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == id, innerCt)

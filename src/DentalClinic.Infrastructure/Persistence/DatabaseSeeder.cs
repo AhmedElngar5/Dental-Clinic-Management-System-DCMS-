@@ -102,7 +102,25 @@ public static class DatabaseSeeder
             await db.SaveChangesAsync(ct);
         }
 
-        // 5. Optional Demo Users / Doctors / Sample Patient (Development or explicitly enabled)
+        // 5. Optional Production Initial Admin Bootstrap (only when no Admin exists yet & explicitly configured)
+        var initialAdminEmail = configuration["Seed:InitialAdmin:Email"];
+        var initialAdminPassword = configuration["Seed:InitialAdmin:Password"];
+        var initialAdminName = configuration["Seed:InitialAdmin:FullName"];
+        if (!string.IsNullOrWhiteSpace(initialAdminEmail) && !string.IsNullOrWhiteSpace(initialAdminPassword))
+        {
+            var existingAdmins = await userManager.GetUsersInRoleAsync(ClinicRoles.Admin);
+            if (existingAdmins.Count == 0)
+            {
+                await EnsureUserAsync(
+                    userManager,
+                    initialAdminEmail.Trim(),
+                    string.IsNullOrWhiteSpace(initialAdminName) ? "Clinic Administrator" : initialAdminName.Trim(),
+                    ClinicRoles.Admin,
+                    initialAdminPassword);
+            }
+        }
+
+        // 6. Optional Demo Users / Doctors / Sample Patient (Development or explicitly enabled)
         var seedDemo = configuration.GetValue<bool>("Seed:EnableDemoUsers");
         if (!seedDemo)
             return;

@@ -321,6 +321,13 @@ public class TreatmentPlanService : ITreatmentPlanService
 
     public async Task<TreatmentPlanDto> UpdateAsync(int id, UpdateTreatmentPlanRequest request, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Trim().Length > 150)
+            throw new ValidationAppException("title", "Treatment plan title is required and cannot exceed 150 characters.");
+        if (request.ClinicalNotes is { Length: > 1000 })
+            throw new ValidationAppException("clinicalNotes", "Clinical notes cannot exceed 1000 characters.");
+        if (!Enum.IsDefined(request.Status))
+            throw new ValidationAppException("status", "Invalid treatment plan status.");
+
         var doctorId = _currentUser.DoctorId
             ?? throw new ForbiddenException("Only authenticated Doctors may modify treatment plans.");
 

@@ -234,6 +234,17 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<MedicalRecordDto> UpdateDraftAsync(int id, UpdateMedicalRecordDraftRequest request, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(request.ChiefComplaint) || request.ChiefComplaint.Trim().Length > 500)
+            throw new ValidationAppException("chiefComplaint", "Chief complaint is required and cannot exceed 500 characters.");
+        if (string.IsNullOrWhiteSpace(request.ExaminationFindings) || request.ExaminationFindings.Trim().Length > 2000)
+            throw new ValidationAppException("examinationFindings", "Examination findings are required and cannot exceed 2000 characters.");
+        if (request.ClinicalNotes is { Length: > 4000 })
+            throw new ValidationAppException("clinicalNotes", "Clinical notes cannot exceed 4000 characters.");
+        if (request.MedicalHistoryUpdate is { Length: > 1000 })
+            throw new ValidationAppException("medicalHistoryUpdate", "Medical history update cannot exceed 1000 characters.");
+        if (request.Diagnoses.Any(d => string.IsNullOrWhiteSpace(d.Description) || d.Description.Trim().Length > 500 || !Enum.IsDefined(d.Severity)))
+            throw new ValidationAppException("diagnoses", "Each diagnosis must have a valid severity and non-empty description (max 500 chars).");
+
         var doctorId = RequireDoctorId();
         var record = await _db.MedicalRecords
             .Include(m => m.Diagnoses)

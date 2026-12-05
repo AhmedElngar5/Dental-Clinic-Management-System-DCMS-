@@ -161,8 +161,9 @@ public class AuthService : IAuthService
             return;
 
         var hash = _jwt.HashToken(request.RefreshToken);
+        var userId = _currentUser.UserIdRequired;
         var token = await _db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
-        if (token is not null && !token.IsRevoked)
+        if (token is not null && token.UserId == userId && !token.IsRevoked)
         {
             token.RevokedAtUtc = _dateTime.UtcNow;
             await _db.SaveChangesAsync(ct);

@@ -31,9 +31,17 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-if (!app.Environment.IsEnvironment("Testing"))
+if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Server:EnableHttpsRedirection", true))
 {
     app.UseHttpsRedirection();
+}
+
+var wwwrootPath = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+var hasSpaIndex = Directory.Exists(wwwrootPath) && File.Exists(Path.Combine(wwwrootPath, "index.html"));
+if (hasSpaIndex)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
 }
 
 app.UseCors(ServiceExtensions.CorsPolicyName);
@@ -46,16 +54,31 @@ app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "DentalClinic.API" }))
    .AllowAnonymous();
 
-// Apply EF Core migrations & seed on startup in Development (Testing runs via ClinicApiFactory; production uses generated SQL migration scripts)
-if (app.Environment.IsDevelopment())
+if (hasSpaIndex)
 {
-    using var scope = app.Services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    if (db.Database.IsSqlServer())
+    app.MapFallbackToFile("index.html").AllowAnonymous();
+}
+
+// Apply EF Core migrations & seed on startup (Development always; Production controlled via Database:* config flags)
+if (!app.Environment.IsEnvironment("Testing"))
+{
+    var autoMigrate = app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup");
+    var autoSeed = app.Environment.IsDevelopment() || app.Configuration.GetValue("Database:AutoSeedOnStartup", true);
+
+    if (autoMigrate)
     {
-        await db.Database.MigrateAsync();
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.MigrateAsync();
+        }
     }
-    await DatabaseSeeder.SeedAsync(app.Services, app.Configuration);
+
+    if (autoSeed)
+    {
+        await DatabaseSeeder.SeedAsync(app.Services, app.Configuration);
+    }
 }
 
 app.Run();

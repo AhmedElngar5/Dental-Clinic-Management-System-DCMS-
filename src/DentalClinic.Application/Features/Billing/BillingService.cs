@@ -209,6 +209,17 @@ public class BillingService : IBillingService
         if (request.DiscountAmount < 0m)
             throw new ValidationAppException("discountAmount", "Discount cannot be negative.");
 
+        if (request.Notes is { Length: > 500 })
+            throw new ValidationAppException("notes", "Invoice notes cannot exceed 500 characters.");
+
+        if (request.TreatmentPlanId.HasValue)
+        {
+            var planMatchesPatient = await _db.TreatmentPlans.AsNoTracking()
+                .AnyAsync(tp => tp.Id == request.TreatmentPlanId.Value && tp.PatientId == request.PatientId, ct);
+            if (!planMatchesPatient)
+                throw new ValidationAppException("treatmentPlanId", $"Treatment plan #{request.TreatmentPlanId.Value} was not found for patient #{request.PatientId}.");
+        }
+
         bool hasPlanItems = request.TreatmentItemIds is { Count: > 0 };
         bool hasCustom = request.CustomLines is { Count: > 0 };
         if (!hasPlanItems && !hasCustom)
@@ -257,6 +268,9 @@ public class BillingService : IBillingService
                     if (ti.TreatmentPlan.PatientId != request.PatientId)
                         throw new DomainException($"Treatment item #{ti.Id} does not belong to patient #{request.PatientId}.");
 
+                    if (request.TreatmentPlanId.HasValue && ti.TreatmentPlanId != request.TreatmentPlanId.Value)
+                        throw new ValidationAppException("treatmentItemIds", $"Treatment item #{ti.Id} does not belong to treatment plan #{request.TreatmentPlanId.Value}.");
+
                     if (ti.Status == TreatmentItemStatus.Cancelled)
                         throw new DomainException($"Cancelled treatment item #{ti.Id} cannot be billed.");
 
@@ -280,10 +294,14 @@ public class BillingService : IBillingService
                 {
                     if (string.IsNullOrWhiteSpace(line.Description))
                         throw new ValidationAppException("customLines", "Line description is required.");
+                    if (line.Description.Trim().Length > 200)
+                        throw new ValidationAppException("customLines", "Line description cannot exceed 200 characters.");
                     if (line.Quantity <= 0)
                         throw new ValidationAppException("customLines", "Line quantity must be greater than zero.");
                     if (line.UnitPrice < 0m)
                         throw new ValidationAppException("customLines", "Line unit price cannot be negative.");
+                    if (line.ProcedureId.HasValue && !await _db.Procedures.AnyAsync(p => p.Id == line.ProcedureId.Value, innerCt))
+                        throw new NotFoundException(nameof(Procedure), line.ProcedureId.Value);
 
                     var unit = Math.Round(line.UnitPrice, 2, MidpointRounding.AwayFromZero);
                     invoice.Items.Add(new InvoiceItem
@@ -332,6 +350,9 @@ public class BillingService : IBillingService
 
     public async Task<InvoiceDto> VoidInvoiceAsync(int id, VoidInvoiceRequest request, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 300)
+            throw new ValidationAppException("reason", "Void reason is required and cannot exceed 300 characters.");
+
         var invoice = await _db.Invoices
             .Include(i => i.Items)
             .FirstOrDefaultAsync(i => i.Id == id, ct)
@@ -411,8 +432,8 @@ public class BillingService : IBillingService
 
     public async Task<PaymentDto> ReversePaymentAsync(int paymentId, ReversePaymentRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Reason))
-            throw new ValidationAppException("reason", "Reversal reason is required.");
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 250)
+            throw new ValidationAppException("reason", "Reversal reason is required and cannot exceed 250 characters.");
 
         var now = _dateTime.UtcNow;
         var reversalId = await _db.ExecuteInTransactionAsync(async innerCt =>
