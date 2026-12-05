@@ -12,11 +12,8 @@
 
 ## 2. التشغيل السريع للعيادة (Kestrel / شبكة محلية)
 1. فك ضغط الحزمة في مجلد مثل `C:\DCMS`.
-2. افتح **PowerShell** داخل المجلد ونفّذ:
-   ```powershell
-   .\Setup-And-Run.ps1
-   ```
-   *(أو لتشغيله على عنوان الشبكة المحلية للعيادة على بورت 5000: `.\Setup-And-Run.ps1 -ListenUrl "http://0.0.0.0:5000"`)*
+2. اضغط ضغطتين على **`Start-Clinic.bat`** (أو من PowerShell نفّذ `powershell -ExecutionPolicy Bypass -File .\Setup-And-Run.ps1`).
+   *(أو لتشغيله على عنوان الشبكة المحلية للعيادة على بورت 5000: `.\Start-Clinic.bat -ListenUrl "http://0.0.0.0:5000"`)*
 3. في أول تشغيل فقط، سيطلب السكربت:
    - **Connection String** لقاعدة بيانات SQL Server (أو اضغط Enter لاستخدام `MSSQLLocalDB`).
    - **بريد واسم وكلمة مرور أول مدير نظام (`Admin`)** للعيادة (كلمة المرور 8+ أحرف وتحتوي حرف كبير وصغير ورقم ورمز).

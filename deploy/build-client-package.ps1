@@ -43,6 +43,7 @@ New-Item -ItemType Directory -Path $sqlDir -Force | Out-Null
 Copy-Item "deploy\migrate.sql" (Join-Path $sqlDir "migrate.sql") -Force
 Copy-Item "deploy\appsettings.Production.template.json" (Join-Path $fullOut "appsettings.Production.template.json") -Force
 Copy-Item "deploy\Setup-And-Run.ps1" (Join-Path $fullOut "Setup-And-Run.ps1") -Force
+Copy-Item "deploy\Start-Clinic.bat" (Join-Path $fullOut "Start-Clinic.bat") -Force
 Copy-Item "deploy\CLIENT_HANDOVER_GUIDE.md" (Join-Path $fullOut "CLIENT_HANDOVER_GUIDE.md") -Force
 
 if (Test-Path $fullZip) { Remove-Item $fullZip -Force }
