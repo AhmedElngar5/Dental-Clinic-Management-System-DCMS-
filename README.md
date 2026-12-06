@@ -42,7 +42,10 @@ DentalClinic.slnx
 - Microsoft SQL Server / LocalDB (`MSSQLLocalDB`)
 - Node.js 20+ (for React frontend)
 
-### 1. Run Backend API
+### One-Click Start (Windows)
+Double-click [`Start-Dev.bat`](Start-Dev.bat) (or run `powershell -ExecutionPolicy Bypass -File .\Start-Dev.ps1`) to automatically start `MSSQLLocalDB`, install `frontend` npm packages if needed, launch both the Backend API (`http://localhost:5265`) and React Frontend (`http://localhost:5173`), and open the app in your browser.
+
+### 1. Run Backend API (Manual)
 ```powershell
 dotnet restore DentalClinic.slnx
 dotnet ef database update -p src/DentalClinic.Infrastructure -s src/DentalClinic.API
