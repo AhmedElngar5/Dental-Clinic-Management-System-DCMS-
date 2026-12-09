@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ArrowRight,
   CalendarClock,
   CalendarPlus,
   Check,
   Clock,
+  Eye,
   ShieldAlert,
   XCircle
 } from 'lucide-react';
@@ -59,7 +61,7 @@ interface OpenSlot {
 
 export function AppointmentsPage() {
   const { user, hasRole } = useAuth();
-  const { t, formatDate, formatTime, formatNumber } = useLanguage();
+  const { t, formatDate, formatDateTime, formatTime, formatNumber } = useLanguage();
   const [searchParams] = useSearchParams();
 
   const canBook = hasRole('Admin', 'Receptionist');
@@ -80,6 +82,7 @@ export function AppointmentsPage() {
   const [filterDate, setFilterDate] = useState<string>('');
 
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -390,6 +393,21 @@ export function AppointmentsPage() {
                 {t('appts.todayButton')}
               </Button>
 
+              {isDoctor && user?.doctorId && (
+                <Button
+                  variant={filterDoctorId === String(user.doctorId) ? 'primary' : 'outline'}
+                  size="sm"
+                  onClick={() => {
+                    setFilterDoctorId((prev) =>
+                      prev === String(user.doctorId) ? '' : String(user.doctorId)
+                    );
+                    setPage(1);
+                  }}
+                >
+                  {t('appts.myScheduleOnly')}
+                </Button>
+              )}
+
               {hasFilters && (
                 <Button
                   variant="ghost"
@@ -514,6 +532,14 @@ export function AppointmentsPage() {
                     </TableCell>
                     <TableCell align="end">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          leftIcon={<Eye className="w-3 h-3" />}
+                          onClick={() => setSelectedAppt(a)}
+                        >
+                          {t('appts.detailsAction')}
+                        </Button>
                         {isActive && canBook && a.status <= 2 && (
                           <Button
                             size="xs"
@@ -951,6 +977,114 @@ export function AppointmentsPage() {
             )}
           </div>
         </form>
+      </Modal>
+
+      {/* ====================================================================
+          APPOINTMENT DETAILS MODAL
+         ==================================================================== */}
+      <Modal
+        open={Boolean(selectedAppt)}
+        onClose={() => setSelectedAppt(null)}
+        title={t('appts.detailsModalTitle')}
+        description={t('appts.detailsModalDesc')}
+        size="md"
+        footer={
+          selectedAppt && (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setSelectedAppt(null)}>
+                {t('common.close')}
+              </Button>
+              <Link to={`/patients/${selectedAppt.patientId}`}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  rightIcon={<ArrowRight className="w-4 h-4 rtl:rotate-180" />}
+                >
+                  {t('appts.detailsOpenChart')}
+                </Button>
+              </Link>
+            </>
+          )
+        }
+      >
+        {selectedAppt && (
+          <div className="space-y-4 text-sm">
+            {canSeeAlerts && selectedAppt.patientHasMedicalAlerts && (
+              <Alert variant="danger" title={t('safety.title')}>
+                {t('appts.detailsPatientAlertBanner')}
+              </Alert>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-porcelain-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <CodePill code={selectedAppt.patientCode} />
+                <span className="font-bold text-ink-950">{selectedAppt.patientName}</span>
+              </div>
+              <AppointmentStatusBadge status={selectedAppt.status} />
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                <dt className="text-ink-500">{t('appts.colDateTime')}</dt>
+                <dd className="font-bold text-ink-950 mt-0.5 dcms-tabular">
+                  {formatDateTime(parseUtc(selectedAppt.startAtUtc))} ·{' '}
+                  {t('common.minutesShort', { count: formatNumber(selectedAppt.durationMinutes) })}
+                </dd>
+              </div>
+              <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                <dt className="text-ink-500">{t('appts.colDoctorChair')}</dt>
+                <dd className="font-bold text-ink-950 mt-0.5">
+                  {selectedAppt.doctorName} ·{' '}
+                  <span className="font-normal text-ink-700">
+                    {selectedAppt.operatoryName ?? t('appts.unassignedChair')}
+                  </span>
+                </dd>
+              </div>
+              <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                <dt className="text-ink-500">{t('appts.colVisitType')}</dt>
+                <dd className="font-semibold text-ink-950 mt-0.5">{selectedAppt.visitType}</dd>
+              </div>
+              <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                <dt className="text-ink-500">{t('patients.fieldPhone')}</dt>
+                <dd dir="ltr" className="font-semibold text-ink-950 mt-0.5 dcms-tabular">
+                  {selectedAppt.patientPhone}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200 text-xs space-y-1">
+              <div className="font-semibold text-ink-700">{t('appts.detailsNotes')}</div>
+              <div className="text-ink-700">
+                {selectedAppt.notes || <span className="text-ink-400">{t('appts.detailsNoNotes')}</span>}
+              </div>
+            </div>
+
+            {selectedAppt.cancellationReason && (
+              <Alert variant="warning" title={t('appts.detailsCancelReason')}>
+                {selectedAppt.cancellationReason}
+              </Alert>
+            )}
+
+            <div className="pt-2 border-t border-porcelain-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-ink-500 dcms-tabular">
+              <div>
+                <div className="font-semibold text-ink-700">{t('appts.detailsCreatedAt')}</div>
+                <div>{formatDateTime(parseUtc(selectedAppt.createdAtUtc))}</div>
+              </div>
+              {selectedAppt.checkedInAtUtc && (
+                <div>
+                  <div className="font-semibold text-ink-700">{t('appts.detailsCheckedInAt')}</div>
+                  <div>{formatDateTime(parseUtc(selectedAppt.checkedInAtUtc))}</div>
+                </div>
+              )}
+              {selectedAppt.completedAtUtc && (
+                <div>
+                  <div className="font-semibold text-ink-700">{t('appts.detailsCompletedAt')}</div>
+                  <div>{formatDateTime(parseUtc(selectedAppt.completedAtUtc))}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* ====================================================================

@@ -231,3 +231,48 @@
 - **بناء الإنتاج (`npm run build` / `tsc -b && vite build`):** ناجح (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
 - **فحص Chrome الحقيقي (`verify-admin-redesign.mjs`):** **14 / 14 Passed** باللغتين الإنجليزية (LTR) والعربية (RTL) على Desktop (`1366×768`) وSmall Mobile (`360×800`) مع **`0px` Horizontal Overflow**، و**0 أخطاء Console/Page/API**.
 - *(ملاحظة معمارية شفافة: النظام لا يحتوي على جدول منفصل للتخصصات أو قائمة طلبات التحاق خارجية للأطباء؛ بل يدير المدير ربط ملفات الأطباء وحالة نشاطهم وتخصصاتهم مباشرةً من `DoctorsPage` و`AdminPage`، وقد تم الحفاظ على هذه البنية بدون اختراع بيانات أو مسارات وهمية.)*
+
+---
+
+## 13. تحديث مرحلة إعادة تصميم واجهات الطبيب ومساحة العمل السريرية (Doctor Interface Redesign — Milestone 5)
+
+تمت إعادة تصميم وتطوير جميع واجهات وتدفقات عمل طبيب الأسنان اليومية في **MediCare DCMS** بالكامل بهوية **Ceramic & Deep Cypress** (`frontend/src/components/ui/*`) مع دعم كامل للغتين (**العربية RTL والإنجليزية LTR**) والربط الحقيقي 100% مع الـ API بدون أي بيانات وهمية أو المساس بالوحدات غير المرتبطة (`BillingPage.tsx`, `LoginPage.tsx`, Backend API):
+
+### الصفحات والمكوّنات المُعاد تصميمها والتحسينات المُنفّذة:
+1. **[FdiOdontogram.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/FdiOdontogram.tsx) (المخطط السني التفاعلي بنظام ISO 3950 FDI لـ 52 سناً):**
+   - **تصحيح تشريحي سريري (ISO 3950):** تثبيت اتجاه الفك التشريحي (`dir="ltr"` على لوحة الفكين فقط) حتى يظل يمين المريض (`Q1/Q4/Q5/Q8`) على يسار الشاشة ويسار المريض (`Q2/Q3/Q6/Q7`) على يمينها حتى في الوضع العربي RTL، مع توجيه الأسطح الخمسة بدقة تشريحية كاملة (السطح الأنسي `Mesial` ناحية خط المنتصف، والسطح الخدّي `Buccal` أعلى الفك العلوي وأسفل الفك السفلي).
+   - **تشريح جذور الأسنان والمؤشرات السريرية المباشرة:** رسوم SVG للجذور الأحادية والمتعددة تعكس مباشرةً حالات `activeConditions` (خط قناة بنفسجي لعلاج العصب، وتد زراعة فيروزي، نقطة خراج ذروي قرمزية، إطار طربوش/جسر ذهبي، شرطة السن المفقود، وعلامة `X` للسن المخلوع).
+   - **محدّد الأسطح الخمسة التفاعلي:** رسم سن مكبّر قابل للنقر المباشر متزامن مع أزرار الأسطح (`M`, `O/I`, `D`, `B/F`, `L/P`) + تبديل الأسنان الدائمة (32) / اللبنية (20) / المختلطة (52) + اللقطة التاريخية (`asOfUtc`) مع بانر تنبيه للقراءة فقط + الخط الزمني لتغيرات السن والعملة الديناميكية.
+2. **[PatientProfilePage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientProfilePage.tsx) (الملف السريري الشامل للمريض 360° بجانب الكرسي):**
+   - رأس ملف مثبت يحتوي على `Breadcrumb`، `CodePill`، العمر المحسوب، حالة النشاط، نافذة `Modal` لتعديل بيانات المريض مع قفل التزامن (`rowVersion`)، شريط KPI (الزيارات، الخطط النشطة، الرصيد المستحق)، وشريط `MedicalSafetyBanner` القرمزي المثبّت دائماً أعلى الملف.
+   - شريط تبويبات ARIA (`TabBar`) يحافظ على عزل الصلاحيات الصارم بين الطبيب والمحاسب والاستقبال:
+     - **البيانات والتاريخ (`Overview`):** عرض كامل لبيانات المريض والتاريخ الطبي الأساسي (شاملةً حقول جهة اتصال الطوارئ والرقم القومي والحساسية والأمراض المزمنة والملاحظات الطبية) بجانب المواعيد الحديثة والقادمة.
+     - **المخطط السني (`Dental Chart`):** مكوّن `FdiOdontogram` المُعاد تصميمه.
+     - **السجلات الطبية (`Records`):** نموذج سجل زيارة سريرية بتسميات واضحة وتشخيص سن اختياري + دعم المسودات وتعديلها واعتمادها وإضافة الملاحق القانونية المؤرّخة.
+     - **خطط العلاج (`Treatment Plans`):** منشئ إجراءات متعدد الأسطر مع شريط نسبة الإنجاز الفعلي وشارات `ToothBadge` وعزل صلاحيات الأطباء.
+     - **الوصفات الطبية (`Prescriptions`):** منشئ أدوية متعدد الأسطر مع معاينة روشتة نظيفة للطباعة (`@media print` / `.no-print`) تشمل بيانات العيادة والطبيب وتحذير الحساسية.
+     - **الأشعة والمرفقات (`X-Rays`) والفواتير (`Invoices`):** رفع آمن مفحوص ببصمة الملف، معاينة الصور داخل `Modal`، وجدول الفواتير بـ `DataTableContainer`.
+3. **[DashboardPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DashboardPage.tsx) (مساحة عمل الطبيب اليومية):**
+   - عرض مخصص عند تسجيل دخول الطبيب (`Doctor` بدون `Admin`) دون المساس بلوحة المدير:
+     - شريط KPI متماثل من 4 بطاقات حقيقية (المرضى النشطون، مواعيد اليوم، الزيارات القادمة، الخانات المتاحة اليوم).
+     - **قائمة مرضى اليوم والزيارات القادمة** (تبديل `اليوم` / `القادمة` من `/api/appointments?doctorId=...`) مع شارات `Medical Alert` وزر فتح الملف السريري بنقرة واحدة وإجراءات إتمام الزيارة أو عدم الحضور.
+     - **بطاقة ساعات عملي والأوقات المتاحة اليوم** من `/api/doctors/{id}` و`/api/doctors/{id}/availability` تعرض الجدول الأسبوعي والخانات الشاغرة الحية اليوم.
+4. **[AppointmentsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AppointmentsPage.tsx) (تفاصيل الموعد وفلتر جدول الطبيب):**
+   - إضافة زر **`مواعيدي فقط` (`My Appointments Only`)** للطبيب في شريط الفلاتر.
+   - إضافة زر **`التفاصيل` (`Details`)** لكل صف يفتح نافذة `Modal` بتفاصيل الموعد الكاملة (تنبيه السلامة الطبية، الكرسي، ملاحظات الحجز، سبب الإلغاء، أوقات الحجز/الوصول/الإتمام، وزر فتح ملف المريض 360° مباشرةً).
+5. **[DoctorsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DoctorsPage.tsx) (شارة ملفي الشخصي وفحص الخانات المتاحة الحية):**
+   - تمييز بطاقة الطبيب المسجّل حالياً بشارة **`ملفي الشخصي` (`My Profile`)** مع الحفاظ على عزل التعديل والإجازات لملفه فقط.
+   - إضافة زر **`الخانات المتاحة` (`Availability`)** يفتح نافذة `Modal` للاستعلام المباشر عن الخانات المتاحة عبر `/api/doctors/{id}/availability?date=...&durationMinutes=...`.
+6. **[translations.ts](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/i18n/translations.ts) و[Navigation.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/ui/Navigation.tsx):**
+   - إضافة 220+ مفتاح ترجمة مركزي متطابق بين الإنجليزية والعربية (`odo.*`, `p360.*`, `docDash.*`, `appts.details*`, `doctors.avail*`) مع ضبط عرض أزرار `TabBar`.
+
+### عيوب بصرية وتخطيطية اكتُشفت وأُصلحت أثناء فحص لقطات الشاشة (EN & AR):
+1. **[FdiOdontogram.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/FdiOdontogram.tsx):** وضع الفك داخل `xl:col-span-8` تسبب في قصّ الأسنان `26–28` في الإنجليزية و`18–17` في العربية على شاشة `1366×768` — أُصلح بتحويل لوحة الفك السني إلى **عرض كامل (`w-full`)** فوق لوحة فحص السن والتسجيل المقسمة لعمودين (`lg:col-span-6` × 2)، فأصبحت جميع الـ 16 سناً العلوية والـ 16 السفلية مرئية بالكامل بدون أي قصّ أو تمرير أفقي (`archCardOv = 0px`).
+2. **[Navigation.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/ui/Navigation.tsx) و[translations.ts](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/i18n/translations.ts):** قصّ آخر تبويبين (`X-Rays` و`Invoices`) على `1366×768` في الإنجليزية والعربية — أُصلح بضبط حواف `TabBar` وتسميات التبويبات المختصرة الدقيقة لتظهر التبويبات الـ 7 كاملةً (`tabOv = 0px` في اللغتين).
+3. **[DashboardPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DashboardPage.tsx):** وجود فراغ نصفي في صف KPI العلوي للطبيب (بطاقتان فقط داخل شبكة 4 أعمدة) + اقتصاص اسم التخصص الطويل `...dontics` في الوضع العربي RTL — أُصلح بإضافة بطاقتَي `الزيارات القادمة` و`الخانات المتاحة اليوم` من البيانات الحية المسترجعة فعلياً وإزالة `truncate` عن التخصص ليلتف بنظافة.
+
+### نتائج التحقق النهائية (Doctor Redesign + Admin Regression):
+- **فحص الكلاسات الفيزيائية (`text-left`, `text-right`, `ml-*`, `mr-*`, `pl-*`, `pr-*`):** **`0`** في جميع الملفات المعدّلة.
+- **بناء الإنتاج (`npm run build` / `tsc -b && vite build`):** ناجح (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
+- **فحص Chrome الحقيقي لواجهات الطبيب (`verify-doctor-redesign.mjs` بحساب `dr.salma@dentalclinic.local`):** **17 / 17 Passed** باللغتين EN (LTR) وAR (RTL) على Desktop (`1366×768`) وSmall Mobile (`360×800`)، مع التحقق البرمجي والبصري من **`0px` overflow**، و**`0px` tab clip**، و**`0px` arch clip**، وعزل صلاحيات الطبيب، و**0 أخطاء Console/Page/API**.
+- **فحص الـ Regression لواجهات المدير (`verify-admin-redesign.mjs`):** **14 / 14 Passed** بعد تعديلات الطبيب (صفر تراجع في لوحة وصفحات المدير).

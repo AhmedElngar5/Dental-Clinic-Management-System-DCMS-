@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
+  ArrowLeft,
+  Calendar,
+  Check,
   ClipboardList,
+  CreditCard,
   Download,
   Edit2,
   Eye,
+  FileImage,
   FileText,
   Lock,
   Pill,
@@ -13,35 +19,114 @@ import {
   Printer,
   ShieldAlert,
   Trash2,
-  Upload
+  Upload,
+  User
 } from 'lucide-react';
 import { apiDownloadBlob, apiFetch } from '../api/client';
 import { FdiOdontogram } from '../components/FdiOdontogram';
-import { useAuth } from '../context/AuthContext';
 import {
-  APPOINTMENT_STATUS,
-  ATTACHMENT_CATEGORIES,
-  INVOICE_STATUS,
-  TREATMENT_ITEM_STATUS,
-  TREATMENT_PLAN_STATUS,
-  type Invoice,
-  type MedicalRecord,
-  type PagedResult,
-  type PatientAttachment,
-  type PatientDetail,
-  type PatientOverview,
-  type Prescription,
-  type Procedure,
-  type TreatmentPlan
+  Alert,
+  AppointmentStatusBadge,
+  Badge,
+  Breadcrumb,
+  Button,
+  Card,
+  CardHeader,
+  Checkbox,
+  CodePill,
+  DataTableContainer,
+  EmptyState,
+  FormField,
+  IconButton,
+  Input,
+  InvoiceStatusBadge,
+  LoadingState,
+  MedicalSafetyBanner,
+  Modal,
+  Select,
+  TabBar,
+  Table,
+  TableBody,
+  TableCell,
+  TableEmptyRow,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  Textarea,
+  ToothBadge
+} from '../components/ui';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage, type TranslationKey } from '../i18n';
+import type {
+  Invoice,
+  MedicalRecord,
+  PagedResult,
+  PatientAttachment,
+  PatientDetail,
+  PatientOverview,
+  Prescription,
+  Procedure,
+  TreatmentPlan
 } from '../types/api';
 
-type Tab = 'overview' | 'odontogram' | 'records' | 'plans' | 'prescriptions' | 'attachments' | 'invoices';
+type ProfileTab =
+  | 'overview'
+  | 'odontogram'
+  | 'records'
+  | 'plans'
+  | 'prescriptions'
+  | 'attachments'
+  | 'invoices';
+
+const TREATMENT_PLAN_KEYS: Record<number, TranslationKey> = {
+  1: 'status.treatmentPlan.1',
+  2: 'status.treatmentPlan.2',
+  3: 'status.treatmentPlan.3',
+  4: 'status.treatmentPlan.4',
+  5: 'status.treatmentPlan.5',
+  6: 'status.treatmentPlan.6'
+};
+
+const TREATMENT_ITEM_KEYS: Record<number, TranslationKey> = {
+  1: 'status.treatmentItem.1',
+  2: 'status.treatmentItem.2',
+  3: 'status.treatmentItem.3',
+  4: 'status.treatmentItem.4'
+};
+
+const ATTACHMENT_CAT_KEYS: Record<number, TranslationKey> = {
+  1: 'status.attachmentCategory.1',
+  2: 'status.attachmentCategory.2',
+  3: 'status.attachmentCategory.3',
+  4: 'status.attachmentCategory.4',
+  5: 'status.attachmentCategory.5',
+  6: 'status.attachmentCategory.6',
+  7: 'status.attachmentCategory.7'
+};
+
+function computeAgeYears(dob: string): number | null {
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - birth.getFullYear();
+  const m = now.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
+  return age >= 0 && age <= 130 ? age : null;
+}
 
 export function PatientProfilePage() {
   const { id } = useParams<{ id: string }>();
   const patientId = Number(id);
   const isValidPatientId = Number.isInteger(patientId) && patientId > 0;
   const { user, hasRole } = useAuth();
+  const {
+    t,
+    formatCurrency,
+    formatDate,
+    formatDateTime,
+    formatFileSize,
+    formatNumber
+  } = useLanguage();
 
   const isDoctor = hasRole('Doctor');
   const isClinicalRead = hasRole('Doctor', 'Admin');
@@ -49,12 +134,13 @@ export function PatientProfilePage() {
   const canManageAlerts = hasRole('Admin', 'Doctor');
   const isAccountantOnly = hasRole('Accountant') && !hasRole('Admin', 'Doctor', 'Receptionist');
 
-  const [tab, setTab] = useState<Tab>(isAccountantOnly ? 'plans' : 'overview');
+  const [tab, setTab] = useState<ProfileTab>(isAccountantOnly ? 'plans' : 'overview');
   const [overview, setOverview] = useState<PatientOverview | null>(null);
   const [patientDetail, setPatientDetail] = useState<PatientDetail | null>(null);
   const [loadingPatient, setLoadingPatient] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
   const [records, setRecords] = useState<MedicalRecord[]>([]);
   const [plans, setPlans] = useState<TreatmentPlan[]>([]);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
@@ -63,10 +149,17 @@ export function PatientProfilePage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [previewImgUrl, setPreviewImgUrl] = useState<string | null>(null);
   const [printingRx, setPrintingRx] = useState<Prescription | null>(null);
-  const [clinicHeader, setClinicHeader] = useState<{ clinicName: string; phone: string; address: string; currencyCode?: string } | null>(null);
+  const [clinicHeader, setClinicHeader] = useState<{
+    clinicName: string;
+    phone: string;
+    address: string;
+    currencyCode?: string;
+  } | null>(null);
+
   const [addendumRecordId, setAddendumRecordId] = useState<number | null>(null);
   const [addendumText, setAddendumText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Edit Patient Modal
   const [editingPatient, setEditingPatient] = useState(false);
@@ -99,9 +192,9 @@ export function PatientProfilePage() {
 
   // Multi-item Treatment Plan Form
   const [planTitle, setPlanTitle] = useState('');
-  const [planItems, setPlanItems] = useState<{ procedureId: string; toothNumber: string; surfaces: string }[]>([
-    { procedureId: '', toothNumber: '', surfaces: '' }
-  ]);
+  const [planItems, setPlanItems] = useState<
+    { procedureId: string; toothNumber: string; surfaces: string }[]
+  >([{ procedureId: '', toothNumber: '', surfaces: '' }]);
 
   // Multi-medication Prescription Form
   const [rxNotes, setRxNotes] = useState('');
@@ -113,11 +206,11 @@ export function PatientProfilePage() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadAll = () => {
+  const loadAll = useCallback(() => {
     setError(null);
     if (!isValidPatientId) {
       setLoadingPatient(false);
-      setNotFoundError('Invalid patient identifier.');
+      setNotFoundError(t('p360.invalidId'));
       setOverview(null);
       setPatientDetail(null);
       return;
@@ -125,12 +218,13 @@ export function PatientProfilePage() {
     setNotFoundError(null);
     setLoadingPatient(true);
     const onPatientError = (e: unknown) => {
-      const msg = e instanceof Error ? e.message : 'Patient could not be loaded.';
+      const msg = e instanceof Error ? e.message : t('p360.loadFailed');
       setNotFoundError(msg);
       setOverview(null);
       setPatientDetail(null);
       setLoadingPatient(false);
     };
+
     if (!isAccountantOnly) {
       apiFetch<PatientOverview>(`/api/patients/${patientId}/overview`)
         .then((ov) => {
@@ -139,7 +233,9 @@ export function PatientProfilePage() {
           setLoadingPatient(false);
         })
         .catch(onPatientError);
-      apiFetch<PatientAttachment[]>(`/api/patients/${patientId}/attachments`).then(setAttachments).catch(() => {});
+      apiFetch<PatientAttachment[]>(`/api/patients/${patientId}/attachments`)
+        .then(setAttachments)
+        .catch(() => {});
     } else {
       apiFetch<PatientDetail>(`/api/patients/${patientId}`)
         .then((p) => {
@@ -148,6 +244,7 @@ export function PatientProfilePage() {
         })
         .catch(onPatientError);
     }
+
     apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`)
       .then((r) => setPlans(r.items))
       .catch(() => {});
@@ -155,19 +252,25 @@ export function PatientProfilePage() {
     apiFetch<PagedResult<Invoice>>(`/api/invoices?patientId=${patientId}&pageSize=50`)
       .then((r) => setInvoices(r.items))
       .catch(() => {});
-    apiFetch<{ clinicName: string; phone: string; address: string; currencyCode?: string }>('/api/clinic/settings')
+    apiFetch<{ clinicName: string; phone: string; address: string; currencyCode?: string }>(
+      '/api/clinic/settings'
+    )
       .then(setClinicHeader)
       .catch(() => {});
 
     if (isClinicalRead) {
-      apiFetch<MedicalRecord[]>(`/api/patients/${patientId}/medical-records`).then(setRecords).catch(() => {});
-      apiFetch<Prescription[]>(`/api/patients/${patientId}/prescriptions`).then(setPrescriptions).catch(() => {});
+      apiFetch<MedicalRecord[]>(`/api/patients/${patientId}/medical-records`)
+        .then(setRecords)
+        .catch(() => {});
+      apiFetch<Prescription[]>(`/api/patients/${patientId}/prescriptions`)
+        .then(setPrescriptions)
+        .catch(() => {});
     }
-  };
+  }, [patientId, isValidPatientId, isAccountantOnly, isClinicalRead, t]);
 
   useEffect(() => {
     loadAll();
-  }, [patientId]);
+  }, [loadAll]);
 
   const openEditPatient = () => {
     if (!overview) return;
@@ -192,6 +295,7 @@ export function PatientProfilePage() {
     e.preventDefault();
     if (!overview || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/patients/${patientId}`, {
@@ -216,9 +320,10 @@ export function PatientProfilePage() {
         })
       });
       setEditingPatient(false);
+      setSuccessMsg(t('p360.patientUpdated'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed updating patient.');
+      setError(err instanceof Error ? err.message : t('p360.patientUpdateFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -228,15 +333,19 @@ export function PatientProfilePage() {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
+
     const diagnosesPayload = mrForm.diagDesc.trim()
-      ? [{
-          toothNumber: mrForm.diagTooth ? Number(mrForm.diagTooth) : null,
-          surfaces: mrForm.diagSurfaces || null,
-          code: null,
-          description: mrForm.diagDesc,
-          severity: 2
-        }]
+      ? [
+          {
+            toothNumber: mrForm.diagTooth ? Number(mrForm.diagTooth) : null,
+            surfaces: mrForm.diagSurfaces || null,
+            code: null,
+            description: mrForm.diagDesc,
+            severity: 2
+          }
+        ]
       : [];
 
     try {
@@ -271,10 +380,19 @@ export function PatientProfilePage() {
       }
       setEditingRecordId(null);
       setEditingRecordRowVersion(null);
-      setMrForm({ chiefComplaint: '', examinationFindings: '', clinicalNotes: '', finalizeNow: true, diagTooth: '', diagSurfaces: '', diagDesc: '' });
+      setMrForm({
+        chiefComplaint: '',
+        examinationFindings: '',
+        clinicalNotes: '',
+        finalizeNow: true,
+        diagTooth: '',
+        diagSurfaces: '',
+        diagDesc: ''
+      });
+      setSuccessMsg(t('p360.recSavedSuccess'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed saving medical record.');
+      setError(err instanceof Error ? err.message : t('p360.recSaveFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -296,17 +414,22 @@ export function PatientProfilePage() {
   };
 
   const handleFinalizeDraft = async (recordId: number) => {
+    setError(null);
+    setSuccessMsg(null);
     try {
       await apiFetch(`/api/medical-records/${recordId}/finalize`, { method: 'POST' });
+      setSuccessMsg(t('p360.recFinalizedSuccess'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Finalize failed.');
+      setError(err instanceof Error ? err.message : t('p360.recFinalizeFailed'));
     }
   };
 
   const handleSubmitAddendum = async (e: React.FormEvent, recordId: number) => {
     e.preventDefault();
     if (!addendumText.trim() || submitting) return;
+    setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/medical-records/${recordId}/addenda`, {
@@ -315,9 +438,10 @@ export function PatientProfilePage() {
       });
       setAddendumRecordId(null);
       setAddendumText('');
+      setSuccessMsg(t('p360.recAddendumAdded'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed adding addendum.');
+      setError(err instanceof Error ? err.message : t('p360.recAddendumFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -327,6 +451,7 @@ export function PatientProfilePage() {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch('/api/treatment-plans', {
@@ -350,23 +475,27 @@ export function PatientProfilePage() {
       });
       setPlanTitle('');
       setPlanItems([{ procedureId: '', toothNumber: '', surfaces: '' }]);
+      setSuccessMsg(t('p360.planCreatedSuccess'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed creating treatment plan.');
+      setError(err instanceof Error ? err.message : t('p360.planCreateFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleUpdateItemStatus = async (planId: number, itemId: number, status: number) => {
+    setError(null);
+    setSuccessMsg(null);
     try {
       await apiFetch(`/api/treatment-plans/${planId}/items/${itemId}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status, notes: null })
       });
+      setSuccessMsg(t('p360.planItemUpdated'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed updating item status.');
+      setError(err instanceof Error ? err.message : t('p360.planItemUpdateFailed'));
     }
   };
 
@@ -374,6 +503,7 @@ export function PatientProfilePage() {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch('/api/prescriptions', {
@@ -395,9 +525,10 @@ export function PatientProfilePage() {
       });
       setRxNotes('');
       setRxItems([{ medicationName: '', dosage: '', frequency: '', durationDays: 5, instructions: '' }]);
+      setSuccessMsg(t('p360.rxIssuedSuccess'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed issuing prescription.');
+      setError(err instanceof Error ? err.message : t('p360.rxIssueFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -407,6 +538,7 @@ export function PatientProfilePage() {
     e.preventDefault();
     if (!uploadFile || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     const fd = new FormData();
     fd.append('category', String(uploadCategory));
@@ -415,9 +547,10 @@ export function PatientProfilePage() {
       await apiFetch(`/api/patients/${patientId}/attachments`, { method: 'POST', body: fd });
       setUploadFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
+      setSuccessMsg(t('p360.attUploadedSuccess'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'File upload failed.');
+      setError(err instanceof Error ? err.message : t('p360.attUploadFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -425,7 +558,9 @@ export function PatientProfilePage() {
 
   const handleDownload = async (att: PatientAttachment) => {
     try {
-      const blob = await apiDownloadBlob(`/api/patients/${patientId}/attachments/${att.id}/download`);
+      const blob = await apiDownloadBlob(
+        `/api/patients/${patientId}/attachments/${att.id}/download`
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -433,719 +568,1466 @@ export function PatientProfilePage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Download denied or failed.');
+      setError(err instanceof Error ? err.message : t('p360.attDownloadFailed'));
     }
   };
 
   const handlePreviewImage = async (att: PatientAttachment) => {
     try {
-      const blob = await apiDownloadBlob(`/api/patients/${patientId}/attachments/${att.id}/download`);
+      const blob = await apiDownloadBlob(
+        `/api/patients/${patientId}/attachments/${att.id}/download`
+      );
       setPreviewImgUrl(URL.createObjectURL(blob));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Preview failed.');
+      setError(err instanceof Error ? err.message : t('p360.attPreviewFailed'));
     }
   };
 
   const handleDeleteAttachment = async (attId: number) => {
+    setError(null);
+    setSuccessMsg(null);
     try {
       await apiFetch(`/api/patients/${patientId}/attachments/${attId}`, { method: 'DELETE' });
+      setSuccessMsg(t('p360.attDeletedSuccess'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed.');
+      setError(err instanceof Error ? err.message : t('p360.attDeleteFailed'));
     }
+  };
+
+  const closePreviewImage = () => {
+    if (previewImgUrl) URL.revokeObjectURL(previewImgUrl);
+    setPreviewImgUrl(null);
   };
 
   const patient = overview?.patient ?? patientDetail;
   const currency = clinicHeader?.currencyCode || 'EGP';
-  const meaningfulAllergies = patient?.allergies && !['none', 'n/a', 'nil', '-'].includes(patient.allergies.trim().toLowerCase()) ? patient.allergies : null;
-  const meaningfulChronic = patient?.chronicConditions && !['none', 'n/a', 'nil', '-'].includes(patient.chronicConditions.trim().toLowerCase()) ? patient.chronicConditions : null;
+  const meaningfulAllergies =
+    patient?.allergies &&
+    !['none', 'n/a', 'nil', '-'].includes(patient.allergies.trim().toLowerCase())
+      ? patient.allergies
+      : null;
+  const meaningfulChronic =
+    patient?.chronicConditions &&
+    !['none', 'n/a', 'nil', '-'].includes(patient.chronicConditions.trim().toLowerCase())
+      ? patient.chronicConditions
+      : null;
+
+  const patientAge = patient ? computeAgeYears(patient.dateOfBirth) : null;
 
   if (loadingPatient && !patient) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-        Loading patient profile...
-      </div>
+      <Card>
+        <LoadingState label={t('p360.loading')} />
+      </Card>
     );
   }
 
   if (notFoundError && !patient) {
     return (
-      <div className="bg-white rounded-xl border border-rose-200 p-8 text-center space-y-4 max-w-lg mx-auto mt-8">
-        <div className="text-rose-700 font-bold text-base">Patient Profile Unavailable</div>
-        <p className="text-sm text-slate-600">{notFoundError}</p>
-        <Link
-          to="/patients"
-          className="inline-flex px-4 py-2 rounded-lg bg-slate-900 hover:bg-teal-600 text-white text-xs font-semibold transition-colors"
-        >
-          ← Back to Patients Registry
+      <Card className="max-w-lg mx-auto mt-8 text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-alert-50 border border-alert-200 text-alert-600 flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-6 h-6" />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-base font-bold text-ink-950">{t('p360.unavailableTitle')}</h1>
+          <p className="text-sm text-ink-500">{notFoundError}</p>
+        </div>
+        <Link to="/patients">
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<ArrowLeft className="w-4 h-4 rtl:rotate-180" />}
+          >
+            {t('p360.backToRegistry')}
+          </Button>
         </Link>
-      </div>
+      </Card>
     );
   }
 
+  const visibleTabs = [
+    {
+      id: 'overview' as const,
+      label: t('p360.tabOverview'),
+      icon: <User className="w-4 h-4" />,
+      show: !isAccountantOnly
+    },
+    {
+      id: 'odontogram' as const,
+      label: t('p360.tabOdontogram'),
+      icon: <Activity className="w-4 h-4" />,
+      show: isClinicalRead
+    },
+    {
+      id: 'records' as const,
+      label: t('p360.tabRecords'),
+      icon: <FileText className="w-4 h-4" />,
+      count: records.length,
+      show: isClinicalRead
+    },
+    {
+      id: 'plans' as const,
+      label: t('p360.tabPlans'),
+      icon: <ClipboardList className="w-4 h-4" />,
+      count: plans.length,
+      show: true
+    },
+    {
+      id: 'prescriptions' as const,
+      label: t('p360.tabPrescriptions'),
+      icon: <Pill className="w-4 h-4" />,
+      count: prescriptions.length,
+      show: isClinicalRead
+    },
+    {
+      id: 'attachments' as const,
+      label: t('p360.tabAttachments'),
+      icon: <FileImage className="w-4 h-4" />,
+      count: attachments.length,
+      show: !isAccountantOnly
+    },
+    {
+      id: 'invoices' as const,
+      label: t('p360.tabInvoices'),
+      icon: <CreditCard className="w-4 h-4" />,
+      count: invoices.length,
+      show: true
+    }
+  ]
+    .filter((item) => item.show)
+    .map(({ show: _s, ...rest }) => rest);
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {error && (
-        <div className="no-print p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>
+        <Alert className="no-print" variant="danger" dismissible onDismiss={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+      {successMsg && (
+        <Alert
+          className="no-print"
+          variant="success"
+          dismissible
+          onDismiss={() => setSuccessMsg(null)}
+        >
+          {successMsg}
+        </Alert>
       )}
 
-      {/* Pinned Patient Header & Medical Alert Banner */}
+      {/* Pinned Clinical Patient Header + Medical Safety Alert Banner */}
       {patient && (
-        <div className="no-print bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+        <Card className="no-print space-y-4">
+          <Breadcrumb
+            items={[
+              { label: t('nav.patients'), to: '/patients' },
+              { label: `${patient.patientCode} · ${patient.firstName} ${patient.lastName}` }
+            ]}
+          />
+
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded bg-teal-100 text-teal-800 font-mono text-xs font-bold whitespace-nowrap shrink-0">
-                  {patient.patientCode}
-                </span>
-                <h1 className="text-2xl font-bold text-slate-900">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <CodePill code={patient.patientCode} />
+                <h1 className="text-2xl font-bold text-ink-950 tracking-tight">
                   {patient.firstName} {patient.lastName}
                 </h1>
-                {canEditPatient && (
-                  <button
-                    type="button"
+                <Badge variant={patient.isActive ? 'success' : 'danger'} dot size="xs">
+                  {patient.isActive ? t('common.active') : t('common.inactive')}
+                </Badge>
+                {canEditPatient && overview && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    leftIcon={<Edit2 className="w-3 h-3" />}
                     onClick={openEditPatient}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
                   >
-                    <Edit2 className="w-3 h-3" /> Edit
-                  </button>
+                    {t('p360.editProfile')}
+                  </Button>
                 )}
               </div>
-              <p className="text-sm text-slate-500 mt-1">
-                DOB: {patient.dateOfBirth} · Phone: {patient.phone} {patient.address ? `· ${patient.address}` : ''}
-              </p>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-ink-500">
+                <span>
+                  {formatDate(patient.dateOfBirth)}
+                  {patientAge !== null && ` (${t('p360.ageYears', { age: formatNumber(patientAge) })})`}
+                </span>
+                <span>·</span>
+                <span>{patient.gender === 1 ? t('gender.1') : t('gender.2')}</span>
+                <span>·</span>
+                <span dir="ltr" className="dcms-tabular font-medium text-ink-700">
+                  {patient.phone}
+                </span>
+                {patient.address && (
+                  <>
+                    <span>·</span>
+                    <span>{patient.address}</span>
+                  </>
+                )}
+              </div>
             </div>
 
             {overview && (
-              <div className="flex gap-3 text-xs">
-                <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200">
-                  <div className="text-slate-400">Visits</div>
-                  <div className="font-bold text-slate-800 text-sm">{overview.completedVisits} / {overview.totalAppointments}</div>
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <div className="px-3.5 py-2 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                  <div className="text-ink-500 font-medium">{t('p360.kpiVisits')}</div>
+                  <div className="font-bold text-ink-950 text-sm dcms-tabular mt-0.5">
+                    {formatNumber(overview.completedVisits)} / {formatNumber(overview.totalAppointments)}
+                  </div>
                 </div>
-                <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200">
-                  <div className="text-slate-400">Active Plans</div>
-                  <div className="font-bold text-slate-800 text-sm">{overview.activeTreatmentPlans}</div>
+                <div className="px-3.5 py-2 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                  <div className="text-ink-500 font-medium">{t('p360.kpiActivePlans')}</div>
+                  <div className="font-bold text-clinical-700 text-sm dcms-tabular mt-0.5">
+                    {formatNumber(overview.activeTreatmentPlans)}
+                  </div>
                 </div>
-                <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
-                  <div className="text-amber-700">Balance Due</div>
-                  <div className="font-bold text-amber-900 text-sm">{overview.outstandingBalance.toLocaleString()} {currency}</div>
+                <div className="px-3.5 py-2 rounded-[10px] bg-caution-50 border border-caution-200">
+                  <div className="text-caution-700 font-medium">{t('p360.kpiBalanceDue')}</div>
+                  <div className="font-bold text-caution-700 text-sm dcms-tabular mt-0.5">
+                    {formatCurrency(overview.outstandingBalance, currency)}
+                  </div>
                 </div>
               </div>
             )}
           </div>
 
-          {(meaningfulAllergies || meaningfulChronic) && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 flex items-start gap-3 text-rose-900 text-sm">
-              <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold">Medical Safety Alert: </span>
-                {meaningfulAllergies && <span>Allergies: <strong>{meaningfulAllergies}</strong>. </span>}
-                {meaningfulChronic && <span>Conditions: <strong>{meaningfulChronic}</strong>.</span>}
-              </div>
-            </div>
-          )}
+          <MedicalSafetyBanner
+            allergies={meaningfulAllergies}
+            chronicConditions={meaningfulChronic}
+          />
+        </Card>
+      )}
 
-          {editingPatient && (
-            <form onSubmit={handleSavePatient} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="text-xs font-bold text-slate-800">Update Patient Profile</div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input required value={patForm.firstName} onChange={(e) => setPatForm({ ...patForm, firstName: e.target.value })} placeholder="First Name" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                <input required value={patForm.lastName} onChange={(e) => setPatForm({ ...patForm, lastName: e.target.value })} placeholder="Last Name" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                <input required value={patForm.phone} onChange={(e) => setPatForm({ ...patForm, phone: e.target.value })} placeholder="Phone" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                <input type="date" required value={patForm.dateOfBirth} onChange={(e) => setPatForm({ ...patForm, dateOfBirth: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                <select value={patForm.gender} onChange={(e) => setPatForm({ ...patForm, gender: Number(e.target.value) })} className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white">
-                  <option value={1}>Male</option>
-                  <option value={2}>Female</option>
-                </select>
-                <input type="email" value={patForm.email} onChange={(e) => setPatForm({ ...patForm, email: e.target.value })} placeholder="Email" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                <input value={patForm.address} onChange={(e) => setPatForm({ ...patForm, address: e.target.value })} placeholder="Address" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                {canManageAlerts && (
-                  <>
-                    <input value={patForm.allergies} onChange={(e) => setPatForm({ ...patForm, allergies: e.target.value })} placeholder="Allergies" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                    <input value={patForm.chronicConditions} onChange={(e) => setPatForm({ ...patForm, chronicConditions: e.target.value })} placeholder="Chronic Conditions" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                    <input value={patForm.medicalNotes} onChange={(e) => setPatForm({ ...patForm, medicalNotes: e.target.value })} placeholder="Baseline Medical Notes" className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white" />
-                  </>
-                )}
+      {/* Clinical Module Tabs */}
+      <TabBar<ProfileTab>
+        className="no-print"
+        activeId={tab}
+        onChange={(next) => {
+          setTab(next);
+          setError(null);
+          setSuccessMsg(null);
+        }}
+        tabs={visibleTabs}
+      />
+
+      {/* ====================================================================
+          TAB 1: OVERVIEW — PATIENT INFORMATION, MEDICAL HISTORY & APPOINTMENTS
+         ==================================================================== */}
+      {tab === 'overview' && overview && patient && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Patient Info & Baseline Medical History */}
+          <Card className="lg:col-span-5 space-y-4">
+            <CardHeader
+              title={t('p360.demographicsTitle')}
+              subtitle={t('p360.demographicsSubtitle')}
+            />
+            <dl className="divide-y divide-porcelain-200 text-sm">
+              <div className="py-2.5 flex justify-between gap-3">
+                <dt className="text-ink-500">{t('patients.fieldPhone')}</dt>
+                <dd dir="ltr" className="font-semibold text-ink-950 dcms-tabular">
+                  {patient.phone}
+                </dd>
               </div>
-              <div className="flex gap-2">
-                <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
-                  {submitting ? 'Saving...' : 'Save Changes'}
-                </button>
-                <button type="button" onClick={() => setEditingPatient(false)} className="px-4 py-1.5 rounded-lg bg-white border text-xs font-semibold cursor-pointer">Cancel</button>
+              {patient.email && (
+                <div className="py-2.5 flex justify-between gap-3">
+                  <dt className="text-ink-500">{t('patients.fieldEmail')}</dt>
+                  <dd dir="ltr" className="font-medium text-ink-900 truncate">
+                    {patient.email}
+                  </dd>
+                </div>
+              )}
+              {patient.nationalId && (
+                <div className="py-2.5 flex justify-between gap-3">
+                  <dt className="text-ink-500">{t('p360.fieldNationalId')}</dt>
+                  <dd dir="ltr" className="font-mono text-ink-900 dcms-tabular">
+                    {patient.nationalId}
+                  </dd>
+                </div>
+              )}
+              {(patient.emergencyContactName || patient.emergencyContactPhone) && (
+                <div className="py-2.5 flex justify-between gap-3">
+                  <dt className="text-ink-500">{t('p360.fieldEmergencyContact')}</dt>
+                  <dd className="font-medium text-ink-900 text-end">
+                    {patient.emergencyContactName}{' '}
+                    {patient.emergencyContactPhone && (
+                      <span dir="ltr" className="text-xs text-ink-500 dcms-tabular">
+                        ({patient.emergencyContactPhone})
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+              <div className="py-2.5 space-y-1">
+                <dt className="text-xs font-bold uppercase tracking-wider text-alert-700">
+                  {t('safety.allergies')}
+                </dt>
+                <dd className="text-sm text-ink-900">
+                  {meaningfulAllergies ?? (
+                    <span className="text-ink-400">{t('p360.noAllergies')}</span>
+                  )}
+                </dd>
               </div>
-            </form>
-          )}
+              <div className="py-2.5 space-y-1">
+                <dt className="text-xs font-bold uppercase tracking-wider text-alert-700">
+                  {t('safety.chronicConditions')}
+                </dt>
+                <dd className="text-sm text-ink-900">
+                  {meaningfulChronic ?? (
+                    <span className="text-ink-400">{t('p360.noChronic')}</span>
+                  )}
+                </dd>
+              </div>
+              <div className="py-2.5 space-y-1">
+                <dt className="text-xs font-bold uppercase tracking-wider text-ink-500">
+                  {t('p360.fieldMedicalNotes')}
+                </dt>
+                <dd className="text-sm text-ink-700 leading-relaxed">
+                  {patient.medicalNotes || (
+                    <span className="text-ink-400">{t('p360.noMedicalNotes')}</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </Card>
+
+          {/* Recent & Upcoming Appointments */}
+          <Card className="lg:col-span-7">
+            <CardHeader
+              title={t('p360.recentApptsTitle')}
+              subtitle={t('p360.recentApptsSubtitle')}
+            />
+            {overview.recentAppointments.length === 0 ? (
+              <EmptyState icon={<Calendar className="w-5 h-5" />} title={t('p360.noAppts')} />
+            ) : (
+              <div className="divide-y divide-porcelain-200">
+                {overview.recentAppointments.map((a) => (
+                  <div
+                    key={a.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink-950">
+                        {a.visitType}{' '}
+                        <span className="font-normal text-ink-500">· {a.doctorName}</span>
+                      </div>
+                      <div className="text-xs text-ink-500 dcms-tabular mt-0.5">
+                        {formatDateTime(a.startAtUtc)} ·{' '}
+                        {t('common.minutesShort', { count: formatNumber(a.durationMinutes) })}
+                      </div>
+                    </div>
+                    <AppointmentStatusBadge status={a.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="no-print flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
-        {[
-          { id: 'overview' as const, label: 'Overview', show: !isAccountantOnly },
-          { id: 'odontogram' as const, label: 'Dental Chart (FDI)', show: isClinicalRead },
-          { id: 'records' as const, label: 'Medical Records', show: isClinicalRead },
-          { id: 'plans' as const, label: 'Treatment Plans', show: true },
-          { id: 'prescriptions' as const, label: 'Prescriptions', show: isClinicalRead },
-          { id: 'attachments' as const, label: 'X-Rays & Attachments', show: !isAccountantOnly },
-          { id: 'invoices' as const, label: 'Invoices & Balance', show: true }
-        ]
-          .filter((t) => t.show)
-          .map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                tab === t.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-      </div>
+      {/* ====================================================================
+          TAB 2: INTERACTIVE 52-TOOTH FDI ODONTOGRAM
+         ==================================================================== */}
+      {tab === 'odontogram' && isClinicalRead && (
+        <FdiOdontogram patientId={patientId} canEdit={isDoctor} currency={currency} />
+      )}
 
-      {/* Overview Tab */}
-      {tab === 'overview' && overview && (
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <h2 className="text-sm font-bold text-slate-800 mb-3">Recent Appointments</h2>
-          {overview.recentAppointments.length === 0 ? (
-            <p className="text-sm text-slate-400">No appointments recorded for this patient yet.</p>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {overview.recentAppointments.map((a) => (
-                <div key={a.id} className="py-2.5 flex items-center justify-between text-sm">
-                  <div>
-                    <div className="font-semibold text-slate-800">{a.visitType} — {a.doctorName}</div>
-                    <div className="text-xs text-slate-500">{new Date(a.startAtUtc).toLocaleString()} ({a.durationMinutes} min)</div>
-                  </div>
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${APPOINTMENT_STATUS[a.status]?.color}`}>
-                    {APPOINTMENT_STATUS[a.status]?.label}
-                  </span>
+      {/* ====================================================================
+          TAB 3: MEDICAL RECORDS (DRAFT, FINALIZE, IMMUTABLE ADDENDA)
+         ==================================================================== */}
+      {tab === 'records' && isClinicalRead && (
+        <div className="space-y-6">
+          {isDoctor && (
+            <Card>
+              <CardHeader
+                title={
+                  editingRecordId
+                    ? t('p360.recFormEditTitle', { id: editingRecordId })
+                    : t('p360.recFormNewTitle')
+                }
+                action={
+                  editingRecordId && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingRecordId(null);
+                        setEditingRecordRowVersion(null);
+                        setMrForm({
+                          chiefComplaint: '',
+                          examinationFindings: '',
+                          clinicalNotes: '',
+                          finalizeNow: true,
+                          diagTooth: '',
+                          diagSurfaces: '',
+                          diagDesc: ''
+                        });
+                      }}
+                    >
+                      {t('p360.recCancelEdit')}
+                    </Button>
+                  )
+                }
+              />
+
+              <form onSubmit={handleSaveRecord} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField label={t('p360.recChiefComplaint')} htmlFor="mr-cc" required>
+                    <Input
+                      id="mr-cc"
+                      required
+                      placeholder={t('p360.recChiefComplaintPlaceholder')}
+                      value={mrForm.chiefComplaint}
+                      onChange={(e) => setMrForm({ ...mrForm, chiefComplaint: e.target.value })}
+                    />
+                  </FormField>
+                  <FormField label={t('p360.recFindings')} htmlFor="mr-find" required>
+                    <Input
+                      id="mr-find"
+                      required
+                      placeholder={t('p360.recFindingsPlaceholder')}
+                      value={mrForm.examinationFindings}
+                      onChange={(e) =>
+                        setMrForm({ ...mrForm, examinationFindings: e.target.value })
+                      }
+                    />
+                  </FormField>
                 </div>
+
+                <div className="p-3.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200 space-y-3">
+                  <div className="text-xs font-bold text-ink-700">{t('p360.recDiagSection')}</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <FormField
+                      label={t('p360.recDiagDesc')}
+                      htmlFor="mr-diag-desc"
+                      className="sm:col-span-6"
+                    >
+                      <Input
+                        id="mr-diag-desc"
+                        placeholder={t('p360.recDiagDescPlaceholder')}
+                        value={mrForm.diagDesc}
+                        onChange={(e) => setMrForm({ ...mrForm, diagDesc: e.target.value })}
+                      />
+                    </FormField>
+                    <FormField
+                      label={t('p360.recDiagTooth')}
+                      htmlFor="mr-diag-tooth"
+                      className="sm:col-span-3"
+                    >
+                      <Input
+                        id="mr-diag-tooth"
+                        placeholder="36"
+                        value={mrForm.diagTooth}
+                        onChange={(e) => setMrForm({ ...mrForm, diagTooth: e.target.value })}
+                      />
+                    </FormField>
+                    <FormField
+                      label={t('p360.recDiagSurfaces')}
+                      htmlFor="mr-diag-surf"
+                      className="sm:col-span-3"
+                    >
+                      <Input
+                        id="mr-diag-surf"
+                        placeholder="MO"
+                        value={mrForm.diagSurfaces}
+                        onChange={(e) => setMrForm({ ...mrForm, diagSurfaces: e.target.value })}
+                      />
+                    </FormField>
+                  </div>
+                </div>
+
+                <FormField label={t('p360.recNotes')} htmlFor="mr-notes">
+                  <Textarea
+                    id="mr-notes"
+                    rows={2}
+                    placeholder={t('p360.recNotesPlaceholder')}
+                    value={mrForm.clinicalNotes}
+                    onChange={(e) => setMrForm({ ...mrForm, clinicalNotes: e.target.value })}
+                  />
+                </FormField>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-porcelain-200">
+                  <Checkbox
+                    checked={mrForm.finalizeNow}
+                    onChange={(e) => setMrForm({ ...mrForm, finalizeNow: e.target.checked })}
+                    label={t('p360.recFinalizeCheckbox')}
+                    description={t('p360.recFinalizeHint')}
+                  />
+                  <Button type="submit" variant="primary" loading={submitting}>
+                    {editingRecordId ? t('p360.recUpdateDraftBtn') : t('p360.recSaveBtn')}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+          )}
+
+          {records.length === 0 ? (
+            <EmptyState
+              icon={<FileText className="w-5 h-5" />}
+              title={t('p360.recEmptyTitle')}
+              description={t('p360.recEmptyDesc')}
+            />
+          ) : (
+            <div className="space-y-4">
+              {records.map((rec) => (
+                <Card key={rec.id} className="space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-base text-ink-950">{rec.chiefComplaint}</h3>
+                      <div className="text-xs text-ink-500 mt-0.5 dcms-tabular">
+                        {t('p360.recByDoctor', { doctor: rec.doctorName })} ·{' '}
+                        {formatDateTime(rec.visitDateUtc)}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={rec.status === 2 ? 'success' : 'warning'} dot size="xs">
+                        {rec.status === 2 ? t('p360.recStatusFinalized') : t('p360.recStatusDraft')}
+                      </Badge>
+                      {isDoctor && rec.status === 1 && user?.doctorId === rec.doctorId && (
+                        <>
+                          <Button size="xs" variant="outline" onClick={() => startEditDraft(rec)}>
+                            {t('p360.recEditDraft')}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="success"
+                            leftIcon={<Lock className="w-3 h-3" />}
+                            onClick={() => void handleFinalizeDraft(rec.id)}
+                          >
+                            {t('p360.recFinalize')}
+                          </Button>
+                        </>
+                      )}
+                      {isDoctor && rec.status === 2 && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          leftIcon={<Plus className="w-3 h-3" />}
+                          onClick={() => {
+                            setAddendumRecordId(addendumRecordId === rec.id ? null : rec.id);
+                            setAddendumText('');
+                          }}
+                        >
+                          {t('p360.recAddAddendum')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200 text-sm text-ink-900 space-y-1.5">
+                    <div>
+                      <span className="font-semibold text-ink-700">{t('p360.recFindings')}: </span>
+                      <span>{rec.examinationFindings}</span>
+                    </div>
+                    {rec.clinicalNotes && (
+                      <div className="text-ink-700 text-xs sm:text-sm">{rec.clinicalNotes}</div>
+                    )}
+                  </div>
+
+                  {rec.diagnoses.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {rec.diagnoses.map((d) => (
+                        <div
+                          key={d.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-alert-50 border border-alert-200 text-xs text-alert-700 font-medium"
+                        >
+                          {d.toothNumber && (
+                            <ToothBadge
+                              toothNumber={d.toothNumber}
+                              surfaces={d.surfaces}
+                              variant="danger"
+                            />
+                          )}
+                          <span>{d.description}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {addendumRecordId === rec.id && (
+                    <form
+                      onSubmit={(e) => void handleSubmitAddendum(e, rec.id)}
+                      className="flex flex-wrap gap-2 pt-2 border-t border-porcelain-200"
+                    >
+                      <Input
+                        required
+                        value={addendumText}
+                        onChange={(e) => setAddendumText(e.target.value)}
+                        placeholder={t('p360.recAddendumPlaceholder')}
+                        className="flex-1 min-w-[220px]"
+                      />
+                      <Button type="submit" size="sm" variant="primary" loading={submitting}>
+                        {t('common.save')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setAddendumRecordId(null)}
+                      >
+                        {t('common.cancel')}
+                      </Button>
+                    </form>
+                  )}
+
+                  {rec.addenda.length > 0 && (
+                    <div className="pt-2 border-t border-porcelain-200 space-y-1.5">
+                      {rec.addenda.map((a) => (
+                        <div
+                          key={a.id}
+                          className="text-xs text-ink-700 bg-porcelain-50 border border-porcelain-200 px-3 py-2 rounded-[8px]"
+                        >
+                          <strong className="text-ink-950">
+                            {t('p360.recAddendumLabel', { doctor: a.authorDoctorName })}:
+                          </strong>{' '}
+                          {a.addendumNote}{' '}
+                          <span className="text-ink-400 dcms-tabular">
+                            ({formatDateTime(a.createdAtUtc)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
               ))}
             </div>
           )}
         </div>
       )}
 
-      {/* Odontogram Tab */}
-      {tab === 'odontogram' && isClinicalRead && (
-        <FdiOdontogram patientId={patientId} canEdit={isDoctor} />
-      )}
-
-      {/* Medical Records Tab */}
-      {tab === 'records' && isClinicalRead && (
-        <div className="space-y-5">
-          {isDoctor && (
-            <form onSubmit={handleSaveRecord} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-teal-600" />
-                  {editingRecordId ? `Editing Draft Record #${editingRecordId}` : 'New Clinical Visit Record'}
-                </h2>
-                {editingRecordId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingRecordId(null);
-                      setEditingRecordRowVersion(null);
-                      setMrForm({ chiefComplaint: '', examinationFindings: '', clinicalNotes: '', finalizeNow: true, diagTooth: '', diagSurfaces: '', diagDesc: '' });
-                    }}
-                    className="text-xs text-slate-500 underline cursor-pointer"
-                  >
-                    Cancel Edit
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <input
-                  required
-                  placeholder="Chief Complaint (e.g., Spontaneous pain lower left)"
-                  value={mrForm.chiefComplaint}
-                  onChange={(e) => setMrForm({ ...mrForm, chiefComplaint: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  placeholder="Clinical Examination Findings"
-                  value={mrForm.examinationFindings}
-                  onChange={(e) => setMrForm({ ...mrForm, examinationFindings: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  placeholder="Optional Diagnosis Description"
-                  value={mrForm.diagDesc}
-                  onChange={(e) => setMrForm({ ...mrForm, diagDesc: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <div className="flex gap-2">
-                  <input
-                    placeholder="FDI Tooth (e.g. 36)"
-                    value={mrForm.diagTooth}
-                    onChange={(e) => setMrForm({ ...mrForm, diagTooth: e.target.value })}
-                    className="w-1/2 border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                  <input
-                    placeholder="Surfaces (MO)"
-                    value={mrForm.diagSurfaces}
-                    onChange={(e) => setMrForm({ ...mrForm, diagSurfaces: e.target.value })}
-                    className="w-1/2 border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <textarea
-                rows={2}
-                placeholder="Additional clinical notes..."
-                value={mrForm.clinicalNotes}
-                onChange={(e) => setMrForm({ ...mrForm, clinicalNotes: e.target.value })}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-              />
-              <div className="flex items-center justify-between">
-                <label className="flex items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={mrForm.finalizeNow}
-                    onChange={(e) => setMrForm({ ...mrForm, finalizeNow: e.target.checked })}
-                  />
-                  Finalize & lock record immediately (immutable)
-                </label>
-                <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-                  {submitting ? 'Saving...' : editingRecordId ? 'Update Draft' : 'Save Record'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="space-y-3">
-            {records.length === 0 ? (
-              <div className="bg-white p-6 rounded-xl border border-slate-200 text-center text-sm text-slate-400">
-                No medical records documented for this patient yet.
-              </div>
-            ) : records.map((rec) => (
-              <div key={rec.id} className="bg-white p-5 rounded-xl border border-slate-200 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-slate-900">
-                    {rec.chiefComplaint} <span className="text-xs font-normal text-slate-500">by {rec.doctorName}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${rec.status === 2 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                      {rec.status === 2 ? 'Finalized (Locked)' : 'Draft'}
-                    </span>
-                    {isDoctor && rec.status === 1 && user?.doctorId === rec.doctorId && (
-                      <>
-                        <button type="button" onClick={() => startEditDraft(rec)} className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer">
-                          Edit Draft
-                        </button>
-                        <button type="button" onClick={() => handleFinalizeDraft(rec.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer">
-                          <Lock className="w-3 h-3" /> Finalize
-                        </button>
-                      </>
-                    )}
-                    {isDoctor && rec.status === 2 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddendumRecordId(addendumRecordId === rec.id ? null : rec.id);
-                          setAddendumText('');
-                        }}
-                        className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer"
-                      >
-                        + Addendum
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="text-sm text-slate-700"><strong>Findings:</strong> {rec.examinationFindings}</div>
-                {rec.clinicalNotes && <div className="text-sm text-slate-600">{rec.clinicalNotes}</div>}
-                {rec.diagnoses.length > 0 && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {rec.diagnoses.map((d) => (
-                      <span key={d.id} className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
-                        {d.toothNumber ? `#${d.toothNumber}${d.surfaces ? ` (${d.surfaces})` : ''}: ` : ''}{d.description}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {addendumRecordId === rec.id && (
-                  <form onSubmit={(e) => handleSubmitAddendum(e, rec.id)} className="mt-2 flex gap-2">
-                    <input
-                      required
-                      value={addendumText}
-                      onChange={(e) => setAddendumText(e.target.value)}
-                      placeholder="Write immutable clinical addendum..."
-                      className="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
-                    />
-                    <button type="submit" className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-semibold cursor-pointer">Save</button>
-                    <button type="button" onClick={() => setAddendumRecordId(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
-                  </form>
-                )}
-                {rec.addenda.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-slate-100 space-y-1">
-                    {rec.addenda.map((a) => (
-                      <div key={a.id} className="text-xs text-slate-600 bg-slate-50 p-2 rounded">
-                        <strong>Addendum ({a.authorDoctorName}):</strong> {a.addendumNote}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Treatment Plans Tab */}
+      {/* ====================================================================
+          TAB 4: DENTAL TREATMENT PLANS
+         ==================================================================== */}
       {tab === 'plans' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {isDoctor && (
-            <form onSubmit={handleCreatePlan} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <ClipboardList className="w-4 h-4 text-teal-600" /> Create Treatment Plan
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setPlanItems([...planItems, { procedureId: '', toothNumber: '', surfaces: '' }])}
-                  className="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold cursor-pointer"
-                >
-                  + Add Procedure Row
-                </button>
-              </div>
-              <input
-                required
-                placeholder="Plan Title (e.g. Comprehensive Restorative Plan)"
-                value={planTitle}
-                onChange={(e) => setPlanTitle(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            <Card>
+              <CardHeader
+                title={t('p360.planCreateTitle')}
+                action={
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    leftIcon={<Plus className="w-3.5 h-3.5" />}
+                    onClick={() =>
+                      setPlanItems([...planItems, { procedureId: '', toothNumber: '', surfaces: '' }])
+                    }
+                  >
+                    {t('p360.planAddRow')}
+                  </Button>
+                }
               />
-              <div className="space-y-2">
-                {planItems.map((it, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-                    <select
-                      required
-                      value={it.procedureId}
-                      onChange={(e) => setPlanItems(planItems.map((row, i) => i === idx ? { ...row, procedureId: e.target.value } : row))}
-                      className="sm:col-span-2 border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+              <form onSubmit={handleCreatePlan} className="space-y-4">
+                <FormField label={t('p360.planTitleLabel')} htmlFor="tp-title" required>
+                  <Input
+                    id="tp-title"
+                    required
+                    placeholder={t('p360.planTitlePlaceholder')}
+                    value={planTitle}
+                    onChange={(e) => setPlanTitle(e.target.value)}
+                  />
+                </FormField>
+
+                <div className="space-y-2">
+                  {planItems.map((it, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200"
                     >
-                      <option value="">Select Procedure...</option>
-                      {procedures.map((pr) => (
-                        <option key={pr.id} value={pr.id}>{pr.code} — {pr.name} ({pr.defaultPrice} EGP)</option>
-                      ))}
-                    </select>
-                    <input
-                      placeholder="FDI Tooth (e.g. 36)"
-                      value={it.toothNumber}
-                      onChange={(e) => setPlanItems(planItems.map((row, i) => i === idx ? { ...row, toothNumber: e.target.value } : row))}
-                      className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                    <div className="flex gap-1.5">
-                      <input
-                        placeholder="Surfaces (MO)"
-                        value={it.surfaces}
-                        onChange={(e) => setPlanItems(planItems.map((row, i) => i === idx ? { ...row, surfaces: e.target.value } : row))}
-                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                      />
-                      {planItems.length > 1 && (
-                        <button type="button" onClick={() => setPlanItems(planItems.filter((_, i) => i !== idx))} className="px-2 text-rose-600 text-xs font-bold cursor-pointer">×</button>
-                      )}
+                      <div className="sm:col-span-6">
+                        <Select
+                          required
+                          value={it.procedureId}
+                          onChange={(e) =>
+                            setPlanItems(
+                              planItems.map((row, i) =>
+                                i === idx ? { ...row, procedureId: e.target.value } : row
+                              )
+                            )
+                          }
+                        >
+                          <option value="">{t('p360.planSelectProc')}</option>
+                          {procedures.map((pr) => (
+                            <option key={pr.id} value={pr.id}>
+                              {pr.code} — {pr.name} ({formatCurrency(pr.defaultPrice, currency)})
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Input
+                          placeholder={t('p360.recDiagTooth')}
+                          value={it.toothNumber}
+                          onChange={(e) =>
+                            setPlanItems(
+                              planItems.map((row, i) =>
+                                i === idx ? { ...row, toothNumber: e.target.value } : row
+                              )
+                            )
+                          }
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Input
+                          placeholder={t('p360.recDiagSurfaces')}
+                          value={it.surfaces}
+                          onChange={(e) =>
+                            setPlanItems(
+                              planItems.map((row, i) =>
+                                i === idx ? { ...row, surfaces: e.target.value } : row
+                              )
+                            )
+                          }
+                        />
+                      </div>
+                      <div className="sm:col-span-1 flex justify-end">
+                        {planItems.length > 1 && (
+                          <IconButton
+                            label={t('common.remove')}
+                            variant="danger"
+                            size="sm"
+                            onClick={() => setPlanItems(planItems.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </IconButton>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-              <button type="submit" disabled={submitting} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-                <Plus className="w-4 h-4" /> {submitting ? 'Creating...' : 'Create Plan'}
-              </button>
-            </form>
+                  ))}
+                </div>
+
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    leftIcon={<Plus className="w-4 h-4" />}
+                    loading={submitting}
+                  >
+                    {t('p360.planCreateBtn')}
+                  </Button>
+                </div>
+              </form>
+            </Card>
           )}
 
           {plans.length === 0 ? (
-            <div className="bg-white p-6 rounded-xl border border-slate-200 text-center text-sm text-slate-400">
-              No treatment plans created for this patient yet.
-            </div>
-          ) : plans.map((tp) => (
-            <div key={tp.id} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-mono text-xs font-bold text-teal-700 mr-2">{tp.planNumber}</span>
-                  <span className="font-bold text-slate-900">{tp.title}</span>
-                  <span className="text-xs text-slate-500 ml-2">by {tp.doctorName}</span>
-                </div>
-                <div className="flex items-center gap-3 text-xs">
-                  <span className="font-semibold">{tp.completionPercentage}% Complete</span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-slate-100 font-semibold">{TREATMENT_PLAN_STATUS[tp.status]}</span>
-                  <span className="font-bold text-slate-900">{tp.totalEstimatedAmount.toLocaleString()} {currency}</span>
-                </div>
-              </div>
+            <EmptyState
+              icon={<ClipboardList className="w-5 h-5" />}
+              title={t('p360.planEmptyTitle')}
+              description={t('p360.planEmptyDesc')}
+            />
+          ) : (
+            <div className="space-y-4">
+              {plans.map((tp) => {
+                const planStatusKey = TREATMENT_PLAN_KEYS[tp.status];
+                return (
+                  <Card key={tp.id} className="space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CodePill code={tp.planNumber} />
+                          <h3 className="font-bold text-base text-ink-950">{tp.title}</h3>
+                        </div>
+                        <div className="text-xs text-ink-500">
+                          {t('p360.recByDoctor', { doctor: tp.doctorName })} ·{' '}
+                          {formatDate(tp.createdAtUtc)}
+                        </div>
+                      </div>
 
-              <div className="divide-y divide-slate-100 border-t border-slate-100">
-                {tp.items.map((item) => (
-                  <div key={item.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div>
-                      <span className="font-semibold text-slate-800">{item.procedureNameSnapshot}</span>
-                      {item.toothNumber && (
-                        <span className="ml-2 text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          #{item.toothNumber} {item.surfaces ?? ''}
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                        <Badge variant={tp.status === 5 ? 'success' : tp.status === 6 ? 'danger' : 'info'} dot>
+                          {planStatusKey ? t(planStatusKey) : `#${tp.status}`}
+                        </Badge>
+                        <span className="font-bold text-sm text-ink-950 dcms-tabular">
+                          {formatCurrency(tp.totalEstimatedAmount, currency)}
                         </span>
-                      )}
-                      {item.isInvoiced && (
-                        <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Invoiced</span>
-                      )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-700">{item.netPrice.toLocaleString()} {currency}</span>
-                      <span className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700">
-                        {TREATMENT_ITEM_STATUS[item.status]}
-                      </span>
-                      {isDoctor && tp.status !== 6 && (user?.doctorId === tp.doctorId || user?.doctorId === item.assignedDoctorId) && item.status === 1 && (
-                        <button type="button" onClick={() => handleUpdateItemStatus(tp.id, item.id, 2)} className="px-2 py-1 rounded bg-indigo-50 text-indigo-700 text-xs font-semibold cursor-pointer">
-                          Start
-                        </button>
-                      )}
-                      {isDoctor && tp.status !== 6 && (user?.doctorId === tp.doctorId || user?.doctorId === item.assignedDoctorId) && item.status !== 3 && item.status !== 4 && (
-                        <>
-                          <button type="button" onClick={() => handleUpdateItemStatus(tp.id, item.id, 3)} className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer">
-                            Mark Completed
-                          </button>
-                          <button type="button" onClick={() => handleUpdateItemStatus(tp.id, item.id, 4)} className="px-2 py-1 rounded bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer">
-                            Cancel
-                          </button>
-                        </>
-                      )}
+
+                    {/* Real Completion Progress Bar */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-semibold text-ink-500 dcms-tabular">
+                        <span>{t('p360.planProgress', { pct: formatNumber(tp.completionPercentage) })}</span>
+                      </div>
+                      <div className="h-2 bg-porcelain-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-clinical-600 rounded-full transition-all duration-300"
+                          style={{ width: `${Math.min(100, Math.max(0, tp.completionPercentage))}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+
+                    <div className="divide-y divide-porcelain-200 border-t border-porcelain-200">
+                      {tp.items.map((item) => {
+                        const itemStatusKey = TREATMENT_ITEM_KEYS[item.status];
+                        const canDoctorAct =
+                          isDoctor &&
+                          tp.status !== 6 &&
+                          (user?.doctorId === tp.doctorId || user?.doctorId === item.assignedDoctorId);
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="font-semibold text-ink-950">
+                                {item.procedureNameSnapshot}
+                              </span>
+                              {item.toothNumber && (
+                                <ToothBadge
+                                  toothNumber={item.toothNumber}
+                                  surfaces={item.surfaces}
+                                  variant="primary"
+                                />
+                              )}
+                              {item.isInvoiced && (
+                                <Badge variant="success" size="xs">
+                                  {t('p360.planInvoiced')}
+                                </Badge>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-ink-900 dcms-tabular">
+                                {formatCurrency(item.netPrice, currency)}
+                              </span>
+                              <Badge
+                                variant={
+                                  item.status === 3
+                                    ? 'success'
+                                    : item.status === 2
+                                    ? 'warning'
+                                    : item.status === 4
+                                    ? 'neutral'
+                                    : 'info'
+                                }
+                                size="xs"
+                              >
+                                {itemStatusKey ? t(itemStatusKey) : `#${item.status}`}
+                              </Badge>
+                              {canDoctorAct && item.status === 1 && (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={() => void handleUpdateItemStatus(tp.id, item.id, 2)}
+                                >
+                                  {t('p360.planStart')}
+                                </Button>
+                              )}
+                              {canDoctorAct && item.status !== 3 && item.status !== 4 && (
+                                <>
+                                  <Button
+                                    size="xs"
+                                    variant="success"
+                                    leftIcon={<Check className="w-3 h-3" />}
+                                    onClick={() => void handleUpdateItemStatus(tp.id, item.id, 3)}
+                                  >
+                                    {t('p360.planComplete')}
+                                  </Button>
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() => void handleUpdateItemStatus(tp.id, item.id, 4)}
+                                  >
+                                    {t('common.cancel')}
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
-          ))}
+          )}
         </div>
       )}
 
-      {/* Prescriptions Tab */}
+      {/* ====================================================================
+          TAB 5: PRESCRIPTIONS & PRINT-CLEAN CLINICAL RX SHEET
+         ==================================================================== */}
       {tab === 'prescriptions' && isClinicalRead && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {isDoctor && (
-            <form onSubmit={handleCreateRx} className="no-print bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <Pill className="w-4 h-4 text-teal-600" /> Issue Prescription
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setRxItems([...rxItems, { medicationName: '', dosage: '', frequency: '', durationDays: 5, instructions: '' }])}
-                  className="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold cursor-pointer"
-                >
-                  + Add Medication
-                </button>
-              </div>
-              <div className="space-y-2">
-                {rxItems.map((m, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
-                    <input required placeholder="Medication" value={m.medicationName} onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, medicationName: e.target.value } : r))} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                    <input required placeholder="Dosage (500mg)" value={m.dosage} onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, dosage: e.target.value } : r))} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                    <input required placeholder="Frequency (q8h)" value={m.frequency} onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, frequency: e.target.value } : r))} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                    <input type="number" min={1} required value={m.durationDays} onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, durationDays: Number(e.target.value) } : r))} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                    <div className="flex gap-1.5">
-                      <input placeholder="Instructions" value={m.instructions} onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, instructions: e.target.value } : r))} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                      {rxItems.length > 1 && (
-                        <button type="button" onClick={() => setRxItems(rxItems.filter((_, i) => i !== idx))} className="text-rose-600 font-bold cursor-pointer">×</button>
-                      )}
+            <Card className="no-print">
+              <CardHeader
+                title={t('p360.rxIssueTitle')}
+                action={
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    leftIcon={<Plus className="w-3.5 h-3.5" />}
+                    onClick={() =>
+                      setRxItems([
+                        ...rxItems,
+                        { medicationName: '', dosage: '', frequency: '', durationDays: 5, instructions: '' }
+                      ])
+                    }
+                  >
+                    {t('p360.rxAddMed')}
+                  </Button>
+                }
+              />
+
+              <form onSubmit={handleCreateRx} className="space-y-4">
+                <div className="space-y-2.5">
+                  {rxItems.map((m, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200"
+                    >
+                      <FormField label={t('p360.rxFieldMed')} required className="sm:col-span-3">
+                        <Input
+                          required
+                          placeholder="Amoxicillin"
+                          value={m.medicationName}
+                          onChange={(e) =>
+                            setRxItems(
+                              rxItems.map((r, i) =>
+                                i === idx ? { ...r, medicationName: e.target.value } : r
+                              )
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label={t('p360.rxFieldDosage')} required className="sm:col-span-2">
+                        <Input
+                          required
+                          placeholder="500mg"
+                          value={m.dosage}
+                          onChange={(e) =>
+                            setRxItems(
+                              rxItems.map((r, i) =>
+                                i === idx ? { ...r, dosage: e.target.value } : r
+                              )
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label={t('p360.rxFieldFreq')} required className="sm:col-span-2">
+                        <Input
+                          required
+                          placeholder="q8h"
+                          value={m.frequency}
+                          onChange={(e) =>
+                            setRxItems(
+                              rxItems.map((r, i) =>
+                                i === idx ? { ...r, frequency: e.target.value } : r
+                              )
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label={t('p360.rxFieldDays')} required className="sm:col-span-1">
+                        <Input
+                          type="number"
+                          min={1}
+                          required
+                          value={m.durationDays}
+                          onChange={(e) =>
+                            setRxItems(
+                              rxItems.map((r, i) =>
+                                i === idx ? { ...r, durationDays: Number(e.target.value) } : r
+                              )
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label={t('p360.rxFieldInstr')} className="sm:col-span-3">
+                        <Input
+                          placeholder="After meals"
+                          value={m.instructions}
+                          onChange={(e) =>
+                            setRxItems(
+                              rxItems.map((r, i) =>
+                                i === idx ? { ...r, instructions: e.target.value } : r
+                              )
+                            )
+                          }
+                        />
+                      </FormField>
+                      <div className="sm:col-span-1 flex justify-end pb-0.5">
+                        {rxItems.length > 1 && (
+                          <IconButton
+                            label={t('common.remove')}
+                            variant="danger"
+                            size="sm"
+                            onClick={() => setRxItems(rxItems.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </IconButton>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-              <input placeholder="General Rx notes (optional)" value={rxNotes} onChange={(e) => setRxNotes(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-              <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-                {submitting ? 'Issuing...' : 'Issue Prescription'}
-              </button>
-            </form>
+                  ))}
+                </div>
+
+                <FormField label={t('p360.rxFieldNotes')} htmlFor="rx-notes">
+                  <Input
+                    id="rx-notes"
+                    placeholder={t('p360.rxFieldNotesPlaceholder')}
+                    value={rxNotes}
+                    onChange={(e) => setRxNotes(e.target.value)}
+                  />
+                </FormField>
+
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    leftIcon={<Pill className="w-4 h-4" />}
+                    loading={submitting}
+                  >
+                    {t('p360.rxIssueBtn')}
+                  </Button>
+                </div>
+              </form>
+            </Card>
           )}
 
+          {/* Print-Clean Clinical Prescription Sheet */}
           {printingRx && (
-            <div className="bg-white p-8 rounded-xl border-2 border-slate-400 space-y-4">
-              <div className="flex justify-between border-b pb-3">
-                <div>
-                  {clinicHeader && <div className="text-sm font-bold text-teal-800">{clinicHeader.clinicName}</div>}
-                  <h2 className="text-lg font-bold">Dental Prescription — {printingRx.prescriptionNumber}</h2>
-                  <p className="text-xs text-slate-500">Prescriber: {printingRx.doctorName} ({printingRx.doctorSpecialization})</p>
-                  {clinicHeader && <p className="text-[11px] text-slate-400">{clinicHeader.address} · {clinicHeader.phone}</p>}
+            <Card className="border-2 border-cypress-900 space-y-5 p-6 sm:p-8">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-porcelain-300 pb-4">
+                <div className="space-y-1">
+                  {clinicHeader && (
+                    <div className="text-sm font-bold text-clinical-700">
+                      {clinicHeader.clinicName}
+                    </div>
+                  )}
+                  <h2 className="text-xl font-bold text-ink-950">
+                    {t('p360.rxSheetTitle')} ·{' '}
+                    <span dir="ltr" className="font-mono">
+                      {printingRx.prescriptionNumber}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-ink-500">
+                    {t('p360.rxPrescriber')}: {printingRx.doctorName} ({printingRx.doctorSpecialization})
+                  </p>
+                  {clinicHeader && (
+                    <p className="text-xs text-ink-400">
+                      {clinicHeader.address} · <span dir="ltr">{clinicHeader.phone}</span>
+                    </p>
+                  )}
                 </div>
-                <div className="text-right text-xs">
-                  <div className="font-bold">{printingRx.patientName}</div>
-                  <div>{new Date(printingRx.issuedAtUtc).toLocaleDateString()}</div>
-                  {patient?.allergies && (
-                    <div className="mt-1 text-rose-700 font-bold">Allergy Warning: {patient.allergies}</div>
+
+                <div className="text-xs space-y-1 text-end">
+                  <div className="font-bold text-sm text-ink-950">{printingRx.patientName}</div>
+                  <div className="text-ink-500 dcms-tabular">{formatDate(printingRx.issuedAtUtc)}</div>
+                  {meaningfulAllergies && (
+                    <div className="text-alert-700 font-bold">
+                      {t('p360.rxAllergyWarning')}: {meaningfulAllergies}
+                    </div>
                   )}
                 </div>
               </div>
-              <ul className="divide-y text-sm">
+
+              <ul className="divide-y divide-porcelain-200 text-sm">
                 {printingRx.items.map((m) => (
-                  <li key={m.id} className="py-2">
-                    <strong>Rx: {m.medicationName} ({m.dosage})</strong> — {m.frequency} for {m.durationDays} days. {m.instructions}
+                  <li key={m.id} className="py-3 flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <strong className="text-ink-950">
+                        Rx: {m.medicationName} ({m.dosage})
+                      </strong>
+                      {m.instructions && (
+                        <div className="text-xs text-ink-500 mt-0.5">{m.instructions}</div>
+                      )}
+                    </div>
+                    <span className="text-xs font-semibold text-clinical-700 dcms-tabular">
+                      {t('p360.rxDurationSummary', {
+                        frequency: m.frequency,
+                        days: formatNumber(m.durationDays)
+                      })}
+                    </span>
                   </li>
                 ))}
               </ul>
-              <div className="no-print flex gap-2 justify-end">
-                <button onClick={() => window.print()} className="px-4 py-1.5 rounded bg-slate-900 text-white text-xs font-semibold cursor-pointer">Print</button>
-                <button onClick={() => setPrintingRx(null)} className="px-4 py-1.5 rounded bg-slate-100 text-xs font-semibold cursor-pointer">Close</button>
+
+              {printingRx.notes && (
+                <div className="text-xs text-ink-700 pt-2 border-t border-porcelain-200">
+                  {printingRx.notes}
+                </div>
+              )}
+
+              <div className="no-print flex justify-end gap-2 pt-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Printer className="w-4 h-4" />}
+                  onClick={() => window.print()}
+                >
+                  {t('p360.rxPrintBtn')}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setPrintingRx(null)}>
+                  {t('common.close')}
+                </Button>
               </div>
-            </div>
+            </Card>
           )}
 
           {prescriptions.length === 0 ? (
-            <div className="no-print bg-white p-6 rounded-xl border border-slate-200 text-center text-sm text-slate-400">
-              No prescriptions issued for this patient yet.
+            <EmptyState
+              className="no-print"
+              icon={<Pill className="w-5 h-5" />}
+              title={t('p360.rxEmptyTitle')}
+              description={t('p360.rxEmptyDesc')}
+            />
+          ) : (
+            <div className="no-print space-y-4">
+              {prescriptions.map((rx) => (
+                <Card key={rx.id} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CodePill code={rx.prescriptionNumber} />
+                      <span className="font-bold text-ink-950">{rx.doctorName}</span>
+                      <span className="text-xs text-ink-500 dcms-tabular">
+                        {formatDate(rx.issuedAtUtc)}
+                      </span>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      leftIcon={<Printer className="w-3.5 h-3.5" />}
+                      onClick={() => setPrintingRx(rx)}
+                    >
+                      {t('p360.rxPrintPreview')}
+                    </Button>
+                  </div>
+
+                  <ul className="divide-y divide-porcelain-200 text-sm border-t border-porcelain-200">
+                    {rx.items.map((m) => (
+                      <li key={m.id} className="py-2 flex flex-wrap justify-between gap-2">
+                        <div>
+                          <strong className="text-ink-950">{m.medicationName}</strong>{' '}
+                          <span className="text-ink-700">{m.dosage}</span>
+                          {m.instructions && (
+                            <span className="text-xs text-ink-500"> · {m.instructions}</span>
+                          )}
+                        </div>
+                        <span className="text-xs text-ink-500 dcms-tabular">
+                          {t('p360.rxDurationSummary', {
+                            frequency: m.frequency,
+                            days: formatNumber(m.durationDays)
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              ))}
             </div>
-          ) : prescriptions.map((rx) => (
-            <div key={rx.id} className="no-print bg-white p-5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="font-mono text-xs font-bold text-teal-700 mr-2">{rx.prescriptionNumber}</span>
-                  <span className="font-semibold text-slate-900">{rx.doctorName}</span>
-                  <span className="text-xs text-slate-500 ml-2">{new Date(rx.issuedAtUtc).toLocaleDateString()}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPrintingRx(rx)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-semibold cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Print Preview
-                </button>
-              </div>
-              <ul className="divide-y divide-slate-100 text-sm">
-                {rx.items.map((m) => (
-                  <li key={m.id} className="py-1.5">
-                    <strong>{m.medicationName}</strong> {m.dosage} — {m.frequency} for {m.durationDays} days
-                    {m.instructions && <span className="text-slate-500"> ({m.instructions})</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+          )}
         </div>
       )}
 
-      {/* Attachments Tab */}
+      {/* ====================================================================
+          TAB 6: X-RAYS & CLINICAL ATTACHMENTS
+         ==================================================================== */}
       {tab === 'attachments' && !isAccountantOnly && (
-        <div className="space-y-4">
-          <form onSubmit={handleUpload} className="bg-white p-5 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
-            <select
-              value={uploadCategory}
-              onChange={(e) => setUploadCategory(Number(e.target.value))}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              {Object.entries(ATTACHMENT_CATEGORIES)
-                .filter(([k]) => isClinicalRead || Number(k) === 5 || Number(k) === 6)
-                .map(([k, label]) => (
-                  <option key={k} value={k}>{label}</option>
-                ))}
-            </select>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".jpg,.jpeg,.png,.webp,.pdf,.dcm"
-              onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
-              className="text-sm"
-            />
-            <button
-              type="submit"
-              disabled={!uploadFile || submitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
-            >
-              <Upload className="w-4 h-4" /> {submitting ? 'Uploading...' : 'Upload Secure File'}
-            </button>
-            <span className="text-xs text-slate-400 flex items-center gap-1">
-              <AlertTriangle className="w-3.5 h-3.5" /> Magic-byte verified (.jpg, .png, .webp, .pdf, .dcm)
-            </span>
-          </form>
+        <div className="space-y-5">
+          <Card>
+            <CardHeader title={t('p360.attUploadTitle')} />
+            <form onSubmit={handleUpload} className="flex flex-wrap items-center gap-3">
+              <Select
+                value={uploadCategory}
+                onChange={(e) => setUploadCategory(Number(e.target.value))}
+                className="w-full sm:w-52"
+              >
+                {Object.entries(ATTACHMENT_CAT_KEYS)
+                  .filter(([k]) => isClinicalRead || Number(k) === 5 || Number(k) === 6)
+                  .map(([k, key]) => (
+                    <option key={k} value={k}>
+                      {t(key)}
+                    </option>
+                  ))}
+              </Select>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.pdf,.dcm"
+                onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                className="text-sm text-ink-700 file:me-3 file:py-1.5 file:px-3 file:rounded-[8px] file:border file:border-porcelain-300 file:bg-porcelain-50 file:text-xs file:font-semibold file:text-ink-900 hover:file:bg-porcelain-100 cursor-pointer"
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                leftIcon={<Upload className="w-4 h-4" />}
+                disabled={!uploadFile}
+                loading={submitting}
+              >
+                {t('p360.attUploadBtn')}
+              </Button>
+              <span className="text-xs text-ink-500 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-caution-700 shrink-0" />
+                <span>{t('p360.attSecurityHint')}</span>
+              </span>
+            </form>
+          </Card>
 
-          {previewImgUrl && (
-            <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4" onClick={() => { URL.revokeObjectURL(previewImgUrl); setPreviewImgUrl(null); }}>
-              <div className="bg-white p-3 rounded-xl max-w-3xl max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
-                <img src={previewImgUrl} alt="Dental X-Ray Preview" className="max-h-[75vh] object-contain mx-auto" />
-                <div className="text-right mt-2">
-                  <button onClick={() => { URL.revokeObjectURL(previewImgUrl); setPreviewImgUrl(null); }} className="px-3 py-1 rounded bg-slate-900 text-white text-xs font-semibold cursor-pointer">Close</button>
-                </div>
+          {attachments.length === 0 ? (
+            <EmptyState
+              icon={<FileImage className="w-5 h-5" />}
+              title={t('p360.attEmptyTitle')}
+              description={t('p360.attEmptyDesc')}
+            />
+          ) : (
+            <Card padding="none" className="divide-y divide-porcelain-200 overflow-hidden">
+              {attachments.map((att) => {
+                const catKey = ATTACHMENT_CAT_KEYS[att.category];
+                return (
+                  <div
+                    key={att.id}
+                    className="p-4 flex flex-wrap items-center justify-between gap-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink-950 truncate">
+                        {att.originalFileName}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-500 mt-1 dcms-tabular">
+                        <Badge variant="neutral" size="xs">
+                          {catKey ? t(catKey) : `#${att.category}`}
+                        </Badge>
+                        <span>{formatFileSize(att.fileSizeBytes)}</span>
+                        <span>·</span>
+                        <span>{formatDate(att.uploadedAtUtc)}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {att.contentType.startsWith('image/') && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          leftIcon={<Eye className="w-3.5 h-3.5" />}
+                          onClick={() => void handlePreviewImage(att)}
+                        >
+                          {t('p360.attView')}
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        leftIcon={<Download className="w-3.5 h-3.5" />}
+                        onClick={() => void handleDownload(att)}
+                      >
+                        {t('p360.attDownload')}
+                      </Button>
+                      {isClinicalRead && (
+                        <IconButton
+                          label={t('common.delete')}
+                          variant="danger"
+                          size="sm"
+                          onClick={() => void handleDeleteAttachment(att.id)}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </IconButton>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* ====================================================================
+          TAB 7: PATIENT INVOICES & BALANCE
+         ==================================================================== */}
+      {tab === 'invoices' && (
+        <DataTableContainer>
+          <Table>
+            <TableHead>
+              <tr>
+                <TableHeaderCell>{t('p360.invColNumber')}</TableHeaderCell>
+                <TableHeaderCell>{t('p360.invColIssued')}</TableHeaderCell>
+                <TableHeaderCell align="end">{t('p360.invColTotal')}</TableHeaderCell>
+                <TableHeaderCell align="end">{t('p360.invColPaid')}</TableHeaderCell>
+                <TableHeaderCell align="end">{t('p360.invColBalance')}</TableHeaderCell>
+                <TableHeaderCell>{t('common.status')}</TableHeaderCell>
+              </tr>
+            </TableHead>
+            <TableBody>
+              {invoices.length === 0 ? (
+                <TableEmptyRow colSpan={6} message={t('p360.invEmpty')} />
+              ) : (
+                invoices.map((inv) => (
+                  <TableRow key={inv.id}>
+                    <TableCell>
+                      <CodePill code={inv.invoiceNumber} />
+                    </TableCell>
+                    <TableCell muted className="dcms-tabular">
+                      {inv.issuedAtUtc ? formatDate(inv.issuedAtUtc) : t('status.invoice.1')}
+                    </TableCell>
+                    <TableCell align="end" numeric>
+                      {formatCurrency(inv.totalAmount, currency)}
+                    </TableCell>
+                    <TableCell align="end" numeric className="text-healthy-700">
+                      {formatCurrency(inv.paidAmount, currency)}
+                    </TableCell>
+                    <TableCell align="end" numeric className="text-caution-700 font-bold">
+                      {formatCurrency(inv.balanceDue, currency)}
+                    </TableCell>
+                    <TableCell>
+                      <InvoiceStatusBadge status={inv.status} />
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </DataTableContainer>
+      )}
+
+      {/* ====================================================================
+          MODALS: EDIT PATIENT DEMOGRAPHICS & MEDICAL HISTORY + IMAGE PREVIEW
+         ==================================================================== */}
+      <Modal
+        open={editingPatient}
+        onClose={() => setEditingPatient(false)}
+        title={t('p360.editModalTitle')}
+        description={t('p360.editModalDesc')}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setEditingPatient(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="p360-edit-patient-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
+            >
+              {t('doctors.btnSaveChanges')}
+            </Button>
+          </>
+        }
+      >
+        <form id="p360-edit-patient-form" onSubmit={handleSavePatient} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label={t('patients.fieldFirstName')} htmlFor="ep-first" required>
+              <Input
+                id="ep-first"
+                required
+                value={patForm.firstName}
+                onChange={(e) => setPatForm({ ...patForm, firstName: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldLastName')} htmlFor="ep-last" required>
+              <Input
+                id="ep-last"
+                required
+                value={patForm.lastName}
+                onChange={(e) => setPatForm({ ...patForm, lastName: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldPhone')} htmlFor="ep-phone" required>
+              <Input
+                id="ep-phone"
+                required
+                value={patForm.phone}
+                onChange={(e) => setPatForm({ ...patForm, phone: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldDob')} htmlFor="ep-dob" required>
+              <Input
+                id="ep-dob"
+                type="date"
+                required
+                value={patForm.dateOfBirth}
+                onChange={(e) => setPatForm({ ...patForm, dateOfBirth: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldGender')} htmlFor="ep-gender" required>
+              <Select
+                id="ep-gender"
+                value={patForm.gender}
+                onChange={(e) => setPatForm({ ...patForm, gender: Number(e.target.value) })}
+              >
+                <option value={1}>{t('gender.1')}</option>
+                <option value={2}>{t('gender.2')}</option>
+              </Select>
+            </FormField>
+            <FormField label={t('patients.fieldEmail')} htmlFor="ep-email">
+              <Input
+                id="ep-email"
+                type="email"
+                value={patForm.email}
+                onChange={(e) => setPatForm({ ...patForm, email: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldAddress')} htmlFor="ep-addr" className="sm:col-span-2">
+              <Input
+                id="ep-addr"
+                value={patForm.address}
+                onChange={(e) => setPatForm({ ...patForm, address: e.target.value })}
+              />
+            </FormField>
+          </div>
+
+          {canManageAlerts && (
+            <div className="pt-4 border-t border-porcelain-200 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-alert-700 flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>{t('patients.safetySectionTitle')}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <FormField label={t('patients.fieldAllergies')} htmlFor="ep-allergy">
+                  <Input
+                    id="ep-allergy"
+                    value={patForm.allergies}
+                    onChange={(e) => setPatForm({ ...patForm, allergies: e.target.value })}
+                  />
+                </FormField>
+                <FormField label={t('patients.fieldConditions')} htmlFor="ep-chronic">
+                  <Input
+                    id="ep-chronic"
+                    value={patForm.chronicConditions}
+                    onChange={(e) => setPatForm({ ...patForm, chronicConditions: e.target.value })}
+                  />
+                </FormField>
+                <FormField
+                  label={t('p360.fieldMedicalNotes')}
+                  htmlFor="ep-notes"
+                  className="sm:col-span-2"
+                >
+                  <Textarea
+                    id="ep-notes"
+                    rows={2}
+                    value={patForm.medicalNotes}
+                    onChange={(e) => setPatForm({ ...patForm, medicalNotes: e.target.value })}
+                  />
+                </FormField>
               </div>
             </div>
           )}
+        </form>
+      </Modal>
 
-          <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-            {attachments.length === 0 ? (
-              <div className="p-6 text-center text-sm text-slate-400">No attachments uploaded yet.</div>
-            ) : (
-              attachments.map((att) => (
-                <div key={att.id} className="p-4 flex items-center justify-between text-sm">
-                  <div>
-                    <div className="font-semibold text-slate-900">{att.originalFileName}</div>
-                    <div className="text-xs text-slate-500">
-                      {ATTACHMENT_CATEGORIES[att.category]} · {(att.fileSizeBytes / 1024).toFixed(1)} KB · {new Date(att.uploadedAtUtc).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {att.contentType.startsWith('image/') && (
-                      <button type="button" onClick={() => handlePreviewImage(att)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 cursor-pointer">
-                        <Eye className="w-3.5 h-3.5" /> View
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDownload(att)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Download
-                    </button>
-                    {isClinicalRead && (
-                      <button type="button" onClick={() => handleDeleteAttachment(att.id)} className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer" title="Delete Attachment">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Patient Invoices Tab */}
-      {tab === 'invoices' && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b">
-              <tr>
-                <th className="px-4 py-3">Invoice #</th>
-                <th className="px-4 py-3">Issued</th>
-                <th className="px-4 py-3">Total</th>
-                <th className="px-4 py-3">Paid</th>
-                <th className="px-4 py-3">Balance</th>
-                <th className="px-4 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {invoices.length === 0 ? (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">No invoices for this patient yet.</td></tr>
-              ) : (
-                invoices.map((inv) => (
-                  <tr key={inv.id}>
-                    <td className="px-4 py-3 font-mono text-xs font-bold">{inv.invoiceNumber}</td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{inv.issuedAtUtc ? new Date(inv.issuedAtUtc).toLocaleDateString() : 'Draft'}</td>
-                    <td className="px-4 py-3 font-semibold">{inv.totalAmount.toLocaleString()} {currency}</td>
-                    <td className="px-4 py-3 text-emerald-700">{inv.paidAmount.toLocaleString()} {currency}</td>
-                    <td className="px-4 py-3 font-bold text-amber-700">{inv.balanceDue.toLocaleString()} {currency}</td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${INVOICE_STATUS[inv.status]?.color}`}>
-                        {INVOICE_STATUS[inv.status]?.label}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <Modal
+        open={Boolean(previewImgUrl)}
+        onClose={closePreviewImage}
+        title={t('p360.attPreviewModalTitle')}
+        size="xl"
+        footer={
+          <Button variant="secondary" size="sm" onClick={closePreviewImage}>
+            {t('common.close')}
+          </Button>
+        }
+      >
+        {previewImgUrl && (
+          <img
+            src={previewImgUrl}
+            alt={t('p360.attPreviewModalTitle')}
+            className="max-h-[70vh] object-contain mx-auto rounded-[10px]"
+          />
+        )}
+      </Modal>
     </div>
   );
 }

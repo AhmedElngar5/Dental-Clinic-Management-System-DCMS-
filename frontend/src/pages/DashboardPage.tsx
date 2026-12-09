@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
+  Clock,
   CreditCard,
+  ShieldAlert,
   ShieldCheck,
   Stethoscope,
   TrendingUp,
@@ -14,6 +17,7 @@ import {
 import { apiFetch } from '../api/client';
 import {
   Alert,
+  AppointmentStatusBadge,
   Badge,
   Button,
   Card,
@@ -35,8 +39,11 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, type TranslationKey } from '../i18n';
 import type {
+  Appointment,
   DashboardSummary,
+  Doctor,
   DoctorPerformance,
+  PagedResult,
   RevenueReport
 } from '../types/api';
 
@@ -49,9 +56,29 @@ const PAYMENT_METHOD_KEYS: Record<number, TranslationKey> = {
   6: 'status.paymentMethod.6'
 };
 
+const DAY_KEYS: TranslationKey[] = [
+  'days.0',
+  'days.1',
+  'days.2',
+  'days.3',
+  'days.4',
+  'days.5',
+  'days.6'
+];
+
+interface OpenSlot {
+  startAtUtc: string;
+  endAtUtc: string;
+  suggestedOperatoryId: number | null;
+}
+
+function parseUtc(iso: string) {
+  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
+}
+
 export function DashboardPage() {
   const { user, hasRole } = useAuth();
-  const { t, formatCurrency, formatNumber, formatPercent } = useLanguage();
+  const { t, formatCurrency, formatDate, formatNumber, formatPercent, formatTime } = useLanguage();
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [revenue, setRevenue] = useState<RevenueReport | null>(null);
@@ -60,10 +87,60 @@ export function DashboardPage() {
   const [loadingDocPerf, setLoadingDocPerf] = useState(false);
   const [currency, setCurrency] = useState('EGP');
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Doctor Daily Command Center state
+  const isDoctorWorkspace = hasRole('Doctor') && !hasRole('Admin') && Boolean(user?.doctorId);
+  const [queueMode, setQueueMode] = useState<'today' | 'upcoming'>('today');
+  const [todayQueue, setTodayQueue] = useState<Appointment[]>([]);
+  const [upcomingQueue, setUpcomingQueue] = useState<Appointment[]>([]);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [myDoctor, setMyDoctor] = useState<Doctor | null>(null);
+  const [todaySlots, setTodaySlots] = useState<OpenSlot[]>([]);
 
   const canSeeRevenue = hasRole('Admin', 'Accountant');
   const canSeeDocPerf = hasRole('Admin', 'Doctor');
   const isAdmin = hasRole('Admin');
+
+  const loadDoctorDailyData = useCallback(() => {
+    if (!isDoctorWorkspace || !user?.doctorId) return;
+    setLoadingQueue(true);
+
+    const now = new Date();
+    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+    const todayStartIso = new Date(`${localDate}T00:00:00`).toISOString();
+    const todayEndIso = new Date(`${localDate}T23:59:59`).toISOString();
+
+    Promise.all([
+      apiFetch<PagedResult<Appointment>>(
+        `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
+          todayStartIso
+        )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=50`
+      ),
+      apiFetch<PagedResult<Appointment>>(
+        `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
+          todayStartIso
+        )}&pageSize=20`
+      ),
+      apiFetch<Doctor>(`/api/doctors/${user.doctorId}`),
+      apiFetch<OpenSlot[]>(
+        `/api/doctors/${user.doctorId}/availability?date=${localDate}&durationMinutes=30`
+      )
+    ])
+      .then(([todayRes, upRes, docProfile, slots]) => {
+        setTodayQueue(todayRes.items);
+        setUpcomingQueue(upRes.items);
+        setMyDoctor(docProfile);
+        setTodaySlots(slots);
+        if (todayRes.items.length === 0 && upRes.items.length > 0) {
+          setQueueMode('upcoming');
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingQueue(false));
+  }, [isDoctorWorkspace, user?.doctorId]);
 
   useEffect(() => {
     let active = true;
@@ -89,6 +166,10 @@ export function DashboardPage() {
   }, [canSeeDocPerf]);
 
   useEffect(() => {
+    loadDoctorDailyData();
+  }, [loadDoctorDailyData]);
+
+  useEffect(() => {
     let active = true;
     if (canSeeRevenue) {
       apiFetch<RevenueReport>(`/api/reports/revenue?groupBy=${groupBy}`)
@@ -99,6 +180,22 @@ export function DashboardPage() {
       active = false;
     };
   }, [canSeeRevenue, groupBy]);
+
+  const handleDoctorQueueStatus = async (appointmentId: number, newStatus: number) => {
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch(`/api/appointments/${appointmentId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ newStatus, cancellationReason: null })
+      });
+      setSuccessMsg(t('appts.statusUpdatedSuccess'));
+      loadDoctorDailyData();
+      apiFetch<DashboardSummary>('/api/reports/dashboard').then(setSummary).catch(() => {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+    }
+  };
 
   const collectionRate =
     revenue && revenue.totalBilled > 0
@@ -146,16 +243,20 @@ export function DashboardPage() {
       ]
     : [];
 
+  const activeQueue = queueMode === 'today' ? todayQueue : upcomingQueue;
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('dash.title')}
-        subtitle={t('dash.subtitle', { name: user?.fullName ?? '' })}
+        title={isDoctorWorkspace ? t('docDash.title') : t('dash.title')}
+        subtitle={t(isDoctorWorkspace ? 'docDash.subtitle' : 'dash.subtitle', {
+          name: user?.fullName ?? ''
+        })}
         actions={
           <>
             <Link to="/appointments">
               <Button variant="primary" size="sm" leftIcon={<Calendar className="w-4 h-4" />}>
-                {t('dash.viewSchedule')}
+                {isDoctorWorkspace ? t('docDash.viewFullSchedule') : t('dash.viewSchedule')}
               </Button>
             </Link>
             <Link to="/patients">
@@ -163,6 +264,13 @@ export function DashboardPage() {
                 {t('dash.quickManagePatients')}
               </Button>
             </Link>
+            {isDoctorWorkspace && (
+              <Link to="/doctors">
+                <Button variant="secondary" size="sm" leftIcon={<Stethoscope className="w-4 h-4" />}>
+                  {t('docDash.manageMyProfile')}
+                </Button>
+              </Link>
+            )}
             {isAdmin && (
               <Link to="/admin">
                 <Button variant="secondary" size="sm" leftIcon={<ShieldCheck className="w-4 h-4" />}>
@@ -177,6 +285,11 @@ export function DashboardPage() {
       {error && (
         <Alert variant="danger" dismissible onDismiss={() => setError(null)}>
           {error}
+        </Alert>
+      )}
+      {successMsg && (
+        <Alert variant="success" dismissible onDismiss={() => setSuccessMsg(null)}>
+          {successMsg}
         </Alert>
       )}
 
@@ -230,7 +343,241 @@ export function DashboardPage() {
                 icon={<AlertTriangle className="w-5 h-5" />}
               />
             )}
+            {isDoctorWorkspace && summary.monthlyCollectedRevenue === null && (
+              <StatCard
+                label={t('docDash.kpiUpcomingVisits')}
+                value={formatNumber(upcomingQueue.length)}
+                helper={t('docDash.kpiUpcomingHelper')}
+                tone="healthy"
+                icon={<Stethoscope className="w-5 h-5" />}
+              />
+            )}
+            {isDoctorWorkspace && summary.totalOutstandingBalance === null && (
+              <StatCard
+                label={t('docDash.kpiOpenSlots')}
+                value={formatNumber(todaySlots.length)}
+                helper={t('docDash.kpiOpenSlotsHelper')}
+                tone="warning"
+                icon={<Clock className="w-5 h-5" />}
+              />
+            )}
           </div>
+
+          {/* Doctor Daily Clinical Command Center (Chair Queue + My Shift & Availability) */}
+          {isDoctorWorkspace && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <Card className="lg:col-span-8">
+                <CardHeader
+                  title={t('docDash.queueTitle')}
+                  subtitle={
+                    queueMode === 'today'
+                      ? t('docDash.queueSubtitleToday')
+                      : t('docDash.queueSubtitleUpcoming')
+                  }
+                  action={
+                    <div className="inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200">
+                      <button
+                        type="button"
+                        onClick={() => setQueueMode('today')}
+                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
+                          queueMode === 'today'
+                            ? 'bg-cypress-900 text-white shadow-xs'
+                            : 'text-ink-700 hover:text-ink-950'
+                        }`}
+                      >
+                        {t('docDash.todayMode')} ({formatNumber(todayQueue.length)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQueueMode('upcoming')}
+                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
+                          queueMode === 'upcoming'
+                            ? 'bg-cypress-900 text-white shadow-xs'
+                            : 'text-ink-700 hover:text-ink-950'
+                        }`}
+                      >
+                        {t('docDash.upcomingMode')} ({formatNumber(upcomingQueue.length)})
+                      </button>
+                    </div>
+                  }
+                />
+
+                {loadingQueue ? (
+                  <LoadingState />
+                ) : activeQueue.length === 0 ? (
+                  <EmptyState
+                    icon={<Calendar className="w-5 h-5" />}
+                    title={t('docDash.queueEmptyTitle')}
+                    description={t('docDash.queueEmptyDesc')}
+                  />
+                ) : (
+                  <div className="divide-y divide-porcelain-200">
+                    {activeQueue.map((appt) => {
+                      const startDt = parseUtc(appt.startAtUtc);
+                      return (
+                        <div
+                          key={appt.id}
+                          className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="px-2.5 py-1.5 rounded-[9px] bg-porcelain-50 border border-porcelain-200 text-center shrink-0 min-w-[74px]">
+                              <div className="text-xs font-bold text-ink-950 dcms-tabular">
+                                {formatTime(startDt)}
+                              </div>
+                              <div className="text-[10px] text-ink-500 dcms-tabular">
+                                {queueMode === 'upcoming'
+                                  ? formatDate(startDt, { month: 'short', day: 'numeric' })
+                                  : t('common.minutesShort', {
+                                      count: formatNumber(appt.durationMinutes)
+                                    })}
+                              </div>
+                            </div>
+
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Link
+                                  to={`/patients/${appt.patientId}`}
+                                  className="font-bold text-sm text-clinical-700 hover:underline"
+                                >
+                                  {appt.patientName}
+                                </Link>
+                                <CodePill code={appt.patientCode} />
+                                {appt.patientHasMedicalAlerts && (
+                                  <Badge
+                                    variant="danger"
+                                    size="xs"
+                                    icon={<ShieldAlert className="w-3 h-3" />}
+                                  >
+                                    {t('safety.medicalAlert')}
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="text-xs text-ink-500 flex flex-wrap items-center gap-2">
+                                <span>{appt.visitType}</span>
+                                <span>·</span>
+                                <span>{appt.operatoryName ?? t('appts.unassignedChair')}</span>
+                                <AppointmentStatusBadge status={appt.status} />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {appt.status === 3 && (
+                              <Button
+                                size="xs"
+                                variant="success"
+                                leftIcon={<Check className="w-3 h-3" />}
+                                onClick={() => void handleDoctorQueueStatus(appt.id, 4)}
+                              >
+                                {t('appts.actionComplete')}
+                              </Button>
+                            )}
+                            {(appt.status === 1 || appt.status === 2) && (
+                              <Button
+                                size="xs"
+                                variant="danger"
+                                onClick={() => void handleDoctorQueueStatus(appt.id, 6)}
+                              >
+                                {t('appts.actionNoShow')}
+                              </Button>
+                            )}
+                            <Link to={`/patients/${appt.patientId}`}>
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                rightIcon={<ArrowRight className="w-3 h-3 rtl:rotate-180" />}
+                              >
+                                {t('docDash.openChart')}
+                              </Button>
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+
+              <Card className="lg:col-span-4 space-y-4">
+                <CardHeader
+                  title={t('docDash.myShiftTitle')}
+                  subtitle={t('docDash.myShiftSubtitle')}
+                />
+
+                {myDoctor && (
+                  <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200 flex items-start justify-between gap-2.5 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-ink-950 leading-snug break-words">
+                        {myDoctor.specialization}
+                      </div>
+                      <div className="text-ink-500 mt-1 dcms-tabular">
+                        {formatCurrency(myDoctor.consultationFee, currency)}
+                      </div>
+                    </div>
+                    <CodePill code={myDoctor.doctorCode} className="shrink-0" />
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-ink-700 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-clinical-600" />
+                      <span>
+                        {todaySlots.length > 0
+                          ? t('docDash.openSlotsToday', { count: formatNumber(todaySlots.length) })
+                          : t('docDash.noOpenSlotsToday')}
+                      </span>
+                    </span>
+                  </div>
+                  {todaySlots.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {todaySlots.slice(0, 8).map((slot) => (
+                        <Badge key={slot.startAtUtc} variant="primary" size="xs" className="dcms-tabular">
+                          {formatTime(parseUtc(slot.startAtUtc))}
+                        </Badge>
+                      ))}
+                      {todaySlots.length > 8 && (
+                        <Badge variant="neutral" size="xs" className="dcms-tabular">
+                          +{formatNumber(todaySlots.length - 8)}
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {myDoctor && myDoctor.schedules.length > 0 && (
+                  <div className="pt-3 border-t border-porcelain-200 space-y-1.5">
+                    <div className="text-xs font-bold text-ink-700">{t('doctors.weeklySchedule')}</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {myDoctor.schedules.map((s) => (
+                        <div
+                          key={s.id}
+                          className="px-2.5 py-1.5 rounded-[8px] border border-porcelain-200 bg-white text-xs"
+                        >
+                          <div className="font-bold text-ink-900">
+                            {DAY_KEYS[s.dayOfWeek] ? t(DAY_KEYS[s.dayOfWeek]) : s.dayOfWeek}
+                          </div>
+                          <div className="text-[11px] text-ink-500 dcms-tabular">
+                            <span dir="ltr" className="inline-block">
+                              {s.startTime.slice(0, 5)} – {s.endTime.slice(0, 5)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-porcelain-200">
+                  <Link to="/doctors">
+                    <Button variant="outline" size="xs" fullWidth>
+                      {t('docDash.manageMyProfile')}
+                    </Button>
+                  </Link>
+                </div>
+              </Card>
+            </div>
+          )}
 
           <Card>
             <CardHeader

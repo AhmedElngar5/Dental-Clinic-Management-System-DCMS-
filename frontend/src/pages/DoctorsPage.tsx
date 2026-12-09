@@ -54,9 +54,19 @@ interface TimeOffItem {
   isApproved: boolean;
 }
 
+interface AvailabilitySlot {
+  startAtUtc: string;
+  endAtUtc: string;
+  suggestedOperatoryId: number | null;
+}
+
+function parseUtc(iso: string) {
+  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
+}
+
 export function DoctorsPage() {
   const { user, hasRole } = useAuth();
-  const { t, formatCurrency, formatDate, formatNumber } = useLanguage();
+  const { t, formatCurrency, formatDate, formatNumber, formatTime } = useLanguage();
 
   const isAdmin = hasRole('Admin');
   const isDoctor = hasRole('Doctor');
@@ -86,6 +96,11 @@ export function DoctorsPage() {
   >([]);
   const [timeOffDoc, setTimeOffDoc] = useState<Doctor | null>(null);
   const [timeOffForm, setTimeOffForm] = useState({ startAt: '', endAt: '', reason: '' });
+  const [availDoc, setAvailDoc] = useState<Doctor | null>(null);
+  const [availDate, setAvailDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [availDuration, setAvailDuration] = useState(30);
+  const [availSlots, setAvailSlots] = useState<AvailabilitySlot[]>([]);
+  const [availLoading, setAvailLoading] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -325,6 +340,27 @@ export function DoctorsPage() {
     }
   };
 
+  const fetchDoctorAvailability = useCallback(
+    (docId: number, dateStr: string, durationMin: number) => {
+      setAvailLoading(true);
+      apiFetch<AvailabilitySlot[]>(
+        `/api/doctors/${docId}/availability?date=${dateStr}&durationMinutes=${durationMin}`
+      )
+        .then(setAvailSlots)
+        .catch((e) => setError(e.message))
+        .finally(() => setAvailLoading(false));
+    },
+    []
+  );
+
+  const openAvailabilityModal = (d: Doctor) => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    setAvailDoc(d);
+    setAvailDate(todayStr);
+    setAvailDuration(30);
+    fetchDoctorAvailability(d.id, todayStr, 30);
+  };
+
   const hasFilters = Boolean(search.trim() || specializationFilter);
 
   return (
@@ -473,6 +509,11 @@ export function DoctorsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {isDoctor && user?.doctorId === d.id && (
+                      <Badge variant="primary" size="xs">
+                        {t('doctors.availMyProfileBadge')}
+                      </Badge>
+                    )}
                     <Badge variant={d.isActive ? 'success' : 'danger'} dot size="xs">
                       {d.isActive ? t('common.active') : t('common.inactive')}
                     </Badge>
@@ -519,7 +560,15 @@ export function DoctorsPage() {
                       <Calendar className="w-3.5 h-3.5 text-clinical-600" />
                       <span>{t('doctors.weeklySchedule')}</span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        leftIcon={<Clock className="w-3 h-3" />}
+                        onClick={() => openAvailabilityModal(d)}
+                      >
+                        {t('doctors.checkAvailability')}
+                      </Button>
                       {isAdmin && (
                         <Button size="xs" variant="outline" onClick={() => openScheduleEditor(d)}>
                           {t('doctors.editHours')}
@@ -983,6 +1032,90 @@ export function DoctorsPage() {
             />
           </FormField>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(availDoc)}
+        onClose={() => setAvailDoc(null)}
+        title={availDoc ? t('doctors.availModalTitle', { name: availDoc.fullName }) : ''}
+        description={t('doctors.availModalDesc')}
+        size="md"
+        footer={
+          <Button variant="secondary" size="sm" onClick={() => setAvailDoc(null)}>
+            {t('common.close')}
+          </Button>
+        }
+      >
+        {availDoc && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <FormField label={t('appts.fieldDate')} htmlFor="av-date" className="sm:col-span-5">
+                <Input
+                  id="av-date"
+                  type="date"
+                  value={availDate}
+                  onChange={(e) => {
+                    setAvailDate(e.target.value);
+                    if (e.target.value) {
+                      fetchDoctorAvailability(availDoc.id, e.target.value, availDuration);
+                    }
+                  }}
+                />
+              </FormField>
+              <FormField label={t('appts.fieldDuration')} htmlFor="av-dur" className="sm:col-span-4">
+                <Select
+                  id="av-dur"
+                  value={availDuration}
+                  onChange={(e) => {
+                    const nextDur = Number(e.target.value);
+                    setAvailDuration(nextDur);
+                    fetchDoctorAvailability(availDoc.id, availDate, nextDur);
+                  }}
+                >
+                  {[15, 30, 45, 60, 90].map((m) => (
+                    <option key={m} value={m}>
+                      {t('common.minutesFull', { count: formatNumber(m) })}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              <div className="sm:col-span-3">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  fullWidth
+                  onClick={() => fetchDoctorAvailability(availDoc.id, availDate, availDuration)}
+                >
+                  {t('doctors.availCheckBtn')}
+                </Button>
+              </div>
+            </div>
+
+            {availLoading ? (
+              <LoadingState label={t('doctors.availLoading')} />
+            ) : availSlots.length === 0 ? (
+              <EmptyState icon={<Clock className="w-5 h-5" />} title={t('doctors.availNoSlots')} />
+            ) : (
+              <div className="space-y-2.5">
+                <Badge variant="success" size="sm" dot>
+                  {t('doctors.availSlotsFound', { count: formatNumber(availSlots.length) })}
+                </Badge>
+                <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto p-1">
+                  {availSlots.map((slot) => (
+                    <Badge
+                      key={slot.startAtUtc}
+                      variant="primary"
+                      size="sm"
+                      className="dcms-tabular"
+                    >
+                      {formatTime(parseUtc(slot.startAtUtc))} – {formatTime(parseUtc(slot.endAtUtc))}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

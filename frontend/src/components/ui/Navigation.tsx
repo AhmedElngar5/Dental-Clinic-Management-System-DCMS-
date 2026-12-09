@@ -327,7 +327,7 @@ export function TabBar<T extends string = string>({
             aria-selected={selected}
             onClick={() => onChange(tab.id)}
             className={cn(
-              'relative inline-flex items-center gap-2 px-3.5 py-2.5 min-h-10 text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer rounded-t-[9px]',
+              'relative inline-flex items-center gap-1.5 px-3 py-2.5 min-h-10 text-[13px] font-semibold whitespace-nowrap transition-colors cursor-pointer rounded-t-[9px]',
               selected
                 ? 'text-clinical-700 bg-clinical-50/70 after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-clinical-600'
                 : 'text-ink-500 hover:text-ink-900 hover:bg-porcelain-100/70'
