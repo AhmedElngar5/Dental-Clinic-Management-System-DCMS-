@@ -29,13 +29,22 @@ export function BillingPage() {
 
   const [view, setView] = useState<'invoices' | 'payments'>('invoices');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [invoiceTotalPages, setInvoiceTotalPages] = useState(1);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentTotalPages, setPaymentTotalPages] = useState(1);
+  const [currency, setCurrency] = useState('EGP');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('');
   const [patients, setPatients] = useState<PatientSummary[]>([]);
   const [selectedPatientPlans, setSelectedPatientPlans] = useState<TreatmentPlan[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
+  const [voidingInvoice, setVoidingInvoice] = useState<Invoice | null>(null);
+  const [reversingPayment, setReversingPayment] = useState<Payment | null>(null);
+  const [reasonInput, setReasonInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [printable, setPrintable] = useState<PrintableInvoice | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,27 +64,36 @@ export function BillingPage() {
     notes: ''
   });
 
-  const load = (searchTerm = invoiceSearch, statusTerm = invoiceStatusFilter) => {
-    const q = new URLSearchParams({ pageSize: '50' });
+  const load = (searchTerm = invoiceSearch, statusTerm = invoiceStatusFilter, invPage = invoicePage, payPage = paymentPage) => {
+    const q = new URLSearchParams({ pageNumber: String(invPage), pageSize: '20' });
     if (searchTerm.trim()) q.set('search', searchTerm.trim());
     if (statusTerm) q.set('status', statusTerm);
     apiFetch<PagedResult<Invoice>>(`/api/invoices?${q.toString()}`)
-      .then((res) => setInvoices(res.items))
+      .then((res) => {
+        setInvoices(res.items);
+        setInvoiceTotalPages(Math.max(1, res.totalPages));
+      })
       .catch((e) => setError(e.message));
     if (canManageBilling) {
-      apiFetch<PagedResult<Payment>>('/api/payments?pageSize=50')
-        .then((res) => setPayments(res.items))
+      apiFetch<PagedResult<Payment>>(`/api/payments?pageNumber=${payPage}&pageSize=20`)
+        .then((res) => {
+          setPayments(res.items);
+          setPaymentTotalPages(Math.max(1, res.totalPages));
+        })
         .catch(() => {});
     }
   };
 
   useEffect(() => {
     apiFetch<PagedResult<PatientSummary>>('/api/patients?pageSize=100').then((r) => setPatients(r.items)).catch(() => {});
+    apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
+      .then((s) => s.currencyCode && setCurrency(s.currencyCode))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
-    load(invoiceSearch, invoiceStatusFilter);
-  }, [invoiceSearch, invoiceStatusFilter]);
+    load(invoiceSearch, invoiceStatusFilter, invoicePage, paymentPage);
+  }, [invoiceSearch, invoiceStatusFilter, invoicePage, paymentPage]);
 
   const handlePatientSelect = (pid: string) => {
     setNewInv({ ...newInv, patientId: pid, selectedItemIds: [] });
@@ -99,7 +117,9 @@ export function BillingPage() {
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/invoices', {
         method: 'POST',
@@ -118,9 +138,12 @@ export function BillingPage() {
         })
       });
       setShowCreate(false);
+      setNewInv({ patientId: '', selectedItemIds: [], customDesc: '', customPrice: '', discountAmount: '0', issueImmediately: true });
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed creating invoice.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -136,8 +159,9 @@ export function BillingPage() {
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingInvoice) return;
+    if (!payingInvoice || submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/payments', {
         method: 'POST',
@@ -155,21 +179,28 @@ export function BillingPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Payment failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleReversePayment = async (p: Payment) => {
-    const reason = window.prompt(`Reason to reverse payment ${p.paymentNumber} (${p.amount} EGP):`);
-    if (!reason) return;
+  const handleConfirmReversePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reversingPayment || !reasonInput.trim() || submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/payments/${p.id}/reverse`, {
+      await apiFetch(`/api/payments/${reversingPayment.id}/reverse`, {
         method: 'POST',
-        body: JSON.stringify({ reason })
+        body: JSON.stringify({ reason: reasonInput.trim() })
       });
+      setReversingPayment(null);
+      setReasonInput('');
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Reversal failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -183,17 +214,23 @@ export function BillingPage() {
     }
   };
 
-  const handleVoid = async (inv: Invoice) => {
-    const reason = window.prompt(`Reason to void ${inv.invoiceNumber}:`);
-    if (!reason) return;
+  const handleConfirmVoid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidingInvoice || !reasonInput.trim() || submitting) return;
+    setError(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/invoices/${inv.id}/void`, {
+      await apiFetch(`/api/invoices/${voidingInvoice.id}/void`, {
         method: 'POST',
-        body: JSON.stringify({ reason })
+        body: JSON.stringify({ reason: reasonInput.trim() })
       });
+      setVoidingInvoice(null);
+      setReasonInput('');
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Void failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -306,8 +343,8 @@ export function BillingPage() {
               />
               Issue immediately (ready for payment)
             </label>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">
-              Save Invoice
+            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
+              {submitting ? 'Saving...' : 'Save Invoice'}
             </button>
           </div>
         </form>
@@ -350,8 +387,8 @@ export function BillingPage() {
               onChange={(e) => setPayForm({ ...payForm, referenceNumber: e.target.value })}
               className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
             />
-            <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer">
-              Confirm Payment
+            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
+              {submitting ? 'Processing...' : 'Confirm Payment'}
             </button>
           </div>
         </form>
@@ -426,14 +463,20 @@ export function BillingPage() {
               <input
                 type="text"
                 value={invoiceSearch}
-                onChange={(e) => setInvoiceSearch(e.target.value)}
+                onChange={(e) => {
+                  setInvoiceSearch(e.target.value);
+                  setInvoicePage(1);
+                }}
                 placeholder="Search by invoice #, patient name, or code..."
                 className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
             </div>
             <select
               value={invoiceStatusFilter}
-              onChange={(e) => setInvoiceStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setInvoiceStatusFilter(e.target.value);
+                setInvoicePage(1);
+              }}
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
             >
               <option value="">All Statuses</option>
@@ -464,9 +507,9 @@ export function BillingPage() {
                   <tr key={inv.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono text-xs font-bold text-slate-900">{inv.invoiceNumber}</td>
                     <td className="px-4 py-3">{inv.patientName} <span className="text-xs text-slate-400">({inv.patientCode})</span></td>
-                    <td className="px-4 py-3 font-semibold">{inv.totalAmount.toLocaleString()} EGP</td>
-                    <td className="px-4 py-3 text-emerald-700">{inv.paidAmount.toLocaleString()} EGP</td>
-                    <td className="px-4 py-3 font-bold text-amber-700">{inv.balanceDue.toLocaleString()} EGP</td>
+                    <td className="px-4 py-3 font-semibold">{inv.totalAmount.toLocaleString()} {currency}</td>
+                    <td className="px-4 py-3 text-emerald-700">{inv.paidAmount.toLocaleString()} {currency}</td>
+                    <td className="px-4 py-3 font-bold text-amber-700">{inv.balanceDue.toLocaleString()} {currency}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${st?.color}`}>{st?.label}</span>
                     </td>
@@ -498,7 +541,10 @@ export function BillingPage() {
                       {canManageBilling && inv.paidAmount === 0 && inv.status !== 5 && (
                         <button
                           type="button"
-                          onClick={() => handleVoid(inv)}
+                          onClick={() => {
+                            setReasonInput('');
+                            setVoidingInvoice(inv);
+                          }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Void
@@ -510,6 +556,13 @@ export function BillingPage() {
               })}
             </tbody>
           </table>
+          {invoiceTotalPages > 1 && (
+            <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
+              <button type="button" disabled={invoicePage <= 1} onClick={() => setInvoicePage((p) => p - 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Previous</button>
+              <span>Page {invoicePage} of {invoiceTotalPages}</span>
+              <button type="button" disabled={invoicePage >= invoiceTotalPages} onClick={() => setInvoicePage((p) => p + 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Next</button>
+            </div>
+          )}
           </div>
         </div>
       ) : (
@@ -535,13 +588,20 @@ export function BillingPage() {
                   <td className="px-4 py-3 font-mono text-xs">{p.invoiceNumber}</td>
                   <td className="px-4 py-3">{PAYMENT_METHODS[p.paymentMethod] ?? p.paymentMethod}</td>
                   <td className={`px-4 py-3 font-bold ${p.isReversal ? 'text-rose-700' : 'text-emerald-700'}`}>
-                    {p.amount.toLocaleString()} EGP
+                    {p.amount.toLocaleString()} {currency}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-500">{p.referenceNumber ?? '—'}</td>
                   <td className="px-4 py-3 text-xs text-slate-500">{new Date(p.paidAtUtc).toLocaleString()}</td>
                   <td className="px-4 py-3 text-right">
                     {!p.isReversal && !payments.some((r) => r.reversedPaymentId === p.id) && (
-                      <button type="button" onClick={() => handleReversePayment(p)} className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReasonInput('');
+                          setReversingPayment(p);
+                        }}
+                        className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+                      >
                         Reverse
                       </button>
                     )}
@@ -550,6 +610,67 @@ export function BillingPage() {
               ))}
             </tbody>
           </table>
+          {paymentTotalPages > 1 && (
+            <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
+              <button type="button" disabled={paymentPage <= 1} onClick={() => setPaymentPage((p) => p - 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Previous</button>
+              <span>Page {paymentPage} of {paymentTotalPages}</span>
+              <button type="button" disabled={paymentPage >= paymentTotalPages} onClick={() => setPaymentPage((p) => p + 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Next</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {voidingInvoice && (
+        <div className="no-print fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setVoidingInvoice(null)}>
+          <form onSubmit={handleConfirmVoid} onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl border border-slate-200 p-6 w-full max-w-sm space-y-3 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Void Invoice {voidingInvoice.invoiceNumber}</h2>
+            <p className="text-xs text-slate-500">Voiding releases linked treatment items for future billing and is permanently recorded in the audit log.</p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Void Reason</label>
+              <input
+                required
+                maxLength={300}
+                value={reasonInput}
+                onChange={(e) => setReasonInput(e.target.value)}
+                placeholder="e.g., Billed with incorrect discount"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setVoidingInvoice(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-rose-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+                {submitting ? 'Voiding...' : 'Confirm Void'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {reversingPayment && (
+        <div className="no-print fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setReversingPayment(null)}>
+          <form onSubmit={handleConfirmReversePayment} onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl border border-slate-200 p-6 w-full max-w-sm space-y-3 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Reverse Payment {reversingPayment.paymentNumber}</h2>
+            <p className="text-xs text-slate-500">
+              Creates a compensating negative entry for <strong>{reversingPayment.amount.toLocaleString()} {currency}</strong> and restores invoice balance.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Reversal Reason</label>
+              <input
+                required
+                maxLength={250}
+                value={reasonInput}
+                onChange={(e) => setReasonInput(e.target.value)}
+                placeholder="e.g., Duplicate card charge"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setReversingPayment(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-rose-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+                {submitting ? 'Reversing...' : 'Confirm Reversal'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

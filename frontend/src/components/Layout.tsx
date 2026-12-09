@@ -49,6 +49,7 @@ export function Layout() {
   const [showPwModal, setShowPwModal] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pwSubmitting, setPwSubmitting] = useState(false);
 
   const visibleNav = NAV_ITEMS.filter(
     (item) => !item.roles || hasRole(...item.roles)
@@ -56,7 +57,9 @@ export function Layout() {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pwSubmitting) return;
     setPwMsg(null);
+    setPwSubmitting(true);
     try {
       await apiFetch('/api/auth/change-password', {
         method: 'POST',
@@ -66,6 +69,8 @@ export function Layout() {
       setPwForm({ currentPassword: '', newPassword: '' });
     } catch (err) {
       setPwMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to change password.' });
+    } finally {
+      setPwSubmitting(false);
     }
   };
 
@@ -216,8 +221,8 @@ export function Layout() {
               <button type="button" onClick={() => setShowPwModal(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">
                 Close
               </button>
-              <button type="submit" className="px-4 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-semibold cursor-pointer">
-                Update Password
+              <button type="submit" disabled={pwSubmitting} className="px-4 py-1.5 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+                {pwSubmitting ? 'Updating...' : 'Update Password'}
               </button>
             </div>
           </form>

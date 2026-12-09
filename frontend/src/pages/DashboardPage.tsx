@@ -15,10 +15,14 @@ export function DashboardPage() {
   const [revenue, setRevenue] = useState<RevenueReport | null>(null);
   const [groupBy, setGroupBy] = useState<'month' | 'year'>('month');
   const [docPerf, setDocPerf] = useState<DoctorPerformance[]>([]);
+  const [currency, setCurrency] = useState('EGP');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
+      .then((s) => active && s.currencyCode && setCurrency(s.currencyCode))
+      .catch(() => {});
     apiFetch<DashboardSummary>('/api/reports/dashboard')
       .then((d) => active && setSummary(d))
       .catch((e) => active && setError(e.message));
@@ -85,15 +89,15 @@ export function DashboardPage() {
             {summary.monthlyCollectedRevenue !== null && (
               <KpiCard
                 title="Monthly Collected"
-                value={`${summary.monthlyCollectedRevenue.toLocaleString()} EGP`}
-                subtitle={`Billed: ${(summary.monthlyBilledRevenue ?? 0).toLocaleString()} EGP`}
+                value={`${summary.monthlyCollectedRevenue.toLocaleString()} ${currency}`}
+                subtitle={`Billed: ${(summary.monthlyBilledRevenue ?? 0).toLocaleString()} ${currency}`}
                 icon={<CreditCard className="w-5 h-5 text-emerald-600" />}
               />
             )}
             {summary.totalOutstandingBalance !== null && (
               <KpiCard
                 title="Outstanding Receivables"
-                value={`${summary.totalOutstandingBalance.toLocaleString()} EGP`}
+                value={`${summary.totalOutstandingBalance.toLocaleString()} ${currency}`}
                 subtitle="Unpaid issued & partial invoices"
                 icon={<AlertTriangle className="w-5 h-5 text-amber-600" />}
               />
@@ -157,7 +161,7 @@ export function DashboardPage() {
                       <div className="flex justify-between text-xs font-medium text-slate-700">
                         <span>{pt.period}</span>
                         <span>
-                          Billed: {pt.billedAmount.toLocaleString()} · Collected: {pt.collectedAmount.toLocaleString()} EGP
+                          Billed: {pt.billedAmount.toLocaleString()} · Collected: {pt.collectedAmount.toLocaleString()} {currency}
                         </span>
                       </div>
                       <div className="space-y-1">
@@ -197,7 +201,7 @@ export function DashboardPage() {
                       </div>
                       <div className="text-xs text-slate-500">{m.transactionCount} transaction(s)</div>
                     </div>
-                    <div className="text-sm font-bold text-teal-700">{m.totalAmount.toLocaleString()} EGP</div>
+                    <div className="text-sm font-bold text-teal-700">{m.totalAmount.toLocaleString()} {currency}</div>
                   </div>
                 ))}
               </div>
@@ -230,7 +234,7 @@ export function DashboardPage() {
                   <td className="py-2.5 pr-4 text-emerald-700 font-medium">{d.completedAppointments}</td>
                   <td className="py-2.5 pr-4">{d.noShowRatePercent}%</td>
                   <td className="py-2.5 pr-4">{d.completedProcedures}</td>
-                  <td className="py-2.5 text-right font-semibold">{d.completedTreatmentValue.toLocaleString()} EGP</td>
+                  <td className="py-2.5 text-right font-semibold">{d.completedTreatmentValue.toLocaleString()} {currency}</td>
                 </tr>
               ))}
             </tbody>

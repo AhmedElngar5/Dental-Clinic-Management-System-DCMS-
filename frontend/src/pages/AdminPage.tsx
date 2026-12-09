@@ -17,8 +17,15 @@ export function AdminPage() {
   const [operatories, setOperatories] = useState<Operatory[]>([]);
   const [settings, setSettings] = useState<ClinicSettings | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotalPages, setAuditTotalPages] = useState(1);
   const [auditActionFilter, setAuditActionFilter] = useState('');
   const [tab, setTab] = useState<'users' | 'employees' | 'catalog' | 'settings' | 'audit'>('users');
+  const [resettingUser, setResettingUser] = useState<UserSummary | null>(null);
+  const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [editingRolesUser, setEditingRolesUser] = useState<UserSummary | null>(null);
+  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -61,10 +68,15 @@ export function AdminPage() {
       .catch(() => {});
   };
 
-  const loadAuditLogs = () => {
-    const q = new URLSearchParams({ pageSize: '40' });
+  const loadAuditLogs = (pageNum = auditPage) => {
+    const q = new URLSearchParams({ pageNumber: String(pageNum), pageSize: '25' });
     if (auditActionFilter.trim()) q.set('action', auditActionFilter.trim());
-    apiFetch<PagedResult<AuditLog>>(`/api/clinic/audit-logs?${q.toString()}`).then((r) => setAuditLogs(r.items)).catch(() => {});
+    apiFetch<PagedResult<AuditLog>>(`/api/clinic/audit-logs?${q.toString()}`)
+      .then((r) => {
+        setAuditLogs(r.items);
+        setAuditTotalPages(Math.max(1, r.totalPages));
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -73,10 +85,10 @@ export function AdminPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadAuditLogs();
+      loadAuditLogs(auditPage);
     }, 300);
     return () => clearTimeout(timer);
-  }, [auditActionFilter]);
+  }, [auditActionFilter, auditPage]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,19 +124,62 @@ export function AdminPage() {
     }
   };
 
-  const handleResetUserPassword = async (u: UserSummary) => {
-    const newPassword = window.prompt(`Enter new password (8+ chars, mixed case, digit, symbol) for ${u.email}:`);
-    if (!newPassword) return;
+  const handleConfirmResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resettingUser || !resetPasswordValue || submitting) return;
     setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/users/${u.id}/reset-password`, {
+      await apiFetch(`/api/users/${resettingUser.id}/reset-password`, {
         method: 'POST',
-        body: JSON.stringify({ newPassword })
+        body: JSON.stringify({ newPassword: resetPasswordValue })
       });
-      setSuccessMsg(`Password reset successfully for ${u.email}.`);
+      setSuccessMsg(`Password reset successfully for ${resettingUser.email}.`);
+      setResettingUser(null);
+      setResetPasswordValue('');
       loadAuditLogs();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Password reset failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmUpdateRoles = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRolesUser || selectedRoles.length === 0 || submitting) return;
+    setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/users/${editingRolesUser.id}/roles`, {
+        method: 'PUT',
+        body: JSON.stringify({ roles: selectedRoles })
+      });
+      setSuccessMsg(`Updated roles for ${editingRolesUser.fullName}.`);
+      setEditingRolesUser(null);
+      load();
+      loadAuditLogs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed updating roles.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleOperatoryActive = async (op: Operatory) => {
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch(`/api/clinic/operatories/${op.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ roomCode: op.roomCode, name: op.name, isActive: !op.isActive })
+      });
+      setSuccessMsg(`Operatory ${op.roomCode} updated.`);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed updating operatory.');
     }
   };
 
@@ -273,8 +328,18 @@ export function AdminPage() {
         </p>
       </div>
 
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>}
-      {successMsg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{successMsg}</div>}
+      {error && (
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="text-xs font-bold px-1.5 cursor-pointer" aria-label="Dismiss error">×</button>
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center justify-between gap-2">
+          <span>{successMsg}</span>
+          <button type="button" onClick={() => setSuccessMsg(null)} className="text-xs font-bold px-1.5 cursor-pointer" aria-label="Dismiss message">×</button>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {[
@@ -286,7 +351,11 @@ export function AdminPage() {
         ].map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => {
+              setTab(t.id);
+              setError(null);
+              setSuccessMsg(null);
+            }}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
               tab === t.id ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'
             }`}
@@ -333,11 +402,28 @@ export function AdminPage() {
                         {u.isActive ? 'Active' : 'Deactivated'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-1.5">
-                      <button onClick={() => handleResetUserPassword(u)} className="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer">
+                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRolesUser(u);
+                          setSelectedRoles([...u.roles]);
+                        }}
+                        className="px-2.5 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
+                      >
+                        Roles
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResettingUser(u);
+                          setResetPasswordValue('');
+                        }}
+                        className="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer"
+                      >
                         Reset Password
                       </button>
-                      <button onClick={() => toggleUserStatus(u)} className="px-3 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer">
+                      <button type="button" onClick={() => toggleUserStatus(u)} className="px-3 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer">
                         {u.isActive ? 'Deactivate' : 'Activate'}
                       </button>
                     </td>
@@ -406,20 +492,52 @@ export function AdminPage() {
             </form>
             <div className="space-y-1.5">
               {operatories.map((o) => (
-                <div key={o.id} className="p-2.5 rounded-lg bg-slate-50 flex justify-between text-sm">
-                  <span className="font-semibold">{o.name}</span>
-                  <span className="font-mono text-xs text-teal-700">{o.roomCode}</span>
+                <div key={o.id} className="p-2.5 rounded-lg bg-slate-50 flex items-center justify-between gap-2 text-sm">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{o.name}</div>
+                    <div className="font-mono text-[11px] text-teal-700">{o.roomCode}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleOperatoryActive(o)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer ${o.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}
+                  >
+                    {o.isActive ? 'Active' : 'Inactive'}
+                  </button>
                 </div>
               ))}
             </div>
           </div>
 
           <div className="lg:col-span-2 space-y-3">
-            <form onSubmit={handleCreateProcedure} className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-2 items-center">
-              <input required placeholder="Code (D9999)" value={newProc.code} onChange={(e) => setNewProc({ ...newProc, code: e.target.value })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
-              <input required placeholder="Procedure Name" value={newProc.name} onChange={(e) => setNewProc({ ...newProc, name: e.target.value })} className="sm:col-span-2 border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
-              <input required type="number" min="0" placeholder="Price" value={newProc.defaultPrice} onChange={(e) => setNewProc({ ...newProc, defaultPrice: e.target.value })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
-              <button type="submit" className="py-1.5 rounded bg-teal-600 text-white text-xs font-semibold cursor-pointer">+ Add Procedure</button>
+            <form onSubmit={handleCreateProcedure} className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
+                <input required placeholder="Code (D9999)" value={newProc.code} onChange={(e) => setNewProc({ ...newProc, code: e.target.value })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+                <input required placeholder="Procedure Name" value={newProc.name} onChange={(e) => setNewProc({ ...newProc, name: e.target.value })} className="col-span-2 border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+                <select value={newProc.category} onChange={(e) => setNewProc({ ...newProc, category: Number(e.target.value) })} className="border border-slate-300 rounded px-2 py-1.5 text-xs bg-white">
+                  <option value={1}>Diagnostic</option>
+                  <option value={2}>Preventive</option>
+                  <option value={3}>Restorative</option>
+                  <option value={4}>Endodontics</option>
+                  <option value={5}>Prosthodontics</option>
+                  <option value={6}>Oral Surgery</option>
+                  <option value={7}>Periodontics</option>
+                  <option value={8}>Orthodontics</option>
+                </select>
+                <input required type="number" min="5" placeholder="Min" title="Duration (minutes)" value={newProc.defaultDurationMinutes} onChange={(e) => setNewProc({ ...newProc, defaultDurationMinutes: Number(e.target.value) })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+                <input required type="number" min="0" placeholder="Price" value={newProc.defaultPrice} onChange={(e) => setNewProc({ ...newProc, defaultPrice: e.target.value })} className="border border-slate-300 rounded px-2.5 py-1.5 text-xs" />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={newProc.requiresTooth} onChange={(e) => setNewProc({ ...newProc, requiresTooth: e.target.checked })} /> Requires Tooth #
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={newProc.requiresSurface} onChange={(e) => setNewProc({ ...newProc, requiresSurface: e.target.checked })} /> Requires Surface
+                  </label>
+                </div>
+                <button type="submit" className="px-4 py-1.5 rounded bg-teal-600 text-white text-xs font-semibold cursor-pointer">+ Add Procedure</button>
+              </div>
             </form>
 
             <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
@@ -486,6 +604,10 @@ export function AdminPage() {
               <label className="block text-xs text-slate-500 mb-1">Currency Code</label>
               <input required value={settingsForm.currencyCode} onChange={(e) => setSettingsForm({ ...settingsForm, currencyCode: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs text-slate-500 mb-1">Clinic Time Zone (IANA / Windows ID)</label>
+              <input required value={settingsForm.timeZoneId} onChange={(e) => setSettingsForm({ ...settingsForm, timeZoneId: e.target.value })} placeholder="e.g., Africa/Cairo" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
           </div>
           <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">Save Clinic Settings</button>
         </form>
@@ -497,7 +619,10 @@ export function AdminPage() {
             <input
               placeholder="Filter by exact Action (e.g. LoginSuccess, PaymentRecorded)..."
               value={auditActionFilter}
-              onChange={(e) => setAuditActionFilter(e.target.value)}
+              onChange={(e) => {
+                setAuditActionFilter(e.target.value);
+                setAuditPage(1);
+              }}
               className="flex-1 max-w-md border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
             />
           </div>
@@ -530,7 +655,73 @@ export function AdminPage() {
                 ))}
               </tbody>
             </table>
+            {auditTotalPages > 1 && (
+              <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
+                <button type="button" disabled={auditPage <= 1} onClick={() => setAuditPage((p) => p - 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Previous</button>
+                <span>Page {auditPage} of {auditTotalPages}</span>
+                <button type="button" disabled={auditPage >= auditTotalPages} onClick={() => setAuditPage((p) => p + 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Next</button>
+              </div>
+            )}
           </div>
+        </div>
+      )}
+
+      {resettingUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setResettingUser(null)}>
+          <form onSubmit={handleConfirmResetPassword} onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl border border-slate-200 p-6 w-full max-w-sm space-y-3 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Reset User Password</h2>
+            <p className="text-xs text-slate-500">Set a new password for <strong>{resettingUser.email}</strong>. All existing refresh sessions will be revoked.</p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={resetPasswordValue}
+                onChange={(e) => setResetPasswordValue(e.target.value)}
+                placeholder="8+ chars, upper/lower/digit/symbol"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setResettingUser(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-amber-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+                {submitting ? 'Resetting...' : 'Reset Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingRolesUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setEditingRolesUser(null)}>
+          <form onSubmit={handleConfirmUpdateRoles} onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl border border-slate-200 p-6 w-full max-w-sm space-y-3 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Manage Roles — {editingRolesUser.fullName}</h2>
+            <p className="text-xs text-slate-500">Select one or more clinic roles for {editingRolesUser.email}:</p>
+            <div className="space-y-2">
+              {['Admin', 'Receptionist', 'Doctor', 'Accountant'].map((role) => (
+                <label key={role} className="flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedRoles.includes(role)}
+                    onChange={(e) => {
+                      setSelectedRoles((prev) =>
+                        e.target.checked ? [...prev, role] : prev.filter((r) => r !== role)
+                      );
+                    }}
+                  />
+                  <span>{role}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingRolesUser(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting || selectedRoles.length === 0} className="px-4 py-1.5 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+                {submitting ? 'Saving...' : 'Save Roles'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

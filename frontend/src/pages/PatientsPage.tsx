@@ -16,7 +16,9 @@ export function PatientsPage() {
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     firstName: '',
@@ -46,7 +48,10 @@ export function PatientsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/patients', {
         method: 'POST',
@@ -63,6 +68,7 @@ export function PatientsPage() {
         })
       });
       setShowCreate(false);
+      setSuccessMsg(`Patient "${form.firstName.trim()} ${form.lastName.trim()}" registered successfully.`);
       setForm({
         firstName: '',
         lastName: '',
@@ -77,6 +83,8 @@ export function PatientsPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed creating patient.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -101,6 +109,9 @@ export function PatientsPage() {
 
       {error && (
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>
+      )}
+      {successMsg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{successMsg}</div>
       )}
 
       {showCreate && (
@@ -170,8 +181,8 @@ export function PatientsPage() {
             />
           </div>
           <div className="flex gap-2">
-            <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">
-              Save Patient
+            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
+              {submitting ? 'Saving...' : 'Save Patient'}
             </button>
             <button
               type="button"

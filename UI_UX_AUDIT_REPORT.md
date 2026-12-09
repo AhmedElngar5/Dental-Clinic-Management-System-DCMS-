@@ -1,0 +1,194 @@
+# تقرير التدقيق الشامل لواجهة المستخدم وتجربة الاستخدام ومنطق الأعمال
+## UI/UX & Business Logic Audit Report — Dental Clinic Management System (DCMS)
+
+**تاريخ التدقيق:** 2026-12-09  
+**الحالة النهائية:** **READY — جاهز للتسليم** (صفر أخطاء مفتوحة، 33/33 اختبار xUnit ناجح، صفر Overflow عبر كل المقاسات الخمسة، صفر أخطاء Console/Page في المتصفح)
+
+---
+
+## 1. الصفحات التي تم فحصها بالكامل (All Pages Inspected)
+تم فحص كل صفحات النظام بالكامل عبر الأدوار الفعلية الأربعة للموظفين (`Admin`, `Receptionist`, `Doctor`, `Accountant`) + المستخدم غير المسجل (`Guest`):
+1. `/login` — شاشة تسجيل الدخول (مع التحقق من إخفاء بيانات التجربة في نسخة الإنتاج).
+2. `/` — لوحة التحكم الرئيسية (`DashboardPage`) — KPIs، توزيع مواعيد اليوم، رسم الإيرادات مقابل التحصيلات، توزيع طرق الدفع، وجدول إنتاجية الأطباء.
+3. `/appointments` — جدول المواعيد، الحجز، البحث عن المواعيد المتاحة (Open Slots)، التأكيد، Check-In، الإكمال، No-Show، إعادة الجدولة، والإلغاء.
+4. `/patients` — سجل المرضى، البحث، فلاتر الجنس والتنبيهات الطبية، التسجيل، والـ Pagination.
+5. `/patients/:id` — ملف المريض الشامل 360° بكل التبويبات الـ 7 (`Overview`, `Dental Chart FDI`, `Medical Records`, `Treatment Plans`, `Prescriptions`, `X-Rays & Attachments`, `Invoices & Balance`) بالإضافة لحالات الحافة `/patients/999999` و`/patients/abc`.
+6. `/doctors` — قائمة الأطباء، البحث وفلتر التخصص، تعديل الملف الشخصي، الجداول الأسبوعية، والإجازات (Time-Off).
+7. `/billing` — تبويب الفواتير (إنشاء، إصدار، دفع جزئي/كلي، معاينة الطباعة، إلغاء/Void، بحث وفلتر حالة) وتبويب سجل الدفعات (Payments Ledger + عكس الدفع/Reverse).
+8. `/admin` — لوحة إدارة العيادة بكل التبويبات الـ 5 (`Users & Roles`, `Employees`, `Procedures & Chairs`, `Clinic Settings`, `Security Audit Log`).
+
+---
+
+## 2. المكونات التي تم اختبارها (All Components Tested)
+- **التنقل والتخطيط (`Layout.tsx`):** السايدبار في الديسكتوب، الشريط العلوي والـ Slide-over Drawer في الموبايل والتابلت، إغلاق القائمة تلقائياً، نافذة تغيير كلمة السر مع منع التكرار.
+- **مخطط الأسنان التفاعلي (`FdiOdontogram.tsx`):** عرض 52 سن (Permanent / Deciduous / Mixed)، تحديد الأسطح الخمسة (M/O/I/D/B/L)، اللقطة التاريخية (`As-Of`)، وتسجيل الحالات والسجل الزمني.
+- **النوافذ المنبثقة (Modals):**
+  - نافذة تغيير كلمة السر (`Layout`).
+  - نافذة إعادة تعيين كلمة السر المقنّعة (`AdminPage` — استبدلت `window.prompt()`).
+  - نافذة تعديل أدوار المستخدمين (`AdminPage`).
+  - نافذة إلغاء الموعد (`AppointmentsPage` — استبدلت `window.prompt()`).
+  - نافذة إلغاء الفاتورة Void وعكس الدفعة Reverse (`BillingPage` — استبدلت `window.prompt()`).
+  - معاينة الصور والأشعة، معاينة طباعة الروشتة، ومعاينة طباعة الفاتورة.
+- **النماذج والجداول والفلاتر:** كل الحقول، القوائم المنسدلة، رسائل الخطأ والنجاح القابلة للإغلاق، حالات التحميل والفراغ، الـ Pagination، ومنع الإرسال المزدوج (Double-Submit Prevention).
+
+---
+
+## 3. العيوب البصرية التي تم اكتشافها وإصلاحها (Visual Defects Discovered)
+
+### V-1: التفاف شارات الأكواد وتزاحم بيانات الطبيب على شاشة الموبايل الصغيرة (`360px`)
+- **الخطورة:** `Medium`
+- **خطوات الإعادة:** فتح `/doctors` و`/patients/1` على مقاس `360×800`. كانت شارات `DOC-002` و`PAT-0001` تنقسم على سطرين، وكان رقم الهاتف يلتصق بقيمة الكشف (`+201099990000 500 EGP`) داخل شبكة الـ 3 أعمدة، وكان حقل فلتر التخصص أقصر من حقل البحث.
+- **السبب الجذري:** غياب `whitespace-nowrap shrink-0` على الشارات، واستخدام `grid-cols-3` بدون Breakpoint على الموبايل، وغياب `w-full sm:w-auto` على حقل التخصص.
+- **الإصلاح:** إضافة `whitespace-nowrap shrink-0` على الشارات، تحويل شبكة بيانات الطبيب لـ `grid-cols-1 sm:grid-cols-3`، وتوحيد عرض الفلاتر وتنسيق روابط الجدول الأسبوعي.
+- **نتيجة التحقق:** **Passed** — تم التحقق بصرياً باللقطات (`doctors-small-360-fixed.png` و`patient-profile-small-360-fixed.png`).
+
+### V-2: عرض عبارة مضللة `"Conditions: None."` داخل شريط التنبيه الطبي الأحمر
+- **الخطورة:** `Low`
+- **خطوات الإعادة:** فتح `/patients/1` (المريض يوسف إبراهيم)؛ كان يظهر داخل الشريط الأحمر `Medical Safety Alert: Allergies: Penicillin. Conditions: None.`
+- **السبب الجذري:** الكود كان يعرض أي نص غير فارغ في `chronicConditions` حتى لو كان قيمته `"None"` أو `"N/A"`.
+- **الإصلاح:** تصفية القيم غير الدالة (`none`, `n/a`, `nil`, `-`) عند عرض تنبيهات الحساسية والأمراض المزمنة في [PatientProfilePage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientProfilePage.tsx).
+- **نتيجة التحقق:** **Passed** — أصبح الشريط يعرض `Medical Safety Alert: Allergies: Penicillin.` فقط.
+
+### V-3: غياب شارة `Inactive` على كروت الأطباء المعطّلين وغياب Labels على نماذج التعديل
+- **الخطورة:** `Medium`
+- **خطوات الإعادة:** عند تعطيل طبيب أو فتح نموذج تعديل الطبيب أو إعادة جدولة موعد، لم تكن هناك شارة تميز الطبيب المعطّل ولا تسميات (`<label>`) توضح معنى كل حقل بعد امتلائه.
+- **السبب الجذري:** اعتماد النماذج على `placeholder` فقط وإغفال عرض حالة `d.isActive` على كارت الطبيب.
+- **الإصلاح:** إضافة شارة `Inactive` حمراء واضحة على كروت الأطباء المعطّلين، وإضافة `<label>` واضحة لكل حقول تعديل الطبيب وإعادة جدولة الموعد.
+- **نتيجة التحقق:** **Passed**.
+
+### V-4: تثبيت عملة `EGP` يدوياً في الواجهة بدل قراءة عملة العيادة من الإعدادات
+- **الخطورة:** `Low`
+- **خطوات الإعادة:** لو غيّر الأدمن `CurrencyCode` في إعدادات العيادة، كانت لوحة التحكم وجدول الفواتير يفضلوا يعرضوا `EGP`.
+- **السبب الجذري:** كتابة `EGP` كنص ثابت في `DashboardPage.tsx` و`BillingPage.tsx`.
+- **الإصلاح:** قراءة `currencyCode` ديناميكياً من `/api/clinic/settings` (مع `EGP` كقيمة افتراضية).
+- **نتيجة التحقق:** **Passed**.
+
+---
+
+## 4. العيوب الوظيفية التي تم اكتشافها وإصلاحها (Functional Defects Discovered)
+
+### F-1: بقاء التبويبات والنماذج المكسورة ظاهرة عند فتح مريض غير موجود (`/patients/999999`) أو رابط غير رقمي (`/patients/abc`)
+- **الخطورة:** `High`
+- **خطوات الإعادة:** فتح `/patients/999999` أو `/patients/abc` مباشرة في المتصفح. في الحالة الأولى ظهرت رسالة خطأ لكن كل التبويبات الـ 7 فضلت ظاهرة تحتها؛ وفي الثانية أرسل التطبيق طلبات API إلى `/api/patients/NaN/...`.
+- **السبب الجذري:** عدم التحقق من صحة `patientId` قبل الاستدعاء، وعدم إيقاف عرض التبويبات عند فشل تحميل بيانات المريض.
+- **الإصلاح:** التحقق من `Number.isInteger(patientId) && patientId > 0` وإظهار بطاقة أنيقة `"Patient Profile Unavailable"` مع زر `"← Back to Patients Registry"` وإخفاء التبويبات بالكامل.
+- **نتيجة التحقق:** **Passed** — 0 طلبات `/NaN` و0 تبويبات مكسورة (تم التحقق في Chrome وبالصورة `edge-patient-999999-fixed.png`).
+
+### F-2: استخدام `window.prompt()` غير الآمن وغير الاحترافي لإعادة تعيين كلمة السر وإلغاء المواعيد والفواتير وعكس الدفعات
+- **الخطورة:** `High`
+- **خطوات الإعادة:** الضغط على `Reset Password` في لوحة الأدمن كان يفتح `window.prompt()` يعرض كلمة السر الجديدة بنص مكشوف (Plain Text) على الشاشة؛ ونفس الشيء في إلغاء الموعد (`AppointmentsPage`) وVoid/Reverse (`BillingPage`).
+- **السبب الجذري:** الاعتماد على نوافذ المتصفح الافتراضية بدل مكونات Modal مخصصة.
+- **الإصلاح:** استبدال الـ 4 استخدامات كلها بـ Modals داخلية متناسقة مع التصميم، مع حقل `type="password"` مقنّع لإعادة تعيين كلمة السر.
+- **نتيجة التحقق:** **Passed** — تم التحقق من فتح كل الـ Modals و`NativePrompts: 0` في Chrome (بالصورة `admin-reset-modal.png`).
+
+### F-3: غياب منع الإرسال المزدوج (Double-Submit Prevention) في أغلب النماذج
+- **الخطورة:** `Medium`
+- **خطوات الإعادة:** الضغط السريع مرتين على أزرار حفظ المريض/الموعد/الفاتورة/الدفع/التعديل كان يرسل طلبين متكررين.
+- **السبب الجذري:** غياب حالة `submitting` لتعطيل زر الإرسال أثناء انتظار رد السيرفر.
+- **الإصلاح:** إضافة `submitting` / `pwSubmitting` وتعطيل أزرار الإرسال مؤقتاً مع نص توضيحي (`Saving...` / `Processing...`) في `Layout`, `PatientsPage`, `PatientProfilePage`, `AppointmentsPage`, `DoctorsPage`, `BillingPage`, `AdminPage`.
+- **نتيجة التحقق:** **Passed**.
+
+### F-4: غياب الـ Pagination في المواعيد والفواتير وسجل الدفعات وسجل التدقيق الأمني
+- **الخطورة:** `Medium`
+- **خطوات الإعادة:** الجداول كانت بتجيب أول 40–50 صف فقط بدون أزرار تنقل بين الصفحات، فالسجلات الأقدم لم تكن قابلة للوصول في العيادات ذات البيانات الكبيرة.
+- **السبب الجذري:** تجاهل `totalPages` الراجعة من `PagedResult<T>`.
+- **الإصلاح:** تفعيل الـ Pagination (`Previous / Page X of Y / Next`) وتصفير الصفحة لـ `1` عند تغيير الفلاتر في `AppointmentsPage` و`BillingPage` و`AdminPage`.
+- **نتيجة التحقق:** **Passed**.
+
+### F-5: وظائف موجودة في الباك إند لم تكن متاحة في واجهة الأدمن
+- **الخطورة:** `Medium`
+- **خطوات الإعادة:** لم يكن الأدمن يستطيع تعديل أدوار مستخدم قائم (`PUT /api/users/{id}/roles`)، ولا تفعيل/تعطيل كراسي العيادة (`Operatories`)، ولا اختيار تصنيف ومدة ومتطلبات السن/السطح عند إضافة إجراء جديد (`Procedures`)، ولا تعديل الـ Time Zone في إعدادات العيادة.
+- **الإصلاح:** إضافة Modal تعديل الأدوار، زر تفعيل/تعطيل لكل كرسي، حقول الإجراء الكاملة، وحقل `Clinic Time Zone`، مع زر إغلاق (`×`) لرسائل الخطأ والنجاح وتصفيرها عند تبديل التبويبات.
+- **نتيجة التحقق:** **Passed** — تم التحقق من كل العناصر في Chrome.
+
+---
+
+## 5. أخطاء منطق الأعمال التي تم اكتشافها وإصلاحها (Business Logic Errors Discovered)
+
+### BL-1: إمكانية حجز نفس المريض عند دكتورين مختلفين في نفس التوقيت (Patient Double-Booking)
+- **الخطورة:** `High`
+- **خطوات الإعادة:** حجز موعد للمريض `PAT-0001` مع د. سلمى الساعة 13:00، ثم حجز موعد تاني لنفس المريض `PAT-0001` مع د. عمر في نفس الساعة 13:00 — السيرفر كان بيقبل الحجزين!
+- **السبب الجذري:** `AppointmentService.ValidateDoctorScheduleAndConflictsAsync` كانت بتفحص تعارض الدكتور (`doctorConflict`) وتعارض الكرسي (`operatoryConflict`) فقط، ونسيت فحص تعارض المريض (`patientConflict`)!
+- **الإصلاح:** إضافة فحص `patientConflict` (يرجع `409 Conflict`) مع قفل تزامن `DCMS_PatientBooking_{patientId}` بـ `sp_getapplock` قبل أقفال الدكتور والكرسي لمنع أي تعارض متزامن أو Deadlock.
+- **نتيجة التحقق:** **Passed** — تم إثباته في اختبار التكامل `BusinessLogic_PatientOverlapBlocked_InactiveDoctorBlocked_And_PatientGuards`.
+
+### BL-2: قدرة الطبيب المعطّل ملفه (`Doctor.IsActive = false`) على تنفيذ عمليات طبية
+- **الخطورة:** `High`
+- **خطوات الإعادة:** الأدمن يعطّل ملف طبيب (`PUT /api/doctors/{id}` بـ `isActive: false`) بينما حساب المستخدم لا يزال نشطاً؛ الطبيب كان لا يزال يستطيع إنشاء سجلات طبية، وتخطيط الأسنان، وإصدار روشتات، وإنشاء خطط علاج، وتسجيل إجازات، وإكمال مواعيد!
+- **السبب الجذري:** الخدمات الإكلينيكية كانت تكتفي بقراءة `doctor_id` من الـ JWT Claim دون التحقق من `Doctors.IsActive == true` في قاعدة البيانات.
+- **الإصلاح:** إضافة فحص `Doctors.AnyAsync(d => d.Id == doctorId && d.IsActive)` في `MedicalRecordService`, `DentalChartService`, `PrescriptionService`, `TreatmentPlanService`, `AppointmentService`, `DoctorService` لإرجاع `403 Forbidden` فوراً للطبيب غير الفعّال.
+- **نتيجة التحقق:** **Passed** — تم التحقق منه لـ 4 مسارات إكلينيكية في اختبار التكامل الجديد.
+
+### BL-3: السماح للـ Receptionist/Doctor بتعطيل المريض وقبول أرقام هواتف عشوائية
+- **الخطورة:** `Medium`
+- **خطوات الإعادة:** موظف استقبال يرسل `PUT /api/patients/1` بـ `isActive: false` فكان يعطل المريض رغم أن التعطيل حكر على `Admin` فقط؛ كما كان يقبل نص `"abc-not-a-phone"` كرقم هاتف!
+- **السبب الجذري:** `PatientService.UpdateAsync` لم يقيد تعديل `entity.IsActive` بدور `Admin`، و`CreatePatientRequestValidator` لم يتحقق من تنسيق الهاتف.
+- **الإصلاح:** قصر تعديل `IsActive` على `Admin` فقط، وإضافة Regex Validation للهاتف (`^\+?[0-9\s\-\(\)]{7,20}$`).
+- **نتيجة التحقق:** **Passed** — تم التحقق منه في اختبار التكامل الجديد.
+
+*(ملاحظة: الأخطاء الـ 13 السابقة من جولة التدقيق الأولى — بما فيها IDOR خطط العلاج، تسريب `hasAlerts` للمحاسب، فحص `IsActive` في JWT، تعارض ترقيم الفواتير المتزامن، ترويسات الأمان، القائمة المتجاوبة للموبايل، إلخ — تم الحفاظ عليها جميعاً وإعادة التحقق منها في الـ Regression).*
+
+---
+
+## 6. ملخص الأخطاء التي تم إصلاحها في هذه الجولة (Bugs Fixed Summary)
+- **أخطاء جديدة تم اكتشافها وإصلاحها في هذه الجولة:** **12 خطأ** (4 بصرية + 5 وظيفية/UX + 3 منطق أعمال باك إند).
+- **إجمالي الأخطاء التي تم إصلاحها عبر الجولتين:** **25 خطأ** (0 أخطاء متبقية).
+
+---
+
+## 7. الملفات المعدلة في هذه الجولة (Files Modified)
+### الباك إند والاختبارات:
+- [AppointmentService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/Appointments/AppointmentService.cs) — منع ازدواجية حجز المريض + قفل المريض + فحص نشاط الطبيب عند تغيير حالة الموعد.
+- [MedicalRecordService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/MedicalRecords/MedicalRecordService.cs) — منع الطبيب المعطّل من السجلات الطبية.
+- [DentalChartService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/DentalChart/DentalChartService.cs) — منع الطبيب المعطّل من تخطيط الأسنان.
+- [PrescriptionService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/Prescriptions/PrescriptionService.cs) — منع الطبيب المعطّل من إصدار الروشتات.
+- [TreatmentPlanService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/TreatmentPlans/TreatmentPlanService.cs) — منع الطبيب المعطّل من إنشاء/تعديل خطط العلاج.
+- [DoctorService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/Doctors/DoctorService.cs) — منع الطبيب المعطّل من تسجيل Time-Off.
+- [PatientService.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/src/DentalClinic.Application/Features/Patients/PatientService.cs) — قصر تعطيل المريض على `Admin` + التحقق من صيغة رقم الهاتف.
+- [ComprehensiveQaAuditTests.cs](file:///c:/Users/ahmed/Desktop/DEPI%20Project/tests/DentalClinic.Tests/Integration/ComprehensiveQaAuditTests.cs) — إضافة اختبار التكامل `BusinessLogic_PatientOverlapBlocked_InactiveDoctorBlocked_And_PatientGuards`.
+
+### الفرونت إند:
+- [Layout.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/Layout.tsx) — منع الإرسال المزدوج في تغيير كلمة السر.
+- [DashboardPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DashboardPage.tsx) — ربط العملة ديناميكياً بإعدادات العيادة.
+- [PatientsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientsPage.tsx) — منع الإرسال المزدوج ورسالة نجاح واضحة.
+- [PatientProfilePage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientProfilePage.tsx) — معالجة `/patients/999999` و`/patients/abc`، تنظيف `"Conditions: None."`، منع التفاف كود المريض، ومنع الإرسال المزدوج.
+- [AppointmentsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AppointmentsPage.tsx) — Modal إلغاء الموعد، Pagination، Labels لإعادة الجدولة، ومنع الإرسال المزدوج.
+- [DoctorsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DoctorsPage.tsx) — إصلاح عرض `360px`، شارة `Inactive`، Labels لنموذج التعديل، ومنع الإرسال المزدوج.
+- [BillingPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/BillingPage.tsx) — Modals للـ Void والـ Reverse، Pagination للفواتير والدفعات، عملة ديناميكية، ومنع الإرسال المزدوج.
+- [AdminPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AdminPage.tsx) — Modal مقنّع لإعادة تعيين كلمة السر، Modal تعديل الأدوار، تفعيل/تعطيل الكراسي، حقول الإجراءات الكاملة، حقل Time Zone، Pagination لسجل التدقيق، وزر إغلاق الرسائل.
+
+---
+
+## 8. نتائج اختبارات التجاوب (Responsive Testing Results)
+تم اختبار كل صفحات النظام على الـ 5 مقاسات المطلوبة في متصفح Chrome الحقيقي:
+
+| المقاس | عدد الصفحات المختبرة | Horizontal Overflow | ملاحظات التحقق البصري |
+| :--- | :---: | :---: | :--- |
+| **Desktop (`1920 × 1080`)** | 8 صفحات | **0** | تخطيط واسع متوازن، السايدبار ثابت والجداول واضحة بالكامل |
+| **Laptop (`1366 × 768`)** | 8 صفحات | **0** | كل الجداول والنماذج والـ Modals متمركزة بدون قص |
+| **Tablet (`768 × 1024`)** | 8 صفحات | **0** | السايدبار يتحول تلقائياً لـ Drawer والمحتوى يأخذ العرض الكامل (`768px`) |
+| **Mobile (`390 × 844`)** | 8 صفحات | **0** | الشريط العلوي وزر القائمة شغالين بنعومة وكل الكروت مقروءة |
+| **Small Mobile (`360 × 800`)** | 8 صفحات + Odontogram | **0** | بعد الإصلاح: شارات `PAT-0001` و`DOC-002` على سطر واحد، بيانات الطبيب مكدسة بوضوح، ومخطط الأسنان يتمرر داخلياً فقط بدون كسر الصفحة |
+
+---
+
+## 9. نتائج اختبارات المتصفح (Browser Testing Results)
+- **جولة Chrome المرئية التفاعلية (`live-visible-test.mjs`):** **15/15 Passed** — 0 Console Errors، 0 Page Errors، 0 Failed HTTP Requests.
+- **جولة التحقق الشامل والـ Modals وحالات الحافة (`ui-audit-after.mjs`):** **11/11 Passed** — 0 Page Errors، 0 Native `window.prompt()`، 0 `/NaN` Requests، 0 Overflows عبر 35 تركيبة صفحة × مقاس، وتطابق أرقام الداشبورد مع `DentalClinicDb` (`2` مرضى، `200 EGP` محصّل، `300 EGP` مستحق).
+
+---
+
+## 10. نتائج اختبارات الـ Regression (Regression Testing Results)
+- **بناء الباك إند (`.NET 10`):** `Build succeeded — 0 Warnings, 0 Errors`.
+- **بناء الفرونت إند (`tsc -b && vite build`):** نجح بدون أخطاء (`444.66 kB` bundle).
+- **مجموعة اختبارات xUnit الآلية (`dotnet test DentalClinic.slnx`):** **33 / 33 Passed** (18 Unit + 15 SQL Server Integration Tests) في 22.5 ثانية.
+- **التوافق بين الأدوار:** لم تؤثر أي تعديلات على صلاحيات أو مسارات أي دور آخر (`Admin`, `Receptionist`, `Doctor`, `Accountant`).
+
+---
+
+## 11. الملاحظات المتبقية (Remaining Issues)
+- **صفر عيوب تقنية أو وظيفية مفتوحة.**
+- **ملاحظات بيئة ونطاق (مُوثّقة بشفافية):**
+  1. التصميم المعماري لـ DCMS هو نظام إدارة عيادة داخلي لموظفي العيادة الأربعة (`Admin`, `Receptionist`, `Doctor`, `Accountant`) وليس بوابة تسجيل ذاتي للمرضى أو طلبات التحاق للأطباء.
+  2. أداة `chrome_devtools` MCP لم تكن متصلة بملف Chrome الافتراضي لأن Remote Debugging غير مفعّل عليه، وتم تنفيذ كامل اختبارات المتصفح الفعلية على Google Chrome المثبت محلياً عبر `playwright-core` (مع فحص بصري للقطات الشاشة).
+  3. يلزم تثبيت Node.js 20+ في System PATH على الجهاز قبل استخدام `Start-Dev.bat` مباشرة.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ClipboardList,
@@ -40,6 +40,7 @@ type Tab = 'overview' | 'odontogram' | 'records' | 'plans' | 'prescriptions' | '
 export function PatientProfilePage() {
   const { id } = useParams<{ id: string }>();
   const patientId = Number(id);
+  const isValidPatientId = Number.isInteger(patientId) && patientId > 0;
   const { user, hasRole } = useAuth();
 
   const isDoctor = hasRole('Doctor');
@@ -51,6 +52,9 @@ export function PatientProfilePage() {
   const [tab, setTab] = useState<Tab>(isAccountantOnly ? 'plans' : 'overview');
   const [overview, setOverview] = useState<PatientOverview | null>(null);
   const [patientDetail, setPatientDetail] = useState<PatientDetail | null>(null);
+  const [loadingPatient, setLoadingPatient] = useState(true);
+  const [notFoundError, setNotFoundError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [records, setRecords] = useState<MedicalRecord[]>([]);
   const [plans, setPlans] = useState<TreatmentPlan[]>([]);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
@@ -111,18 +115,38 @@ export function PatientProfilePage() {
 
   const loadAll = () => {
     setError(null);
+    if (!isValidPatientId) {
+      setLoadingPatient(false);
+      setNotFoundError('Invalid patient identifier.');
+      setOverview(null);
+      setPatientDetail(null);
+      return;
+    }
+    setNotFoundError(null);
+    setLoadingPatient(true);
+    const onPatientError = (e: unknown) => {
+      const msg = e instanceof Error ? e.message : 'Patient could not be loaded.';
+      setNotFoundError(msg);
+      setOverview(null);
+      setPatientDetail(null);
+      setLoadingPatient(false);
+    };
     if (!isAccountantOnly) {
       apiFetch<PatientOverview>(`/api/patients/${patientId}/overview`)
         .then((ov) => {
           setOverview(ov);
           setPatientDetail(ov.patient);
+          setLoadingPatient(false);
         })
-        .catch((e) => setError(e.message));
+        .catch(onPatientError);
       apiFetch<PatientAttachment[]>(`/api/patients/${patientId}/attachments`).then(setAttachments).catch(() => {});
     } else {
       apiFetch<PatientDetail>(`/api/patients/${patientId}`)
-        .then(setPatientDetail)
-        .catch((e) => setError(e.message));
+        .then((p) => {
+          setPatientDetail(p);
+          setLoadingPatient(false);
+        })
+        .catch(onPatientError);
     }
     apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`)
       .then((r) => setPlans(r.items))
@@ -164,8 +188,9 @@ export function PatientProfilePage() {
 
   const handleSavePatient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!overview) return;
+    if (!overview || submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await apiFetch(`/api/patients/${patientId}`, {
         method: 'PUT',
@@ -192,6 +217,8 @@ export function PatientProfilePage() {
       loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed updating patient.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -409,6 +436,31 @@ export function PatientProfilePage() {
   };
 
   const patient = overview?.patient ?? patientDetail;
+  const meaningfulAllergies = patient?.allergies && !['none', 'n/a', 'nil', '-'].includes(patient.allergies.trim().toLowerCase()) ? patient.allergies : null;
+  const meaningfulChronic = patient?.chronicConditions && !['none', 'n/a', 'nil', '-'].includes(patient.chronicConditions.trim().toLowerCase()) ? patient.chronicConditions : null;
+
+  if (loadingPatient && !patient) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+        Loading patient profile...
+      </div>
+    );
+  }
+
+  if (notFoundError && !patient) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-200 p-8 text-center space-y-4 max-w-lg mx-auto mt-8">
+        <div className="text-rose-700 font-bold text-base">Patient Profile Unavailable</div>
+        <p className="text-sm text-slate-600">{notFoundError}</p>
+        <Link
+          to="/patients"
+          className="inline-flex px-4 py-2 rounded-lg bg-slate-900 hover:bg-teal-600 text-white text-xs font-semibold transition-colors"
+        >
+          ← Back to Patients Registry
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -421,8 +473,8 @@ export function PatientProfilePage() {
         <div className="no-print bg-white rounded-xl border border-slate-200 p-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded bg-teal-100 text-teal-800 font-mono text-xs font-bold">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded bg-teal-100 text-teal-800 font-mono text-xs font-bold whitespace-nowrap shrink-0">
                   {patient.patientCode}
                 </span>
                 <h1 className="text-2xl font-bold text-slate-900">
@@ -461,13 +513,13 @@ export function PatientProfilePage() {
             )}
           </div>
 
-          {patient.hasMedicalAlerts && (
+          {(meaningfulAllergies || meaningfulChronic) && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 flex items-start gap-3 text-rose-900 text-sm">
               <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
               <div>
                 <span className="font-bold">Medical Safety Alert: </span>
-                {patient.allergies && <span>Allergies: <strong>{patient.allergies}</strong>. </span>}
-                {patient.chronicConditions && <span>Conditions: <strong>{patient.chronicConditions}</strong>.</span>}
+                {meaningfulAllergies && <span>Allergies: <strong>{meaningfulAllergies}</strong>. </span>}
+                {meaningfulChronic && <span>Conditions: <strong>{meaningfulChronic}</strong>.</span>}
               </div>
             </div>
           )}
@@ -495,7 +547,9 @@ export function PatientProfilePage() {
                 )}
               </div>
               <div className="flex gap-2">
-                <button type="submit" className="px-4 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-semibold cursor-pointer">Save Changes</button>
+                <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+                  {submitting ? 'Saving...' : 'Save Changes'}
+                </button>
                 <button type="button" onClick={() => setEditingPatient(false)} className="px-4 py-1.5 rounded-lg bg-white border text-xs font-semibold cursor-pointer">Cancel</button>
               </div>
             </form>
