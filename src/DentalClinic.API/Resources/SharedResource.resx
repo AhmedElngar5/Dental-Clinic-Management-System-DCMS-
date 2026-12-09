@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- HTTP ProblemDetails Titles -->
+  <data name="Error.Title.ValidationFailed" xml:space="preserve"><value>Validation Failed</value></data>
+  <data name="Error.Title.Unauthorized" xml:space="preserve"><value>Unauthorized</value></data>
+  <data name="Error.Title.Forbidden" xml:space="preserve"><value>Forbidden</value></data>
+  <data name="Error.Title.NotFound" xml:space="preserve"><value>Resource Not Found</value></data>
+  <data name="Error.Title.Conflict" xml:space="preserve"><value>Conflict</value></data>
+  <data name="Error.Title.BusinessRuleViolation" xml:space="preserve"><value>Business Rule Violation</value></data>
+  <data name="Error.Title.InternalServerError" xml:space="preserve"><value>Internal Server Error</value></data>
+  <data name="Error.Detail.ValidationFailed" xml:space="preserve"><value>One or more validation errors occurred.</value></data>
+  <data name="Error.Detail.Unexpected" xml:space="preserve"><value>An unexpected error occurred while processing the request.</value></data>
+  <data name="Error.Detail.UnsupportedCulture" xml:space="preserve"><value>Unsupported culture. Allowed values are: en, en-US, ar, ar-EG.</value></data>
+
+  <!-- ASP.NET Core Identity Error Codes -->
+  <data name="Identity.PasswordMismatch" xml:space="preserve"><value>Incorrect current password.</value></data>
+  <data name="Identity.PasswordTooShort" xml:space="preserve"><value>Password must be at least 8 characters long.</value></data>
+  <data name="Identity.PasswordRequiresNonAlphanumeric" xml:space="preserve"><value>Password must contain at least one special character.</value></data>
+  <data name="Identity.PasswordRequiresDigit" xml:space="preserve"><value>Password must contain at least one digit (0-9).</value></data>
+  <data name="Identity.PasswordRequiresLower" xml:space="preserve"><value>Password must contain at least one lowercase letter (a-z).</value></data>
+  <data name="Identity.PasswordRequiresUpper" xml:space="preserve"><value>Password must contain at least one uppercase letter (A-Z).</value></data>
+  <data name="Identity.DuplicateEmail" xml:space="preserve"><value>This email address is already in use.</value></data>
+  <data name="Identity.DuplicateUserName" xml:space="preserve"><value>This username is already taken.</value></data>
+
+  <!-- Authentication & Session Messages -->
+  <data name="Msg.InvalidEmailOrPassword" xml:space="preserve"><value>Invalid email or password.</value></data>
+  <data name="Msg.InvalidCredentials" xml:space="preserve"><value>Invalid credentials.</value></data>
+  <data name="Msg.AccountDeactivated" xml:space="preserve"><value>Your account is deactivated. Contact the clinic administrator.</value></data>
+  <data name="Msg.AccountLockedOut" xml:space="preserve"><value>Account temporarily locked due to repeated failed attempts. Try again later.</value></data>
+  <data name="Msg.InvalidRefreshToken" xml:space="preserve"><value>Invalid refresh token.</value></data>
+  <data name="Msg.RefreshTokenExpired" xml:space="preserve"><value>Refresh token has expired.</value></data>
+  <data name="Msg.RefreshTokenReuse" xml:space="preserve"><value>Refresh token reuse detected. Session family has been revoked.</value></data>
+  <data name="Msg.UserInactiveOrMissing" xml:space="preserve"><value>User account is inactive or no longer exists.</value></data>
+
+  <!-- Domain & Custom Validation Messages -->
+  <data name="Msg.PastAppointment" xml:space="preserve"><value>Appointments cannot be scheduled in the past.</value></data>
+  <data name="Msg.DurationMultipleOf5" xml:space="preserve"><value>Duration must be a multiple of 5 minutes.</value></data>
+  <data name="Msg.InvalidPhoneFormat" xml:space="preserve"><value>Phone number must be 7-20 digits and may include +, spaces, hyphens, or parentheses.</value></data>
+  <data name="Msg.MedicationItemRequired" xml:space="preserve"><value>At least one medication item is required.</value></data>
+  <data name="Msg.ProcedureItemRequired" xml:space="preserve"><value>At least one procedure item is required.</value></data>
+  <data name="Msg.AtLeastOneRoleRequired" xml:space="preserve"><value>At least one role is required.</value></data>
+  <data name="Msg.CannotRemoveLastAdmin" xml:space="preserve"><value>Cannot remove Admin role from the last active clinic Admin.</value></data>
+  <data name="Msg.InvoiceRequiresItem" xml:space="preserve"><value>An invoice must contain at least one treatment item or custom line.</value></data>
+  <data name="Msg.NegativeDiscount" xml:space="preserve"><value>Discount cannot be negative.</value></data>
+  <data name="Msg.VoidReasonRequired" xml:space="preserve"><value>Void reason is required and cannot exceed 500 characters.</value></data>
+  <data name="Msg.AppointmentSpansMultipleDays" xml:space="preserve"><value>Appointment cannot span multiple calendar days.</value></data>
+  <data name="Msg.SchedulesRequired" xml:space="preserve"><value>Schedules list is required.</value></data>
+  <data name="Msg.AddendumRequired" xml:space="preserve"><value>Addendum text is required and cannot exceed 2000 characters.</value></data>
+  <data name="Msg.ChiefComplaintRequired" xml:space="preserve"><value>Chief complaint is required and cannot exceed 500 characters.</value></data>
+  <data name="Msg.ExamFindingsRequired" xml:space="preserve"><value>Examination findings are required and cannot exceed 4000 characters.</value></data>
+</root>

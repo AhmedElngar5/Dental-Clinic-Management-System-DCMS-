@@ -1,6 +1,7 @@
 import React from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Languages } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { useLanguage } from '../../i18n';
 import { cn } from './cn';
 
 /**
@@ -39,11 +40,15 @@ export interface SidebarBrandProps {
 }
 
 export function SidebarBrand({
-  title = 'MediCare DCMS',
-  subtitle = 'Dental Clinic Suite',
+  title,
+  subtitle,
   compact = false,
   className
 }: SidebarBrandProps) {
+  const { t } = useLanguage();
+  const resolvedTitle = title ?? t('app.name');
+  const resolvedSubtitle = subtitle !== undefined ? subtitle : t('app.subtitle');
+
   return (
     <div className={cn('flex items-center gap-3 min-w-0', className)}>
       <div
@@ -56,15 +61,94 @@ export function SidebarBrand({
       </div>
       <div className="min-w-0">
         <div className="font-bold text-sm tracking-tight text-white truncate leading-tight">
-          {title}
+          {resolvedTitle}
         </div>
-        {subtitle && (
+        {resolvedSubtitle && (
           <div className="text-[11px] text-porcelain-300/80 truncate leading-tight mt-0.5">
-            {subtitle}
+            {resolvedSubtitle}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+export interface LanguageSwitcherProps {
+  variant?: 'rail' | 'compact' | 'surface';
+  className?: string;
+}
+
+/**
+ * Reusable bilingual EN/AR language switcher connected directly to LanguageContext
+ * and ASP.NET Core RequestLocalization culture cookie.
+ */
+export function LanguageSwitcher({ variant = 'rail', className }: LanguageSwitcherProps) {
+  const { lang, toggleLanguage, t } = useLanguage();
+  const isAr = lang === 'ar';
+
+  if (variant === 'compact') {
+    return (
+      <button
+        type="button"
+        onClick={toggleLanguage}
+        aria-label={t('language.ariaLabel')}
+        data-testid="language-switcher-mobile"
+        className={cn(
+          'inline-flex items-center justify-center gap-1.5 min-h-9 px-2.5 rounded-[10px] text-xs font-semibold',
+          'bg-cypress-800 hover:bg-cypress-700 text-porcelain-100 border border-cypress-700 transition-colors cursor-pointer shrink-0',
+          className
+        )}
+      >
+        <Languages className="w-3.5 h-3.5 text-clinical-200 shrink-0" aria-hidden="true" />
+        <span>{isAr ? t('language.switchToEnglish') : t('language.switchToArabic')}</span>
+      </button>
+    );
+  }
+
+  if (variant === 'surface') {
+    return (
+      <button
+        type="button"
+        onClick={toggleLanguage}
+        aria-label={t('language.ariaLabel')}
+        data-testid="language-switcher-surface"
+        className={cn(
+          'inline-flex items-center justify-center gap-2 min-h-9 px-3.5 py-2 rounded-[10px] text-xs font-semibold',
+          'bg-cypress-900 hover:bg-cypress-800 text-white border border-cypress-900 shadow-xs transition-colors cursor-pointer shrink-0',
+          className
+        )}
+      >
+        <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span>{isAr ? t('language.switchToEnglishFull') : t('language.switchToArabicFull')}</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={toggleLanguage}
+      aria-label={t('language.ariaLabel')}
+      data-testid="language-switcher-rail"
+      className={cn(
+        'w-full min-h-9 flex items-center justify-between gap-2 px-3 py-1.5 rounded-[10px] text-xs font-semibold',
+        'bg-cypress-800/90 hover:bg-cypress-700 text-porcelain-100 border border-cypress-700/80 transition-colors cursor-pointer',
+        className
+      )}
+    >
+      <span className="inline-flex items-center gap-2 min-w-0">
+        <Languages className="w-3.5 h-3.5 text-clinical-200 shrink-0" aria-hidden="true" />
+        <span className="truncate">
+          {isAr ? t('language.switchToEnglishFull') : t('language.switchToArabicFull')}
+        </span>
+      </span>
+      <span
+        dir="ltr"
+        className="px-1.5 py-0.5 rounded bg-cypress-950/70 text-[10px] font-mono font-bold text-clinical-200 shrink-0"
+      >
+        {isAr ? 'EN' : 'AR'}
+      </span>
+    </button>
   );
 }
 
@@ -161,8 +245,9 @@ export function Breadcrumb({
   items: BreadcrumbItem[];
   className?: string;
 }) {
+  const { t } = useLanguage();
   return (
-    <nav aria-label="Breadcrumb" className={cn('flex items-center flex-wrap gap-1.5 text-xs', className)}>
+    <nav aria-label={t('breadcrumb.ariaLabel')} className={cn('flex items-center flex-wrap gap-1.5 text-xs', className)}>
       {items.map((item, idx) => {
         const isLast = idx === items.length - 1;
         return (
@@ -219,13 +304,14 @@ export function TabBar<T extends string = string>({
   tabs,
   activeId,
   onChange,
-  ariaLabel = 'Section tabs',
+  ariaLabel,
   className
 }: TabBarProps<T>) {
+  const { t } = useLanguage();
   return (
     <div
       role="tablist"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? t('tabs.defaultAriaLabel')}
       className={cn(
         'flex items-center gap-1 overflow-x-auto border-b border-porcelain-200 pb-px',
         className

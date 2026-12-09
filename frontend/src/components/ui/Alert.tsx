@@ -7,6 +7,7 @@ import {
   X,
   XCircle
 } from 'lucide-react';
+import { useLanguage } from '../../i18n';
 import { cn } from './cn';
 
 export type AlertVariant = 'info' | 'success' | 'warning' | 'danger';
@@ -50,12 +51,14 @@ export function Alert({
   title,
   dismissible = false,
   onDismiss,
-  dismissLabel = 'Dismiss alert',
+  dismissLabel,
   className,
   children,
   ...props
 }: AlertProps) {
+  const { t } = useLanguage();
   const { container, iconColor, Icon } = ALERT_STYLES[variant];
+  const resolvedDismissLabel = dismissLabel ?? t('common.dismissAlert');
 
   return (
     <div
@@ -76,7 +79,7 @@ export function Alert({
         <button
           type="button"
           onClick={onDismiss}
-          aria-label={dismissLabel}
+          aria-label={resolvedDismissLabel}
           className="shrink-0 p-1 rounded-md opacity-75 hover:opacity-100 hover:bg-black/5 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -102,12 +105,17 @@ export interface MedicalSafetyBannerProps {
 export function MedicalSafetyBanner({
   allergies,
   chronicConditions,
-  title = 'Medical Safety Alert',
-  allergiesLabel = 'Allergies',
-  conditionsLabel = 'Chronic Conditions',
+  title,
+  allergiesLabel,
+  conditionsLabel,
   className
 }: MedicalSafetyBannerProps) {
+  const { t } = useLanguage();
   if (!allergies && !chronicConditions) return null;
+
+  const resolvedTitle = title ?? t('safety.title');
+  const resolvedAllergiesLabel = allergiesLabel ?? t('safety.allergies');
+  const resolvedConditionsLabel = conditionsLabel ?? t('safety.chronicConditions');
 
   return (
     <div
@@ -123,18 +131,18 @@ export function MedicalSafetyBanner({
         </span>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="text-xs font-bold uppercase tracking-wider text-alert-700">
-            {title}
+            {resolvedTitle}
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-900">
             {allergies && (
               <div>
-                <span className="font-semibold text-alert-700">{allergiesLabel}: </span>
+                <span className="font-semibold text-alert-700">{resolvedAllergiesLabel}: </span>
                 <span>{allergies}</span>
               </div>
             )}
             {chronicConditions && (
               <div>
-                <span className="font-semibold text-alert-700">{conditionsLabel}: </span>
+                <span className="font-semibold text-alert-700">{resolvedConditionsLabel}: </span>
                 <span>{chronicConditions}</span>
               </div>
             )}

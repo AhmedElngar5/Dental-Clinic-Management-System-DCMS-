@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLanguage, type TranslationKey } from '../../i18n';
 import { cn } from './cn';
 
 export type BadgeVariant =
@@ -137,37 +138,39 @@ export function ToothBadge({
   );
 }
 
-const APPOINTMENT_STATUS_MAP: Record<number, { label: string; variant: BadgeVariant }> = {
-  1: { label: 'Scheduled', variant: 'info' },
-  2: { label: 'Confirmed', variant: 'endo' },
-  3: { label: 'Checked In', variant: 'warning' },
-  4: { label: 'Completed', variant: 'success' },
-  5: { label: 'Cancelled', variant: 'neutral' },
-  6: { label: 'No Show', variant: 'danger' }
+const APPOINTMENT_STATUS_MAP: Record<number, { key: TranslationKey; variant: BadgeVariant }> = {
+  1: { key: 'status.appointment.1', variant: 'info' },
+  2: { key: 'status.appointment.2', variant: 'endo' },
+  3: { key: 'status.appointment.3', variant: 'warning' },
+  4: { key: 'status.appointment.4', variant: 'success' },
+  5: { key: 'status.appointment.5', variant: 'neutral' },
+  6: { key: 'status.appointment.6', variant: 'danger' }
 };
 
 export function AppointmentStatusBadge({ status, className }: { status: number; className?: string }) {
-  const entry = APPOINTMENT_STATUS_MAP[status] ?? { label: 'Unknown', variant: 'neutral' as const };
+  const { t } = useLanguage();
+  const entry = APPOINTMENT_STATUS_MAP[status];
   return (
-    <Badge variant={entry.variant} dot className={className}>
-      {entry.label}
+    <Badge variant={entry?.variant ?? 'neutral'} dot className={className}>
+      {entry ? t(entry.key) : t('common.unknown')}
     </Badge>
   );
 }
 
-const INVOICE_STATUS_MAP: Record<number, { label: string; variant: BadgeVariant }> = {
-  1: { label: 'Draft', variant: 'neutral' },
-  2: { label: 'Issued', variant: 'info' },
-  3: { label: 'Partially Paid', variant: 'warning' },
-  4: { label: 'Paid', variant: 'success' },
-  5: { label: 'Voided', variant: 'danger' }
+const INVOICE_STATUS_MAP: Record<number, { key: TranslationKey; variant: BadgeVariant }> = {
+  1: { key: 'status.invoice.1', variant: 'neutral' },
+  2: { key: 'status.invoice.2', variant: 'info' },
+  3: { key: 'status.invoice.3', variant: 'warning' },
+  4: { key: 'status.invoice.4', variant: 'success' },
+  5: { key: 'status.invoice.5', variant: 'danger' }
 };
 
 export function InvoiceStatusBadge({ status, className }: { status: number; className?: string }) {
-  const entry = INVOICE_STATUS_MAP[status] ?? { label: 'Unknown', variant: 'neutral' as const };
+  const { t } = useLanguage();
+  const entry = INVOICE_STATUS_MAP[status];
   return (
-    <Badge variant={entry.variant} dot className={className}>
-      {entry.label}
+    <Badge variant={entry?.variant ?? 'neutral'} dot className={className}>
+      {entry ? t(entry.key) : t('common.unknown')}
     </Badge>
   );
 }

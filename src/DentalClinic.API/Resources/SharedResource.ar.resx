@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- HTTP ProblemDetails Titles -->
+  <data name="Error.Title.ValidationFailed" xml:space="preserve"><value>فشل التحقق من البيانات</value></data>
+  <data name="Error.Title.Unauthorized" xml:space="preserve"><value>غير مصرح</value></data>
+  <data name="Error.Title.Forbidden" xml:space="preserve"><value>ممنوع الوصول</value></data>
+  <data name="Error.Title.NotFound" xml:space="preserve"><value>العنصر غير موجود</value></data>
+  <data name="Error.Title.Conflict" xml:space="preserve"><value>تعارض في البيانات</value></data>
+  <data name="Error.Title.BusinessRuleViolation" xml:space="preserve"><value>مخالفة لقواعد العمل</value></data>
+  <data name="Error.Title.InternalServerError" xml:space="preserve"><value>خطأ داخلي في الخادم</value></data>
+  <data name="Error.Detail.ValidationFailed" xml:space="preserve"><value>حدث خطأ واحد أو أكثر أثناء التحقق من صحة المدخلات.</value></data>
+  <data name="Error.Detail.Unexpected" xml:space="preserve"><value>حدث خطأ غير متوقع أثناء معالجة الطلب.</value></data>
+  <data name="Error.Detail.UnsupportedCulture" xml:space="preserve"><value>اللغة المطلوبة غير مدعومة. القيم المتاحة هي: en, en-US, ar, ar-EG.</value></data>
+
+  <!-- ASP.NET Core Identity Error Codes -->
+  <data name="Identity.PasswordMismatch" xml:space="preserve"><value>كلمة المرور الحالية غير صحيحة.</value></data>
+  <data name="Identity.PasswordTooShort" xml:space="preserve"><value>يجب ألا تقل كلمة المرور عن 8 أحرف.</value></data>
+  <data name="Identity.PasswordRequiresNonAlphanumeric" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على رمز خاص واحد على الأقل.</value></data>
+  <data name="Identity.PasswordRequiresDigit" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على رقم واحد على الأقل (0-9).</value></data>
+  <data name="Identity.PasswordRequiresLower" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على حرف إنجليزي صغير واحد على الأقل (a-z).</value></data>
+  <data name="Identity.PasswordRequiresUpper" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على حرف إنجليزي كبير واحد على الأقل (A-Z).</value></data>
+  <data name="Identity.DuplicateEmail" xml:space="preserve"><value>البريد الإلكتروني مستخدم بالفعل.</value></data>
+  <data name="Identity.DuplicateUserName" xml:space="preserve"><value>اسم المستخدم مستخدم بالفعل.</value></data>
+
+  <!-- Authentication & Session Messages -->
+  <data name="Msg.InvalidEmailOrPassword" xml:space="preserve"><value>البريد الإلكتروني أو كلمة المرور غير صحيحة.</value></data>
+  <data name="Msg.InvalidCredentials" xml:space="preserve"><value>بيانات الدخول غير صحيحة.</value></data>
+  <data name="Msg.AccountDeactivated" xml:space="preserve"><value>تم تعطيل حسابك. يرجى التواصل مع مدير العيادة.</value></data>
+  <data name="Msg.AccountLockedOut" xml:space="preserve"><value>تم قفل الحساب مؤقتاً بسبب محاولات دخول فاشلة متكررة. حاول مرة أخرى لاحقاً.</value></data>
+  <data name="Msg.InvalidRefreshToken" xml:space="preserve"><value>رمز تجديد الجلسة غير صالح.</value></data>
+  <data name="Msg.RefreshTokenExpired" xml:space="preserve"><value>انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً.</value></data>
+  <data name="Msg.RefreshTokenReuse" xml:space="preserve"><value>تم اكتشاف إعادة استخدام رمز الجلسة وتم إلغاء الجلسة لحماية الحساب.</value></data>
+  <data name="Msg.UserInactiveOrMissing" xml:space="preserve"><value>حساب المستخدم غير نشط أو لم يعد موجوداً.</value></data>
+
+  <!-- Domain & Custom Validation Messages -->
+  <data name="Msg.PastAppointment" xml:space="preserve"><value>لا يمكن حجز موعد في تاريخ أو وقت سابق.</value></data>
+  <data name="Msg.DurationMultipleOf5" xml:space="preserve"><value>يجب أن تكون مدة الموعد من مضاعفات 5 دقائق.</value></data>
+  <data name="Msg.InvalidPhoneFormat" xml:space="preserve"><value>يجب أن يتكون رقم الهاتف من 7 إلى 20 رقماً وقد يحتوي على + أو مسافات أو شرطات.</value></data>
+  <data name="Msg.MedicationItemRequired" xml:space="preserve"><value>يجب إضافة دواء واحد على الأقل في الوصفة الطبية.</value></data>
+  <data name="Msg.ProcedureItemRequired" xml:space="preserve"><value>يجب إضافة إجراء علاجي واحد على الأقل في خطة العلاج.</value></data>
+  <data name="Msg.AtLeastOneRoleRequired" xml:space="preserve"><value>يجب تحديد دور وظيفي واحد على الأقل.</value></data>
+  <data name="Msg.CannotRemoveLastAdmin" xml:space="preserve"><value>لا يمكن إزالة صلاحية المدير من آخر مدير نشط في العيادة.</value></data>
+  <data name="Msg.InvoiceRequiresItem" xml:space="preserve"><value>يجب أن تحتوي الفاتورة على بند علاجي واحد على الأقل.</value></data>
+  <data name="Msg.NegativeDiscount" xml:space="preserve"><value>لا يمكن أن تكون قيمة الخصم سالبة.</value></data>
+  <data name="Msg.VoidReasonRequired" xml:space="preserve"><value>سبب الإلغاء مطلوب ويجب ألا يتجاوز 500 حرف.</value></data>
+  <data name="Msg.AppointmentSpansMultipleDays" xml:space="preserve"><value>لا يمكن أن يمتد الموعد عبر أكثر من يوم واحد.</value></data>
+  <data name="Msg.SchedulesRequired" xml:space="preserve"><value>قائمة مواعيد العمل مطلوبة.</value></data>
+  <data name="Msg.AddendumRequired" xml:space="preserve"><value>نص الملحق الطبي مطلوب ويجب ألا يتجاوز 2000 حرف.</value></data>
+  <data name="Msg.ChiefComplaintRequired" xml:space="preserve"><value>الشكوى الرئيسية مطلوبة ويجب ألا تتجاوز 500 حرف.</value></data>
+  <data name="Msg.ExamFindingsRequired" xml:space="preserve"><value>نتائج الفحص السريري مطلوبة ويجب ألا تتجاوز 4000 حرف.</value></data>
+</root>

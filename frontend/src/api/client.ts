@@ -1,4 +1,9 @@
+import { getActiveLanguage } from '../i18n';
 import type { AuthResponse, ProblemDetailsError } from '../types/api';
+
+function buildAcceptLanguageHeader(): string {
+  return getActiveLanguage() === 'ar' ? 'ar-EG,ar;q=0.9' : 'en-US,en;q=0.9';
+}
 
 const TOKEN_KEY = 'dcms_access_token';
 const REFRESH_KEY = 'dcms_refresh_token';
@@ -46,7 +51,10 @@ async function tryRefreshToken(): Promise<string | null> {
     try {
       const res = await fetch('/api/auth/refresh-token', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept-Language': buildAcceptLanguageHeader()
+        },
         body: JSON.stringify({ refreshToken })
       });
       if (!res.ok) {
@@ -73,6 +81,9 @@ async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise
 
   if (!(init.body instanceof FormData) && !headers.has('Content-Type') && init.body !== undefined) {
     headers.set('Content-Type', 'application/json');
+  }
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', buildAcceptLanguageHeader());
   }
   if (accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`);

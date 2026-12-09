@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
   ClipboardList,
   CreditCard,
   FilePlus2,
-  Languages,
   Layers,
   Plus,
   ShieldAlert,
@@ -33,6 +32,7 @@ import {
   IconButton,
   Input,
   InvoiceStatusBadge,
+  LanguageSwitcher,
   LAYOUT,
   LoadingState,
   MedicalSafetyBanner,
@@ -56,6 +56,7 @@ import {
   ToothBadge,
   TopContextBar
 } from '../components/ui';
+import { useLanguage } from '../i18n';
 
 type ShowcaseTab = 'foundations' | 'controls' | 'data' | 'overlays';
 
@@ -110,8 +111,20 @@ const SAMPLE_ROWS = [
   }
 ];
 
+const SAMPLE_TIMESTAMP = '2026-12-09T14:30:00Z';
+
 export function DesignSystemPage() {
-  const [lang, setLang] = useState<'en' | 'ar'>('en');
+  const {
+    lang,
+    locale,
+    t,
+    formatDate,
+    formatTime,
+    formatNumber,
+    formatCurrency,
+    formatPercent
+  } = useLanguage();
+
   const [activeTab, setActiveTab] = useState<ShowcaseTab>('foundations');
   const [searchValue, setSearchValue] = useState('');
   const [buttonLoading, setButtonLoading] = useState(false);
@@ -124,17 +137,6 @@ export function DesignSystemPage() {
   const [consentChecked, setConsentChecked] = useState(true);
 
   const isAr = lang === 'ar';
-
-  // Toggle document direction while inspecting AR/EN and always restore LTR on unmount
-  useEffect(() => {
-    const html = document.documentElement;
-    html.dir = isAr ? 'rtl' : 'ltr';
-    html.lang = isAr ? 'ar' : 'en';
-    return () => {
-      html.dir = 'ltr';
-      html.lang = 'en';
-    };
-  }, [isAr]);
 
   const filteredRows = SAMPLE_ROWS.filter((row) => {
     if (!searchValue.trim()) return true;
@@ -158,66 +160,47 @@ export function DesignSystemPage() {
         breadcrumb={
           <Breadcrumb
             items={[
-              { label: isAr ? 'عيادة ميدي كير' : 'MediCare DCMS', to: '/' },
-              { label: isAr ? 'نظام التصميم السريري' : 'Clinical Design System' }
+              { label: t('app.name'), to: '/' },
+              { label: t('ds.breadcrumbCurrent') }
             ]}
           />
         }
-        title={isAr ? 'نظام تصميم ميدي كير — السيراميك والسرو العميق' : 'MediCare Design System — Ceramic & Deep Cypress'}
-        subtitle={
-          isAr
-            ? 'الرموز اللونية والخطوط الثنائية اللغة والمكونات السريرية القابلة لإعادة الاستخدام لبرنامج إدارة عيادة الأسنان.'
-            : 'Reusable clinical tokens, bilingual EN/AR typography, and accessible UI primitives engineered for dental clinic software.'
-        }
-        actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            leftIcon={<Languages className="w-4 h-4" />}
-            onClick={() => setLang((prev) => (prev === 'en' ? 'ar' : 'en'))}
-          >
-            {isAr ? 'Switch to English (LTR)' : 'التبديل للعربية (RTL)'}
-          </Button>
-        }
+        title={t('ds.title')}
+        subtitle={t('ds.subtitle')}
+        actions={<LanguageSwitcher variant="surface" />}
       />
 
       {/* Persistent Medical Safety Banner Demo */}
       <MedicalSafetyBanner
-        title={isAr ? 'تنبيه السلامة الطبية — يُعرض دائماً أعلى ملف المريض' : 'Medical Safety Alert — Pinned Clinical Strip'}
-        allergiesLabel={isAr ? 'الحساسية' : 'Allergies'}
-        conditionsLabel={isAr ? 'الأمراض المزمنة' : 'Chronic Conditions'}
-        allergies={isAr ? 'البنسلين، حساسية اللاتكس' : 'Penicillin, Latex Gloves'}
-        chronicConditions={isAr ? 'السكري من النوع الثاني (مضبوط)، أسبرين يومي' : 'Type 2 Diabetes (Controlled), Daily Aspirin'}
+        title={t('ds.safetyTitle')}
+        allergies={t('ds.safetyAllergiesSample')}
+        chronicConditions={t('ds.safetyConditionsSample')}
       />
 
       {/* Section Navigation Tabs */}
       <TabBar<ShowcaseTab>
         activeId={activeTab}
         onChange={setActiveTab}
-        ariaLabel={isAr ? 'أقسام نظام التصميم' : 'Design system sections'}
         tabs={[
-          { id: 'foundations', label: isAr ? 'الألوان والخطوط والأبعاد' : 'Tokens & Typography', icon: <Sparkles className="w-4 h-4" /> },
-          { id: 'controls', label: isAr ? 'الأزرار والنماذج والتنبيهات' : 'Buttons, Forms & Alerts', icon: <ClipboardList className="w-4 h-4" /> },
-          { id: 'data', label: isAr ? 'الجداول والشارات والبطاقات' : 'Tables, Badges & KPIs', icon: <Layers className="w-4 h-4" />, count: filteredRows.length },
-          { id: 'overlays', label: isAr ? 'النوافذ والتنقل' : 'Modals & Navigation', icon: <ShieldAlert className="w-4 h-4" /> }
+          { id: 'foundations', label: t('ds.tabFoundations'), icon: <Sparkles className="w-4 h-4" /> },
+          { id: 'controls', label: t('ds.tabControls'), icon: <ClipboardList className="w-4 h-4" /> },
+          { id: 'data', label: t('ds.tabData'), icon: <Layers className="w-4 h-4" />, count: filteredRows.length },
+          { id: 'overlays', label: t('ds.tabOverlays'), icon: <ShieldAlert className="w-4 h-4" /> }
         ]}
       />
 
-      {/* ====================================================================
-          TAB 1: TOKENS, TYPOGRAPHY, SPACING, BREAKPOINTS
-         ==================================================================== */}
+      {/* TAB 1: TOKENS, TYPOGRAPHY, FORMATTING, SPACING, BREAKPOINTS */}
       {activeTab === 'foundations' && (
         <div className="space-y-6">
-          {/* Color Tokens */}
           <Card>
             <CardHeader
-              title={isAr ? 'الرموز اللونية — السيراميك والسرو العميق' : 'Color Tokens — Ceramic & Deep Cypress'}
-              subtitle={isAr ? 'ألوان منخفضة الوهج مخصصة لشاشات غرف الكشف الساطعة' : 'Low-glare ceramic surfaces paired with deep cypress navigation and high-contrast clinical semantics'}
+              title={t('ds.colorsTitle')}
+              subtitle={t('ds.colorsSubtitle')}
             />
             <div className="space-y-5">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-ink-500 mb-2.5">
-                  {isAr ? 'الألوان الأساسية والهوية' : 'Brand & Navigation Rail'}
+                  {t('ds.colorsBrandGroup')}
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   {[
@@ -242,7 +225,7 @@ export function DesignSystemPage() {
 
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-ink-500 mb-2.5">
-                  {isAr ? 'الأسطح الخزفية والحدود والنصوص' : 'Ceramic Surfaces & Mineral Inks'}
+                  {t('ds.colorsSurfaceGroup')}
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   {[
@@ -270,7 +253,7 @@ export function DesignSystemPage() {
 
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-ink-500 mb-2.5">
-                  {isAr ? 'ألوان حالات الأسنان (نظام FDI)' : 'FDI Odontogram Dental Condition Tokens'}
+                  {t('ds.colorsOdontogramGroup')}
                 </h3>
                 <div className="flex flex-wrap gap-2">
                   {Object.entries(COLORS.odontogram).map(([key, hex]) => (
@@ -293,98 +276,131 @@ export function DesignSystemPage() {
             </div>
           </Card>
 
-          {/* Bilingual Typography Scale */}
-          <Card>
-            <CardHeader
-              title={isAr ? 'نظام الخطوط الثنائي اللغة (عربي + إنجليزي)' : 'Bilingual Typography System (EN + AR + Tabular Mono)'}
-              subtitle="Plus Jakarta Sans (EN) · IBM Plex Sans Arabic (AR) · JetBrains Mono (Codes & FDI)"
-            />
-            <div className="divide-y divide-porcelain-200">
-              <div className="py-3 flex flex-wrap items-baseline justify-between gap-4">
-                <div className="text-2xl font-bold text-ink-950 tracking-tight">
-                  {isAr ? 'ملف المريض السريري — عيادة ميدي كير' : 'Patient Clinical Record — MediCare DCMS'}
+          {/* Bilingual Typography & Culture-Aware Formatting */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader
+                title={t('ds.typoTitle')}
+                subtitle="Plus Jakarta Sans (EN) · IBM Plex Sans Arabic (AR) · JetBrains Mono"
+              />
+              <div className="divide-y divide-porcelain-200">
+                <div className="py-3 space-y-1">
+                  <div className="text-xl font-bold text-ink-950 tracking-tight">
+                    {t('ds.typoSampleTitle')}
+                  </div>
+                  <span className="font-mono text-xs text-ink-500">Page Title · 24px / 32px · 700</span>
                 </div>
-                <span className="font-mono text-xs text-ink-500">Page Title · 24px / 32px · 700</span>
-              </div>
-              <div className="py-3 flex flex-wrap items-baseline justify-between gap-4">
-                <div className="text-base font-bold text-ink-950">
-                  {isAr ? 'خطة العلاج والمخطط السني (FDI)' : 'Treatment Plan & FDI Odontogram'}
+                <div className="py-3 space-y-1">
+                  <div className="text-base font-bold text-ink-950">
+                    {t('ds.typoSampleSection')}
+                  </div>
+                  <span className="font-mono text-xs text-ink-500">Section Title · 16px / 24px · 700</span>
                 </div>
-                <span className="font-mono text-xs text-ink-500">Section Title · 16px / 24px · 700</span>
-              </div>
-              <div className="py-3 flex flex-wrap items-baseline justify-between gap-4">
-                <div className="text-sm text-ink-700">
-                  {isAr
-                    ? 'تم فحص الضرس رقم 16 مع وجود تسوس متوسط بالسطح الطاحن والمتاخم وتم التوصية بحشو كومبوزيت.'
-                    : 'Clinical examination of tooth #16 revealed moderate mesio-occlusal caries; composite restoration planned.'}
+                <div className="py-3 space-y-1">
+                  <div className="text-sm text-ink-700 leading-relaxed">
+                    {t('ds.typoSampleBody')}
+                  </div>
+                  <span className="font-mono text-xs text-ink-500">Body · 14px / 22px · 400</span>
                 </div>
-                <span className="font-mono text-xs text-ink-500">Body · 14px / 22px · 400</span>
-              </div>
-              <div className="py-3 flex flex-wrap items-baseline justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-[1.625rem] leading-8 font-bold text-ink-950 dcms-tabular">
-                    EGP 148,750.00
+                <div className="py-3 flex flex-wrap items-center gap-2.5">
+                  <span className="text-2xl font-bold text-ink-950 dcms-tabular">
+                    {formatCurrency(148750, 'EGP')}
                   </span>
                   <CodePill code="PAT-0042" />
                   <CodePill code="INV-2026-019" />
                   <ToothBadge toothNumber={16} surfaces="MO" />
                 </div>
-                <span className="font-mono text-xs text-ink-500">KPI Tabular (26px) + Mono Codes</span>
               </div>
-            </div>
-          </Card>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title={t('ds.formattingTitle')}
+                subtitle={`${t('ds.formattingSubtitle')} (${locale})`}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                  <div className="text-xs font-semibold text-ink-500">{t('ds.formattingDateLabel')}</div>
+                  <div data-testid="formatted-date" className="font-bold text-ink-950 mt-1 dcms-tabular">
+                    {formatDate(SAMPLE_TIMESTAMP)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                  <div className="text-xs font-semibold text-ink-500">{t('ds.formattingTimeLabel')}</div>
+                  <div data-testid="formatted-time" className="font-bold text-ink-950 mt-1 dcms-tabular">
+                    {formatTime(SAMPLE_TIMESTAMP)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                  <div className="text-xs font-semibold text-ink-500">{t('ds.formattingNumberLabel')}</div>
+                  <div data-testid="formatted-number" className="font-bold text-ink-950 mt-1 dcms-tabular">
+                    {formatNumber(12450.75, { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
+                  <div className="text-xs font-semibold text-ink-500">{t('ds.formattingCurrencyLabel')}</div>
+                  <div data-testid="formatted-currency" className="font-bold text-clinical-700 mt-1 dcms-tabular">
+                    {formatCurrency(84500.5, 'EGP')}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          </div>
 
           {/* Spacing Scale & Layout Dimensions */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card>
-              <CardHeader
-                title={isAr ? 'مقياس المسافات (شبكة 4px)' : 'Spacing Scale (4px Base Grid)'}
-                subtitle={isAr ? 'مسافات متناسقة للبطاقات والنماذج والجداول' : 'Consistent rhythm across dense clinical surfaces'}
-              />
+              <CardHeader title={t('ds.spacingTitle')} subtitle={t('ds.spacingSubtitle')} />
               <div className="space-y-2.5">
                 {Object.entries(SPACING).map(([token, px]) => (
                   <div key={token} className="flex items-center gap-3 text-xs">
-                    <span className="w-16 font-mono text-ink-500 shrink-0">space-{token}</span>
-                    <span className="w-10 font-mono font-semibold text-ink-900 dcms-tabular shrink-0">
+                    <span dir="ltr" className="w-16 font-mono text-ink-500 shrink-0">
+                      space-{token}
+                    </span>
+                    <span dir="ltr" className="w-10 font-mono font-semibold text-ink-900 dcms-tabular shrink-0">
                       {px}
                     </span>
-                    <div
-                      className="h-3 rounded-sm bg-clinical-600/85"
-                      style={{ width: px }}
-                    />
+                    <div className="h-3 rounded-sm bg-clinical-600/85" style={{ width: px }} />
                   </div>
                 ))}
               </div>
             </Card>
 
             <Card>
-              <CardHeader
-                title={isAr ? 'أبعاد التخطيط ونقاط الاستجابة' : 'Layout Dimensions & Breakpoints'}
-                subtitle={isAr ? 'أهداف لمس سريرية ≥ 36px وتوافق من 360px حتى 1920px' : 'Clinical touch targets >= 36px; verified 360px to 1920px'}
-              />
+              <CardHeader title={t('ds.layoutTitle')} subtitle={t('ds.layoutSubtitle')} />
               <div className="space-y-3 text-xs">
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
                     <div className="text-ink-500">Sidebar Width</div>
-                    <div className="font-mono font-bold text-ink-900 mt-0.5">{LAYOUT.sidebarWidthPx}px</div>
+                    <div className="font-mono font-bold text-ink-900 mt-0.5">
+                      <span dir="ltr">{LAYOUT.sidebarWidthPx}px</span>
+                    </div>
                   </div>
                   <div className="p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
                     <div className="text-ink-500">Top Bar Height</div>
-                    <div className="font-mono font-bold text-ink-900 mt-0.5">{LAYOUT.topBarHeightPx}px</div>
+                    <div className="font-mono font-bold text-ink-900 mt-0.5">
+                      <span dir="ltr">{LAYOUT.topBarHeightPx}px</span>
+                    </div>
                   </div>
                   <div className="p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
                     <div className="text-ink-500">Content Max Width</div>
-                    <div className="font-mono font-bold text-ink-900 mt-0.5">{LAYOUT.contentMaxWidthPx}px</div>
+                    <div className="font-mono font-bold text-ink-900 mt-0.5">
+                      <span dir="ltr">{LAYOUT.contentMaxWidthPx}px</span>
+                    </div>
                   </div>
                   <div className="p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
                     <div className="text-ink-500">Min Clinical Target</div>
-                    <div className="font-mono font-bold text-clinical-700 mt-0.5">{LAYOUT.minClinicalTouchTargetPx}px</div>
+                    <div className="font-mono font-bold text-clinical-700 mt-0.5">
+                      <span dir="ltr">{LAYOUT.minClinicalTouchTargetPx}px</span>
+                    </div>
                   </div>
                 </div>
                 <div className="pt-2 border-t border-porcelain-200 flex flex-wrap gap-1.5">
                   {Object.entries(BREAKPOINTS).map(([name, val]) => (
                     <Badge key={name} variant="neutral" size="xs" className="font-mono">
-                      {name}: {val}px
+                      <span dir="ltr">
+                        {name}: {val}px
+                      </span>
                     </Badge>
                   ))}
                 </div>
@@ -394,32 +410,27 @@ export function DesignSystemPage() {
         </div>
       )}
 
-      {/* ====================================================================
-          TAB 2: BUTTONS, FORMS, ALERTS
-         ==================================================================== */}
+      {/* TAB 2: BUTTONS, FORMS, ALERTS */}
       {activeTab === 'controls' && (
         <div className="space-y-6">
           <Card>
-            <CardHeader
-              title={isAr ? 'الأزرار وحالات التفاعل' : 'Buttons & Interactive States'}
-              subtitle={isAr ? 'جميع الأنماط والمقاسات مع حماية منع الإرسال المزدوج أثناء التحميل' : 'All semantic variants, sizes, icon buttons, and loading double-submit guard'}
-            />
+            <CardHeader title={t('ds.buttonsTitle')} subtitle={t('ds.buttonsSubtitle')} />
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2.5">
                 <Button variant="primary" leftIcon={<Plus className="w-4 h-4" />}>
-                  {isAr ? 'حجز موعد' : 'Book Appointment'}
+                  {t('ds.btnBook')}
                 </Button>
                 <Button variant="secondary" leftIcon={<FilePlus2 className="w-4 h-4" />}>
-                  {isAr ? 'سجل طبي جديد' : 'New Medical Record'}
+                  {t('ds.btnRecord')}
                 </Button>
-                <Button variant="outline">{isAr ? 'إلغاء' : 'Cancel'}</Button>
-                <Button variant="ghost">{isAr ? 'عرض السجل' : 'View Timeline'}</Button>
+                <Button variant="outline">{t('common.cancel')}</Button>
+                <Button variant="ghost">{t('ds.btnTimeline')}</Button>
                 <Button variant="success" leftIcon={<CheckCircle2 className="w-4 h-4" />}>
-                  {isAr ? 'إتمام الزيارة' : 'Complete Visit'}
+                  {t('ds.btnComplete')}
                 </Button>
-                <Button variant="warning">{isAr ? 'تسجيل وصول' : 'Check In'}</Button>
+                <Button variant="warning">{t('ds.btnCheckIn')}</Button>
                 <Button variant="danger" leftIcon={<Trash2 className="w-4 h-4" />}>
-                  {isAr ? 'إلغاء الفاتورة' : 'Void Invoice'}
+                  {t('ds.btnVoid')}
                 </Button>
               </div>
 
@@ -436,15 +447,15 @@ export function DesignSystemPage() {
                     window.setTimeout(() => setButtonLoading(false), 1200);
                   }}
                 >
-                  {isAr ? 'اختبار حالة التحميل' : 'Test Loading State'}
+                  {t('ds.btnTestLoading')}
                 </Button>
                 <Button variant="primary" disabled>
-                  {isAr ? 'معطل' : 'Disabled'}
+                  {t('ds.btnDisabled')}
                 </Button>
-                <IconButton label="Add clinical record" variant="outline">
+                <IconButton label={t('ds.btnRecord')} variant="outline">
                   <Plus className="w-4 h-4" />
                 </IconButton>
-                <IconButton label="Delete item" variant="danger">
+                <IconButton label={t('ds.btnVoid')} variant="danger">
                   <Trash2 className="w-4 h-4" />
                 </IconButton>
               </div>
@@ -452,30 +463,23 @@ export function DesignSystemPage() {
           </Card>
 
           <Card>
-            <CardHeader
-              title={isAr ? 'مكونات النماذج السريرية' : 'Clinical Form Controls'}
-              subtitle={isAr ? 'تسميات واضحة ورسائل خطأ دقيقة ودعم كامل للاتجاهين LTR و RTL' : 'Consistent focus rings, error states, hints, and logical RTL padding'}
-            />
+            <CardHeader title={t('ds.formsTitle')} subtitle={t('ds.formsSubtitle')} />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
-                label={isAr ? 'البحث عن مريض أو كود' : 'Patient Search'}
+                label={t('ds.fieldSearchLabel')}
                 htmlFor="ds-search"
-                hint={isAr ? 'ابحث بالاسم أو الكود أو رقم الهاتف' : 'Search by name, code (PAT-0001), or phone'}
+                hint={t('ds.fieldSearchHint')}
               >
                 <SearchInput
                   id="ds-search"
                   value={searchValue}
                   onChange={(e) => setSearchValue(e.target.value)}
                   onClear={() => setSearchValue('')}
-                  placeholder={isAr ? 'اكتب للبحث...' : 'Search PAT-0001 or patient name...'}
+                  placeholder={t('ds.fieldSearchPlaceholder')}
                 />
               </FormField>
 
-              <FormField
-                label={isAr ? 'الطبيب المعالج' : 'Assigned Dentist'}
-                htmlFor="ds-doctor"
-                required
-              >
+              <FormField label={t('ds.fieldDoctorLabel')} htmlFor="ds-doctor" required>
                 <Select id="ds-doctor" defaultValue="1">
                   <option value="1">Dr. Ahmed Hassan — Endodontics</option>
                   <option value="2">Dr. Sara Mahmoud — Orthodontics</option>
@@ -483,130 +487,96 @@ export function DesignSystemPage() {
               </FormField>
 
               <FormField
-                label={isAr ? 'الرقم القومي / الهاتف (مثال خطأ)' : 'Patient Phone (Validation Error Demo)'}
+                label={t('ds.fieldPhoneErrLabel')}
                 htmlFor="ds-phone-err"
                 required
-                error={isAr ? 'رقم الهاتف غير صالح — يجب إدخال 11 رقماً.' : 'Invalid phone number — must contain 11 digits.'}
+                error={t('ds.fieldPhoneErrMsg')}
               >
-                <Input
-                  id="ds-phone-err"
-                  defaultValue="01012"
-                  hasError
-                  placeholder="010xxxxxxxx"
-                />
+                <Input id="ds-phone-err" defaultValue="01012" hasError placeholder="010xxxxxxxx" />
               </FormField>
 
-              <FormField
-                label={isAr ? 'ملاحظات الطبيب السريرية' : 'Clinical Examination Findings'}
-                htmlFor="ds-notes"
-              >
-                <Textarea
-                  id="ds-notes"
-                  rows={2}
-                  defaultValue={
-                    isAr
-                      ? 'لا يوجد ألم عند الطرق، اللثة المحيطة سليمة.'
-                      : 'Negative percussion tenderness; surrounding gingiva healthy.'
-                  }
-                />
+              <FormField label={t('ds.fieldNotesLabel')} htmlFor="ds-notes">
+                <Textarea id="ds-notes" rows={2} defaultValue={t('ds.fieldNotesSample')} />
               </FormField>
 
               <div className="md:col-span-2 pt-1">
                 <Checkbox
                   checked={consentChecked}
                   onChange={(e) => setConsentChecked(e.target.checked)}
-                  label={isAr ? 'تأكيد مراجعة الحساسية الدوائية قبل البدء' : 'Confirmed allergy & medication safety review'}
-                  description={isAr ? 'مطلوب قبل صرف الأدوية أو التخدير الموضعي.' : 'Required prior to local anesthesia or prescribing.'}
+                  label={t('ds.checkboxLabel')}
+                  description={t('ds.checkboxDesc')}
                 />
               </div>
             </div>
           </Card>
 
           <Card>
-            <CardHeader
-              title={isAr ? 'التنبيهات ورسائل الحالة' : 'Alerts & Clinical Feedback'}
-              subtitle={isAr ? 'ألوان مقترنة بالأيقونات لسهولة التمييز البصري' : 'Color always paired with icon and crisp semantic copy'}
-            />
+            <CardHeader title={t('ds.alertsTitle')} subtitle={t('ds.alertsSubtitle')} />
             <div className="space-y-3">
               {showDismissibleAlert ? (
                 <Alert
                   variant="info"
-                  title={isAr ? 'معلومة تشغيلية' : 'Schedule Reminder'}
+                  title={t('ds.alertInfoTitle')}
                   dismissible
                   onDismiss={() => setShowDismissibleAlert(false)}
                 >
-                  {isAr
-                    ? 'غرفة الكشف رقم 2 محجوزة لصيانة جهاز الأشعة الساعة 04:00 مساءً.'
-                    : 'Operatory Chair 2 is reserved for X-ray sensor calibration at 16:00.'}
+                  {t('ds.alertInfoBody')}
                 </Alert>
               ) : (
                 <Button size="sm" variant="outline" onClick={() => setShowDismissibleAlert(true)}>
-                  {isAr ? 'إعادة عرض التنبيه' : 'Restore Dismissible Info Alert'}
+                  {t('ds.alertRestore')}
                 </Button>
               )}
-              <Alert variant="success" title={isAr ? 'تم الحفظ بنجاح' : 'Record Finalized'}>
-                {isAr
-                  ? 'تم اعتماد السجل الطبي وإضافته للجدول الزمني للمريض.'
-                  : 'Medical record was finalized and locked for legal audit compliance.'}
+              <Alert variant="success" title={t('ds.alertSuccessTitle')}>
+                {t('ds.alertSuccessBody')}
               </Alert>
-              <Alert variant="warning" title={isAr ? 'تحذير تعارض' : 'Concurrency Warning'}>
-                {isAr
-                  ? 'يوجد رصيد متبقي على الفاتورة قبل إغلاق خطة العلاج.'
-                  : 'Invoice INV-2026-019 still has an outstanding balance of EGP 1,450.00.'}
+              <Alert variant="warning" title={t('ds.alertWarningTitle')}>
+                {t('ds.alertWarningBody')}
               </Alert>
-              <Alert variant="danger" title={isAr ? 'فشل الحجز' : 'Scheduling Conflict'}>
-                {isAr
-                  ? 'الطبيب المختار لديه موعد آخر متداخل في نفس التوقيت.'
-                  : 'Selected doctor already has an overlapping appointment during this time slot.'}
+              <Alert variant="danger" title={t('ds.alertDangerTitle')}>
+                {t('ds.alertDangerBody')}
               </Alert>
             </div>
           </Card>
         </div>
       )}
 
-      {/* ====================================================================
-          TAB 3: BADGES, KPI STAT CARDS, DATA TABLE & PAGINATION
-         ==================================================================== */}
+      {/* TAB 3: BADGES, KPI STAT CARDS, DATA TABLE & PAGINATION */}
       {activeTab === 'data' && (
         <div className="space-y-6">
-          {/* Stat Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <StatCard
-              label={isAr ? 'مواعيد اليوم' : "Today's Appointments"}
-              value={18}
-              helper={isAr ? '4 في الانتظار · 9 مكتمل' : '4 checked in · 9 completed'}
+              label={t('ds.kpiToday')}
+              value={formatNumber(18)}
+              helper={t('ds.kpiTodayHelper')}
               tone="clinical"
               icon={<Calendar className="w-5 h-5" />}
             />
             <StatCard
-              label={isAr ? 'إجمالي المرضى النشطين' : 'Active Patients'}
-              value="1,248"
-              helper={isAr ? '+24 مريض جديد هذا الشهر' : '+24 registered this month'}
+              label={t('ds.kpiPatients')}
+              value={formatNumber(1248)}
+              helper={t('ds.kpiPatientsHelper')}
               tone="info"
               icon={<Users className="w-5 h-5" />}
             />
             <StatCard
-              label={isAr ? 'التحصيل الشهري (EGP)' : 'Monthly Collected'}
-              value="84,500"
-              helper={isAr ? 'بنسبة تحصيل 91.4%' : '91.4% collection rate'}
+              label={t('ds.kpiCollected')}
+              value={formatCurrency(84500, 'EGP')}
+              helper={`${t('ds.kpiCollectedHelper')}: ${formatPercent(91.4)}`}
               tone="healthy"
               icon={<CreditCard className="w-5 h-5" />}
             />
             <StatCard
-              label={isAr ? 'مستحقات مفتوحة (EGP)' : 'Outstanding Balance'}
-              value="7,950"
-              helper={isAr ? '6 فواتير بانتظار السداد' : '6 open invoices'}
+              label={t('ds.kpiOutstanding')}
+              value={formatCurrency(7950, 'EGP')}
+              helper={t('ds.kpiOutstandingHelper')}
               tone="warning"
               icon={<Stethoscope className="w-5 h-5" />}
             />
           </div>
 
-          {/* Badges Showcase */}
           <Card>
-            <CardHeader
-              title={isAr ? 'الشارات ومعرّفات العيادة' : 'Badges & Dental Domain Identifiers'}
-              subtitle={isAr ? 'لا تنقسم على سطرين أبداً على الموبايل (whitespace-nowrap)' : 'Color + dot + label with non-wrapping mobile protection'}
-            />
+            <CardHeader title={t('ds.badgesTitle')} subtitle={t('ds.badgesSubtitle')} />
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2">
                 {[1, 2, 3, 4, 5, 6].map((status) => (
@@ -626,13 +596,12 @@ export function DesignSystemPage() {
                 <ToothBadge toothNumber={46} surfaces="MOD" variant="endo" />
                 <ToothBadge toothNumber={38} variant="danger" />
                 <Badge variant="danger" icon={<ShieldAlert className="w-3 h-3" />}>
-                  {isAr ? 'تنبيه طبي' : 'Medical Alert'}
+                  {t('safety.medicalAlert')}
                 </Badge>
               </div>
             </div>
           </Card>
 
-          {/* Data Table + Pagination + Loading/Empty states */}
           <DataTableContainer
             toolbar={
               <>
@@ -646,7 +615,7 @@ export function DesignSystemPage() {
                     setSearchValue('');
                     setPage(1);
                   }}
-                  placeholder={isAr ? 'فلترة الجدول بالاسم أو الكود...' : 'Filter table by code or patient...'}
+                  placeholder={t('ds.tableFilterPlaceholder')}
                   className="w-full sm:w-72"
                 />
                 <div className="flex items-center gap-1.5">
@@ -655,21 +624,21 @@ export function DesignSystemPage() {
                     variant={tableMode === 'populated' ? 'primary' : 'outline'}
                     onClick={() => setTableMode('populated')}
                   >
-                    Data
+                    {t('ds.tableModeData')}
                   </Button>
                   <Button
                     size="xs"
                     variant={tableMode === 'loading' ? 'primary' : 'outline'}
                     onClick={() => setTableMode('loading')}
                   >
-                    Loading
+                    {t('ds.tableModeLoading')}
                   </Button>
                   <Button
                     size="xs"
                     variant={tableMode === 'empty' ? 'primary' : 'outline'}
                     onClick={() => setTableMode('empty')}
                   >
-                    Empty
+                    {t('ds.tableModeEmpty')}
                   </Button>
                 </div>
               </>
@@ -681,20 +650,18 @@ export function DesignSystemPage() {
                 totalCount={tableMode === 'populated' ? filteredRows.length : 0}
                 pageSize={pageSize}
                 onPageChange={setPage}
-                previousLabel={isAr ? 'السابق' : 'Previous'}
-                nextLabel={isAr ? 'التالي' : 'Next'}
               />
             }
           >
             <Table>
               <TableHead>
                 <tr>
-                  <TableHeaderCell>{isAr ? 'كود المريض' : 'Patient Code'}</TableHeaderCell>
-                  <TableHeaderCell>{isAr ? 'الاسم' : 'Patient'}</TableHeaderCell>
-                  <TableHeaderCell>{isAr ? 'السن والإجراء' : 'Tooth & Procedure'}</TableHeaderCell>
-                  <TableHeaderCell>{isAr ? 'حالة الموعد' : 'Appointment'}</TableHeaderCell>
-                  <TableHeaderCell>{isAr ? 'الفاتورة' : 'Invoice'}</TableHeaderCell>
-                  <TableHeaderCell align="end">{isAr ? 'التكلفة (EGP)' : 'Fee (EGP)'}</TableHeaderCell>
+                  <TableHeaderCell>{t('ds.colCode')}</TableHeaderCell>
+                  <TableHeaderCell>{t('ds.colPatient')}</TableHeaderCell>
+                  <TableHeaderCell>{t('ds.colProcedure')}</TableHeaderCell>
+                  <TableHeaderCell>{t('ds.colAppointment')}</TableHeaderCell>
+                  <TableHeaderCell>{t('ds.colInvoice')}</TableHeaderCell>
+                  <TableHeaderCell align="end">{t('ds.colFee')}</TableHeaderCell>
                 </tr>
               </TableHead>
               <TableBody>
@@ -703,11 +670,7 @@ export function DesignSystemPage() {
                 ) : tableMode === 'empty' || visibleRows.length === 0 ? (
                   <TableEmptyRow
                     colSpan={6}
-                    message={
-                      isAr
-                        ? 'لا توجد سجلات مطابقة لمعايير البحث الحالية.'
-                        : 'No clinical records match the current filter.'
-                    }
+                    message={t('ds.tableEmptyMsg')}
                     action={
                       <Button
                         size="xs"
@@ -717,7 +680,7 @@ export function DesignSystemPage() {
                           setTableMode('populated');
                         }}
                       >
-                        {isAr ? 'إعادة تعيين الفلتر' : 'Reset Filter'}
+                        {t('ds.tableResetFilter')}
                       </Button>
                     }
                   />
@@ -745,7 +708,7 @@ export function DesignSystemPage() {
                         <InvoiceStatusBadge status={row.invoiceStatus} />
                       </TableCell>
                       <TableCell align="end" numeric>
-                        {row.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {formatCurrency(row.amount, 'EGP')}
                       </TableCell>
                     </TableRow>
                   ))
@@ -756,9 +719,7 @@ export function DesignSystemPage() {
         </div>
       )}
 
-      {/* ====================================================================
-          TAB 4: MODALS, TOP CONTEXT BAR, EMPTY & LOADING STATES
-         ==================================================================== */}
+      {/* TAB 4: MODALS, TOP CONTEXT BAR, EMPTY & LOADING STATES */}
       {activeTab === 'overlays' && (
         <div className="space-y-6">
           <Card padding="none" className="overflow-hidden">
@@ -770,46 +731,40 @@ export function DesignSystemPage() {
                     {isAr ? 'نادية حسن' : 'Nadia Hassan'}
                   </span>
                   <Badge variant="danger" size="xs" dot>
-                    {isAr ? 'حساسية بنسلين' : 'Penicillin Allergy'}
+                    {t('ds.contextAllergy')}
                   </Badge>
                 </div>
               }
               end={
                 <div className="flex items-center gap-2">
                   <Button size="xs" variant="outline" onClick={() => setModalOpen(true)}>
-                    {isAr ? 'فتح نافذة قياسية' : 'Open Standard Modal'}
+                    {t('ds.openStdModal')}
                   </Button>
                   <Button size="xs" variant="danger" onClick={() => setReasonModalOpen(true)}>
-                    {isAr ? 'إلغاء بسبب موثّق' : 'Open Audited Reason Modal'}
+                    {t('ds.openReasonModal')}
                   </Button>
                 </div>
               }
             />
             <div className="p-5 space-y-4">
               {lastReason && (
-                <Alert variant="success" title={isAr ? 'تم تسجيل سبب الإجراء' : 'Audited Reason Captured'}>
+                <Alert variant="success" title={t('ds.reasonCapturedTitle')}>
                   {lastReason}
                 </Alert>
               )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <EmptyState
                   icon={<ClipboardList className="w-5 h-5" />}
-                  title={isAr ? 'لا توجد خطط علاجية نشطة' : 'No Active Treatment Plans'}
-                  description={
-                    isAr
-                      ? 'ابدأ بإنشاء خطة علاجية مرتبطة بالمخطط السني FDI لهذا المريض.'
-                      : 'Create a structured treatment plan linked to specific FDI teeth and fee schedule items.'
-                  }
+                  title={t('ds.emptyTitle')}
+                  description={t('ds.emptyDesc')}
                   action={
                     <Button size="sm" variant="primary" onClick={() => setModalOpen(true)}>
-                      {isAr ? 'إنشاء خطة علاج' : 'Create Treatment Plan'}
+                      {t('ds.emptyAction')}
                     </Button>
                   }
                 />
                 <Card className="flex items-center justify-center">
-                  <LoadingState
-                    label={isAr ? 'جاري تحميل المخطط السني FDI...' : 'Loading FDI dental chart...'}
-                  />
+                  <LoadingState label={t('ds.loadingChart')} />
                 </Card>
               </div>
             </div>
@@ -817,38 +772,32 @@ export function DesignSystemPage() {
         </div>
       )}
 
-      {/* Standard Modal Demo */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={isAr ? 'إضافة إجراء علاجي جديد' : 'Add Clinical Procedure'}
-        description={
-          isAr
-            ? 'اضغط مفتاح Escape أو خارج النافذة لإغلاقها بأمان.'
-            : 'Accessible dialog with Escape key dismissal, scroll lock, and sticky header/footer.'
-        }
+        title={t('ds.stdModalTitle')}
+        description={t('ds.stdModalDesc')}
         footer={
           <>
             <Button variant="outline" size="sm" onClick={() => setModalOpen(false)}>
-              {isAr ? 'إغلاق' : 'Close'}
+              {t('common.close')}
             </Button>
             <Button variant="primary" size="sm" onClick={() => setModalOpen(false)}>
-              {isAr ? 'حفظ الإجراء' : 'Save Procedure'}
+              {t('ds.stdModalSave')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <FormField label={isAr ? 'رقم السن (FDI)' : 'FDI Tooth Number'} required>
+          <FormField label={t('ds.stdModalTooth')} required>
             <Input defaultValue="16" />
           </FormField>
-          <FormField label={isAr ? 'السطوح المصابة' : 'Tooth Surfaces'}>
+          <FormField label={t('ds.stdModalSurfaces')}>
             <Input defaultValue="MO" />
           </FormField>
         </div>
       </Modal>
 
-      {/* Audited Reason Modal Demo */}
       <ConfirmReasonModal
         open={reasonModalOpen}
         onClose={() => setReasonModalOpen(false)}
@@ -856,16 +805,11 @@ export function DesignSystemPage() {
           setLastReason(reason);
           setReasonModalOpen(false);
         }}
-        title={isAr ? 'إلغاء فاتورة — سبب إلزامي' : 'Void Invoice — Mandatory Reason'}
-        description={
-          isAr
-            ? 'سيتم تسجيل هذا السبب في سجل المراجعة ولا يمكن التراجع عنه.'
-            : 'This reason is permanently recorded in the clinic audit trail.'
-        }
-        reasonLabel={isAr ? 'سبب الإلغاء' : 'Void Reason'}
-        reasonPlaceholder={isAr ? 'مثال: فاتورة مكررة عن طريق الخطأ...' : 'e.g. Duplicate draft invoice created in error...'}
-        confirmLabel={isAr ? 'تأكيد الإلغاء' : 'Confirm Void'}
-        cancelLabel={isAr ? 'تراجع' : 'Cancel'}
+        title={t('ds.reasonModalTitle')}
+        description={t('ds.reasonModalDesc')}
+        reasonLabel={t('ds.reasonModalLabel')}
+        reasonPlaceholder={t('ds.reasonModalPlaceholder')}
+        confirmLabel={t('ds.reasonModalConfirm')}
       />
     </div>
   );

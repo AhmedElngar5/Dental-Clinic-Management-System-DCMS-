@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { useLanguage } from './i18n';
 import { AdminPage } from './pages/AdminPage';
 import { AppointmentsPage } from './pages/AppointmentsPage';
 import { BillingPage } from './pages/BillingPage';
@@ -16,7 +17,8 @@ import type { RoleName } from './types/api';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
-  if (loading) return <div className="min-h-screen flex items-center justify-center bg-porcelain-50 text-ink-500 text-sm">Loading clinic session...</div>;
+  const { t } = useLanguage();
+  if (loading) return <div className="min-h-screen flex items-center justify-center bg-porcelain-50 text-ink-500 text-sm">{t('app.loadingSession')}</div>;
   return user ? <>{children}</> : <Navigate to="/login" replace />;
 }
 

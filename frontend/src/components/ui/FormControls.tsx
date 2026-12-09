@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import { ChevronDown, Search, X } from 'lucide-react';
+import { useLanguage } from '../../i18n';
 import { cn } from './cn';
 
 const BASE_CONTROL_STYLE =
@@ -211,9 +212,12 @@ export interface SearchInputProps extends Omit<React.InputHTMLAttributes<HTMLInp
 }
 
 export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
-  { value, onClear, clearLabel = 'Clear search', className, ...props },
+  { value, onClear, clearLabel, className, ...props },
   ref
 ) {
+  const { t } = useLanguage();
+  const resolvedClearLabel = clearLabel ?? t('common.clearSearch');
+
   return (
     <div className={cn('relative flex items-center', className)}>
       <Search
@@ -236,7 +240,7 @@ export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
         <button
           type="button"
           onClick={onClear}
-          aria-label={clearLabel}
+          aria-label={resolvedClearLabel}
           className="absolute end-2 inline-flex items-center justify-center w-6 h-6 rounded-md text-ink-400 hover:text-ink-900 hover:bg-porcelain-100 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />

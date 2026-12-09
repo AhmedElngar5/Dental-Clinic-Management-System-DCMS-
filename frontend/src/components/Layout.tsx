@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, type TranslationKey } from '../i18n';
 import type { RoleName } from '../types/api';
 import {
   Alert,
@@ -23,6 +24,7 @@ import {
   FormField,
   IconButton,
   Input,
+  LanguageSwitcher,
   Modal,
   SidebarBrand,
   SidebarNavItem
@@ -30,35 +32,47 @@ import {
 
 interface NavItem {
   to: string;
-  label: string;
+  labelKey: TranslationKey;
   icon: React.ReactNode;
   roles?: RoleName[];
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-  { to: '/appointments', label: 'Appointments', icon: <Calendar className="w-4 h-4" /> },
-  { to: '/patients', label: 'Patients', icon: <Users className="w-4 h-4" /> },
-  { to: '/doctors', label: 'Doctors & Schedules', icon: <Stethoscope className="w-4 h-4" /> },
+  { to: '/', labelKey: 'nav.dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
+  { to: '/appointments', labelKey: 'nav.appointments', icon: <Calendar className="w-4 h-4" /> },
+  { to: '/patients', labelKey: 'nav.patients', icon: <Users className="w-4 h-4" /> },
+  { to: '/doctors', labelKey: 'nav.doctors', icon: <Stethoscope className="w-4 h-4" /> },
   {
     to: '/billing',
-    label: 'Billing & Payments',
+    labelKey: 'nav.billing',
     icon: <CreditCard className="w-4 h-4" />,
     roles: ['Admin', 'Accountant', 'Receptionist']
   },
   {
     to: '/admin',
-    label: 'Clinic Admin',
+    labelKey: 'nav.admin',
     icon: <ShieldCheck className="w-4 h-4" />,
     roles: ['Admin']
   }
 ];
 
+const ROLE_LABEL_KEYS: Record<RoleName, TranslationKey> = {
+  Admin: 'roles.Admin',
+  Receptionist: 'roles.Receptionist',
+  Doctor: 'roles.Doctor',
+  Accountant: 'roles.Accountant'
+};
+
 export function Layout() {
   const { user, logout, hasRole } = useAuth();
+  const { t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showPwModal, setShowPwModal] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
+  const [pwFieldErrors, setPwFieldErrors] = useState<{
+    currentPassword?: string;
+    newPassword?: string;
+  }>({});
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pwSubmitting, setPwSubmitting] = useState(false);
 
@@ -66,22 +80,42 @@ export function Layout() {
     (item) => !item.roles || hasRole(...item.roles)
   );
 
+  const openPasswordModal = () => {
+    setPwMsg(null);
+    setPwFieldErrors({});
+    setShowPwModal(true);
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pwSubmitting) return;
     setPwMsg(null);
+
+    const nextErrors: { currentPassword?: string; newPassword?: string } = {};
+    if (!pwForm.currentPassword.trim()) {
+      nextErrors.currentPassword = t('account.validationCurrentRequired');
+    }
+    if (pwForm.newPassword.length < 8) {
+      nextErrors.newPassword = t('account.validationNewTooShort');
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setPwFieldErrors(nextErrors);
+      return;
+    }
+
+    setPwFieldErrors({});
     setPwSubmitting(true);
     try {
       await apiFetch('/api/auth/change-password', {
         method: 'POST',
         body: JSON.stringify(pwForm)
       });
-      setPwMsg({ type: 'ok', text: 'Password updated successfully.' });
+      setPwMsg({ type: 'ok', text: t('account.passwordUpdated') });
       setPwForm({ currentPassword: '', newPassword: '' });
     } catch (err) {
       setPwMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to change password.'
+        text: err instanceof Error ? err.message : t('account.passwordChangeFailed')
       });
     } finally {
       setPwSubmitting(false);
@@ -91,20 +125,23 @@ export function Layout() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-porcelain-50 text-ink-900">
       {/* Mobile Header Bar */}
-      <header className="no-print lg:hidden sticky top-0 z-30 h-14 bg-cypress-900 text-porcelain-50 px-4 flex items-center justify-between border-b border-cypress-800">
+      <header className="no-print lg:hidden sticky top-0 z-30 h-14 bg-cypress-900 text-porcelain-50 px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-cypress-800">
         <SidebarBrand
           compact
-          title="MediCare DCMS"
-          subtitle={user?.fullName ?? 'Dental Clinic Suite'}
-          className="max-w-[230px]"
+          title={t('app.name')}
+          subtitle={user?.fullName ?? t('app.subtitle')}
+          className="min-w-0 flex-1"
         />
-        <IconButton
-          label="Toggle navigation menu"
-          variant="dark"
-          onClick={() => setMobileMenuOpen((v) => !v)}
-        >
-          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </IconButton>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <LanguageSwitcher variant="compact" />
+          <IconButton
+            label={t('nav.toggleMenu')}
+            variant="dark"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </IconButton>
+        </div>
       </header>
 
       {/* Mobile Backdrop */}
@@ -117,14 +154,14 @@ export function Layout() {
 
       {/* Deep Cypress Navigation Rail */}
       <aside
-        className={`no-print w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-transform max-lg:duration-200 lg:static ${
+        className={`no-print w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-transform max-lg:duration-200 lg:sticky lg:top-0 lg:h-screen ${
           mobileMenuOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full max-lg:rtl:translate-x-full'
         }`}
       >
         <div className="px-4 py-4 border-b border-cypress-800 flex items-center justify-between gap-2">
-          <SidebarBrand title="MediCare DCMS" subtitle="Dental Clinic Suite" />
+          <SidebarBrand title={t('app.name')} subtitle={t('app.subtitle')} />
           <IconButton
-            label="Close navigation menu"
+            label={t('nav.closeMenu')}
             variant="dark"
             size="sm"
             onClick={() => setMobileMenuOpen(false)}
@@ -134,13 +171,13 @@ export function Layout() {
           </IconButton>
         </div>
 
-        <nav aria-label="Clinic navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav aria-label={t('nav.ariaLabel')} className="flex-1 p-3 space-y-1 overflow-y-auto">
           {visibleNav.map((item) => (
             <SidebarNavItem
               key={item.to}
               to={item.to}
               end={item.to === '/'}
-              label={item.label}
+              label={t(item.labelKey)}
               icon={item.icon}
               onClick={() => setMobileMenuOpen(false)}
             />
@@ -149,7 +186,7 @@ export function Layout() {
             <div className="pt-3 mt-3 border-t border-cypress-800/80">
               <SidebarNavItem
                 to="/design-system"
-                label="Design System"
+                label={t('nav.designSystem')}
                 icon={<Palette className="w-4 h-4" />}
                 badge="DEV"
                 onClick={() => setMobileMenuOpen(false)}
@@ -158,37 +195,40 @@ export function Layout() {
           )}
         </nav>
 
-        <div className="p-4 border-t border-cypress-800 bg-cypress-950/40 space-y-2.5">
+        <div className="p-3.5 border-t border-cypress-800 bg-cypress-950/40 space-y-2 shrink-0">
           <div className="text-xs">
             <div className="font-semibold text-white truncate">{user?.fullName}</div>
-            <div className="text-porcelain-300/75 truncate">{user?.email}</div>
-            <div className="flex flex-wrap gap-1 mt-2">
+            <div className="text-porcelain-300/75 truncate">
+              <span dir="ltr" className="inline-block">
+                {user?.email}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1 mt-1.5">
               {user?.roles.map((r) => (
                 <Badge key={r} variant="rail" size="xs">
-                  {r}
+                  {t(ROLE_LABEL_KEYS[r])}
                 </Badge>
               ))}
             </div>
           </div>
 
+          <LanguageSwitcher variant="rail" />
+
           <button
             type="button"
-            onClick={() => {
-              setPwMsg(null);
-              setShowPwModal(true);
-            }}
+            onClick={openPasswordModal}
             className="w-full min-h-9 flex items-center justify-center gap-2 px-3 py-1.5 rounded-[10px] text-xs font-semibold bg-cypress-800 hover:bg-cypress-700 text-porcelain-100 border border-cypress-700/70 transition-colors cursor-pointer"
           >
-            <KeyRound className="w-3.5 h-3.5" />
-            Change Password
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span>{t('account.changePassword')}</span>
           </button>
           <button
             type="button"
             onClick={logout}
             className="w-full min-h-9 flex items-center justify-center gap-2 px-3 py-1.5 rounded-[10px] text-xs font-semibold bg-cypress-800 hover:bg-alert-600 text-porcelain-100 border border-cypress-700/70 hover:border-alert-600 transition-colors cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
+            <LogOut className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
+            <span>{t('account.signOut')}</span>
           </button>
         </div>
       </aside>
@@ -202,8 +242,8 @@ export function Layout() {
       <Modal
         open={showPwModal}
         onClose={() => setShowPwModal(false)}
-        title="Change Account Password"
-        description="Use at least 8 characters with uppercase, lowercase, digit, and symbol."
+        title={t('account.changePasswordTitle')}
+        description={t('account.changePasswordDesc')}
         size="sm"
         footer={
           <>
@@ -213,7 +253,7 @@ export function Layout() {
               onClick={() => setShowPwModal(false)}
               disabled={pwSubmitting}
             >
-              Close
+              {t('common.close')}
             </Button>
             <Button
               type="submit"
@@ -222,38 +262,63 @@ export function Layout() {
               size="sm"
               loading={pwSubmitting}
             >
-              Update Password
+              {t('account.updatePassword')}
             </Button>
           </>
         }
       >
-        <form id="dcms-change-password-form" onSubmit={handleChangePassword} className="space-y-3.5">
+        <form
+          id="dcms-change-password-form"
+          noValidate
+          onSubmit={handleChangePassword}
+          className="space-y-3.5"
+        >
           {pwMsg && (
             <Alert variant={pwMsg.type === 'ok' ? 'success' : 'danger'}>
               {pwMsg.text}
             </Alert>
           )}
-          <FormField label="Current Password" htmlFor="dcms-current-pw" required>
+          <FormField
+            label={t('account.currentPassword')}
+            htmlFor="dcms-current-pw"
+            required
+            error={pwFieldErrors.currentPassword}
+          >
             <Input
               id="dcms-current-pw"
               type="password"
-              required
               autoComplete="current-password"
-              placeholder="Enter current password"
+              placeholder={t('account.currentPasswordPlaceholder')}
+              hasError={Boolean(pwFieldErrors.currentPassword)}
               value={pwForm.currentPassword}
-              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+              onChange={(e) => {
+                setPwForm({ ...pwForm, currentPassword: e.target.value });
+                if (pwFieldErrors.currentPassword) {
+                  setPwFieldErrors((prev) => ({ ...prev, currentPassword: undefined }));
+                }
+              }}
             />
           </FormField>
-          <FormField label="New Password" htmlFor="dcms-new-pw" required>
+          <FormField
+            label={t('account.newPassword')}
+            htmlFor="dcms-new-pw"
+            required
+            hint={t('account.newPasswordHint')}
+            error={pwFieldErrors.newPassword}
+          >
             <Input
               id="dcms-new-pw"
               type="password"
-              required
-              minLength={8}
               autoComplete="new-password"
-              placeholder="8+ chars, upper/lower/digit/symbol"
+              placeholder={t('account.newPasswordPlaceholder')}
+              hasError={Boolean(pwFieldErrors.newPassword)}
               value={pwForm.newPassword}
-              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+              onChange={(e) => {
+                setPwForm({ ...pwForm, newPassword: e.target.value });
+                if (pwFieldErrors.newPassword) {
+                  setPwFieldErrors((prev) => ({ ...prev, newPassword: undefined }));
+                }
+              }}
             />
           </FormField>
         </form>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useLanguage } from '../../i18n';
 import { Button } from './Button';
 import { cn } from './cn';
 
@@ -153,18 +154,19 @@ export function TableCell({
 
 export function TableEmptyRow({
   colSpan,
-  message = 'No records match the current view.',
+  message,
   action
 }: {
   colSpan: number;
   message?: string;
   action?: React.ReactNode;
 }) {
+  const { t } = useLanguage();
   return (
     <tr>
       <td colSpan={colSpan} className="px-4 py-10 text-center text-sm text-ink-500">
         <div className="space-y-2.5">
-          <p>{message}</p>
+          <p>{message ?? t('common.noRecords')}</p>
           {action && <div className="flex justify-center">{action}</div>}
         </div>
       </td>
@@ -210,14 +212,27 @@ export function PaginationBar({
   totalCount,
   pageSize,
   onPageChange,
-  previousLabel = 'Previous',
-  nextLabel = 'Next',
+  previousLabel,
+  nextLabel,
   summaryText,
   className
 }: PaginationBarProps) {
+  const { t, formatNumber } = useLanguage();
   const safeTotalPages = Math.max(1, totalPages);
   const start = totalCount === 0 ? 0 : (pageNumber - 1) * pageSize + 1;
   const end = Math.min(totalCount, pageNumber * pageSize);
+
+  const resolvedSummary =
+    summaryText ??
+    (totalCount === 0
+      ? t('common.paginationEmpty')
+      : t('common.paginationSummary', {
+          start: formatNumber(start),
+          end: formatNumber(end),
+          total: formatNumber(totalCount),
+          page: formatNumber(pageNumber),
+          totalPages: formatNumber(safeTotalPages)
+        }));
 
   return (
     <div
@@ -226,12 +241,7 @@ export function PaginationBar({
         className
       )}
     >
-      <div className="dcms-tabular">
-        {summaryText ??
-          (totalCount === 0
-            ? 'Showing 0 records'
-            : `Showing ${start}–${end} of ${totalCount} records · Page ${pageNumber} of ${safeTotalPages}`)}
-      </div>
+      <div className="dcms-tabular">{resolvedSummary}</div>
       <div className="flex items-center gap-2">
         <Button
           variant="outline"
@@ -240,7 +250,7 @@ export function PaginationBar({
           onClick={() => onPageChange(pageNumber - 1)}
           leftIcon={<ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />}
         >
-          {previousLabel}
+          {previousLabel ?? t('common.previous')}
         </Button>
         <Button
           variant="outline"
@@ -249,7 +259,7 @@ export function PaginationBar({
           onClick={() => onPageChange(pageNumber + 1)}
           rightIcon={<ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />}
         >
-          {nextLabel}
+          {nextLabel ?? t('common.next')}
         </Button>
       </div>
     </div>

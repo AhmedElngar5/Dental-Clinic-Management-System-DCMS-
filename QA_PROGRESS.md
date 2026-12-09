@@ -5,10 +5,11 @@
 - **Verdict:** **READY** (all builds, automated tests, security checks, database validation, and real-Chrome browser regression checks passing with 0 failures)
 - **Backend Build (.NET 10):** Passing (0 warnings, 0 errors)
 - **Frontend Production Build (React 19 + TypeScript + Vite 6):** Passing (`tsc -b && vite build`, verified no hardcoded demo credentials in production JS bundle)
-- **Automated xUnit Suite:** **34 / 34 Passed** (18 unit + 16 SQL Server integration tests)
+- **Automated xUnit Suite:** **37 / 37 Passed** (18 unit + 19 SQL Server integration tests, including 3 localization tests)
 - **Total Defects Discovered & Resolved:** **32 / 32 `FIXED AND VERIFIED`** (0 remaining)
-- **Reports & Docs:** [UI_UX_AUDIT_REPORT.md](UI_UX_AUDIT_REPORT.md), [BUG_FIX_REPORT.md](BUG_FIX_REPORT.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)
+- **Reports & Docs:** [UI_UX_AUDIT_REPORT.md](UI_UX_AUDIT_REPORT.md), [BUG_FIX_REPORT.md](BUG_FIX_REPORT.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md), [LOCALIZATION_AUDIT.md](LOCALIZATION_AUDIT.md)
 - **Design System (Milestone 2):** **COMPLETED & VERIFIED** ("Ceramic & Deep Cypress" clinical visual foundation, reusable UI library under `frontend/src/components/ui/`, controlled `Layout.tsx` shell, bilingual EN/AR `/design-system` showcase, `DESIGN_SYSTEM.md`)
+- **Bilingual Localization (Milestone 3):** **COMPLETED & VERIFIED** (ASP.NET Core `IStringLocalizer<SharedResource>` + `.resx` satellite assemblies + `RequestLocalizationMiddleware` + `.AspNetCore.Culture` cookie + React `LanguageProvider` + `Intl` formatters + localized global shell & all shared UI components + `LOCALIZATION_AUDIT.md`)
 - **Database (`(localdb)\MSSQLLocalDB` — `DentalClinicDb`):** Connected, 32 tables, 54 FKs, 26 CHECK constraints, 52 FDI teeth, PBKDF2-hashed Identity passwords, persistence verified directly via `sqlcmd`
 
 ## Completed Tasks
@@ -76,8 +77,30 @@
   - Chrome Playwright visual & interactive verification (`verify-design-system.mjs`): **18 / 18 PASSED** (EN LTR & AR RTL desktop `1366×768` + small mobile `360×800`, interactive buttons/forms/search/alerts/table pagination/loading/empty/modals/Escape key/validation, crimson error border check, RTL right-rail check, 0px horizontal overflow across all 7 existing routes on desktop & mobile, 0 console errors, 0 uncaught page errors, 0 failed API calls).
   - Screenshots visually inspected via image review (`ds-en-foundations`, `ds-en-controls`, `ds-en-data`, `ds-en-modal`, `ds-ar-rtl-desktop`, `ds-ar-rtl-data`, `ds-ar-mobile-360`, `ds-en-mobile-drawer-360`, `regression-dashboard-desktop`).
 
+## Milestone 3 — Complete Bilingual Localization Foundation (`EN` LTR + `AR` RTL)
+- **Status:** **COMPLETED & VERIFIED** (stopped cleanly at end of Milestone 3; individual role pages intentionally NOT redesigned yet)
+- **Backend ASP.NET Core Localization:**
+  - Centralized `.resx` resources: `src/DentalClinic.API/SharedResource.cs`, `Resources/SharedResource.resx` (EN), `Resources/SharedResource.ar.resx` (AR -> `ar/DentalClinic.API.resources.dll`).
+  - `src/DentalClinic.API/Controllers/LocalizationController.cs`: `GET /api/localization/culture` & `POST /api/localization/culture` (validates culture and writes official `.AspNetCore.Culture` cookie).
+  - `src/DentalClinic.API/Extensions/ServiceExtensions.cs` & `Program.cs`: `AddLocalization`, `RequestLocalizationOptions` (`en`, `en-US`, `ar`, `ar-EG`, `ApplyCurrentCultureToResponseHeaders`, QueryString/Cookie/AcceptLanguage providers), `AddDataAnnotationsLocalization`, localized `InvalidModelStateResponseFactory`, and `app.UseRequestLocalization()` placed before `app.UseExceptionHandler()`.
+  - `src/DentalClinic.API/Middleware/GlobalExceptionHandler.cs`: localizes `ProblemDetails` titles/details, ASP.NET Core Identity error codes (`PasswordMismatch`, etc.), and domain/validation messages via `IStringLocalizer<SharedResource>`, complementing FluentValidation's built-in Arabic validators.
+- **Frontend Centralized i18n & Shared UI Localization:**
+  - `frontend/index.html`: synchronous anti-flash RTL/LTR bootstrap reading `dcms_lang` / `.AspNetCore.Culture` before React mount.
+  - `frontend/src/i18n/`: `translations.ts` (type-safe EN/AR dictionary with compile-time key parity), `formatters.ts` (culture-aware `Intl` date/time/number/currency/percent/file-size), `LanguageContext.tsx` (`LanguageProvider` syncing `localStorage`, `<html dir/lang>`, `document.title`, and backend cookie), `index.ts`.
+  - `frontend/src/api/client.ts`: attaches `Accept-Language: ar-EG,ar;q=0.9` / `en-US,en;q=0.9` on all API calls.
+  - Localized `main.tsx`, `App.tsx`, `ErrorBoundary.tsx`, `Layout.tsx` (desktop & mobile `LanguageSwitcher`, translated nav, role display badges, Change Password modal with localized client + server errors), ALL shared components under `frontend/src/components/ui/*` (`0` physical directional classes across all 10 shared files), and `DesignSystemPage.tsx`.
+- **RTL/LTR Polish Caught & Fixed During Chrome Visual Review:**
+  1. `Layout.tsx`: fixed RTL alignment of `user?.email` via inner `<span dir="ltr">` and made desktop rail `lg:sticky lg:top-0 lg:h-screen` so Sign Out stays visible on `1366×768`.
+  2. `DesignSystemPage.tsx`: fixed RTL alignment on layout pixel metric cards using inner `<span dir="ltr">`.
+- **Milestone 3 Verification Results:**
+  - `dotnet build DentalClinic.slnx`: **0 warnings, 0 errors** (`ar/DentalClinic.API.resources.dll` verified).
+  - `dotnet test DentalClinic.slnx`: **37 / 37 PASSED** (including 3 new tests in `tests/DentalClinic.Tests/Integration/LocalizationIntegrationTests.cs`).
+  - `npm run build` (`tsc -b && vite build`): **PASSED** (0 errors; `HardcodedPasswordInProdBundle=False`).
+  - Chrome Playwright localization audit (`verify-localization-m3.mjs`): **16 / 16 PASSED** (switching EN/AR on desktop & mobile, `.AspNetCore.Culture` cookie + reload persistence, Arabic/English live API Identity errors, `Intl` formatting, shared UI components, right-docked desktop/mobile RTL drawers, `0px` overflow across all 8 routes in EN & AR on `1366×768` & `360×800`).
+  - Documentation created: `LOCALIZATION_AUDIT.md`.
+
 ## Last Completed Action
-- Completed **Milestone 2**: Implemented the complete reusable **"Ceramic & Deep Cypress"** clinical design system, controlled global shell foundation, interactive EN/AR `/design-system` verification page, and `DESIGN_SYSTEM.md`; verified visually in Chrome (**18 / 18 passed**) and rebuilt cleanly with zero regressions.
+- Completed **Milestone 3**: Implemented complete bilingual ASP.NET Core + React localization foundation, RTL/LTR shell and shared component localization, culture-aware formatting, automated xUnit localization integration tests (**37 / 37 passed**), real-Chrome bilingual verification (**16 / 16 passed**), and created `LOCALIZATION_AUDIT.md`.
 
 ## Exact Next Action
-- Stopped cleanly at the end of Milestone 2 as instructed. Awaiting user confirmation to begin Milestone 3 (adopting the design system across user-role pages).
+- Stopped cleanly at the end of Milestone 3 as instructed. Ready for Milestone 4 (redesigning & localizing individual role pages) when requested.

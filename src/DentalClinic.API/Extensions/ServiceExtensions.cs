@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
+using DentalClinic.API.Controllers;
 using DentalClinic.API.Middleware;
 using DentalClinic.API.Services;
 using DentalClinic.Application.Interfaces;
@@ -9,8 +11,11 @@ using DentalClinic.Infrastructure.Identity;
 using DentalClinic.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Localization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Localization;
 using Microsoft.IdentityModel.Tokens;
 
 namespace DentalClinic.API.Extensions;
@@ -122,7 +127,65 @@ public static class ServiceExtensions
                     }));
         });
 
-        services.AddControllers();
+        services.AddLocalization(options => options.ResourcesPath = "Resources");
+
+        var supportedCultures = LocalizationController.SupportedCultures
+            .Select(c => new CultureInfo(c))
+            .ToList();
+
+        services.Configure<RequestLocalizationOptions>(options =>
+        {
+            options.DefaultRequestCulture = new RequestCulture("en-US");
+            options.SupportedCultures = supportedCultures;
+            options.SupportedUICultures = supportedCultures;
+            options.ApplyCurrentCultureToResponseHeaders = true;
+            options.RequestCultureProviders =
+            [
+                new QueryStringRequestCultureProvider(),
+                new CookieRequestCultureProvider(),
+                new AcceptLanguageHeaderRequestCultureProvider()
+            ];
+        });
+
+        services.AddControllers()
+            .AddDataAnnotationsLocalization(options =>
+            {
+                options.DataAnnotationLocalizerProvider = (_, factory) =>
+                    factory.Create(typeof(SharedResource));
+            });
+
+        services.Configure<ApiBehaviorOptions>(options =>
+        {
+            options.InvalidModelStateResponseFactory = context =>
+            {
+                var localizer = context.HttpContext.RequestServices
+                    .GetRequiredService<IStringLocalizer<SharedResource>>();
+
+                var errors = context.ModelState
+                    .Where(kvp => kvp.Value?.Errors.Count > 0)
+                    .ToDictionary(
+                        kvp => kvp.Key,
+                        kvp => kvp.Value!.Errors
+                            .Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage)
+                                ? localizer["Error.Detail.ValidationFailed"].Value
+                                : e.ErrorMessage)
+                            .ToArray());
+
+                var problem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Title = localizer["Error.Title.ValidationFailed"].Value,
+                    Detail = localizer["Error.Detail.ValidationFailed"].Value,
+                    Instance = context.HttpContext.Request.Path,
+                    Type = "https://httpstatuses.io/400"
+                };
+                problem.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+                problem.Extensions["errors"] = errors;
+
+                return new BadRequestObjectResult(problem);
+            };
+        });
+
         services.AddOpenApi();
 
         return services;

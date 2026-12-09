@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { X } from 'lucide-react';
+import { useLanguage } from '../../i18n';
 import { Button, IconButton } from './Button';
 import { FormField, Textarea } from './FormControls';
 import { cn } from './cn';
@@ -32,12 +33,14 @@ export function Modal({
   description,
   size = 'md',
   closeOnBackdrop = true,
-  closeLabel = 'Close dialog',
+  closeLabel,
   footer,
   children
 }: ModalProps) {
+  const { t } = useLanguage();
   const titleId = useId();
   const descriptionId = useId();
+  const resolvedCloseLabel = closeLabel ?? t('common.closeDialog');
 
   useEffect(() => {
     if (!open) return;
@@ -91,7 +94,7 @@ export function Modal({
               </p>
             )}
           </div>
-          <IconButton label={closeLabel} variant="ghost" size="sm" onClick={onClose}>
+          <IconButton label={resolvedCloseLabel} variant="ghost" size="sm" onClick={onClose}>
             <X className="w-4 h-4" />
           </IconButton>
         </div>
@@ -133,14 +136,15 @@ export function ConfirmReasonModal({
   onConfirm,
   title,
   description,
-  reasonLabel = 'Reason (recorded in audit trail)',
-  reasonPlaceholder = 'Enter a clear clinical or administrative reason...',
-  confirmLabel = 'Confirm Action',
-  cancelLabel = 'Cancel',
+  reasonLabel,
+  reasonPlaceholder,
+  confirmLabel,
+  cancelLabel,
   confirmVariant = 'danger',
   submitting = false,
   minReasonLength = 3
 }: ConfirmReasonModalProps) {
+  const { t } = useLanguage();
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -155,7 +159,7 @@ export function ConfirmReasonModal({
     e.preventDefault();
     const trimmed = reason.trim();
     if (trimmed.length < minReasonLength) {
-      setError(`Please provide at least ${minReasonLength} characters.`);
+      setError(t('confirmReason.minLengthError', { min: minReasonLength }));
       return;
     }
     setError(null);
@@ -172,7 +176,7 @@ export function ConfirmReasonModal({
       footer={
         <>
           <Button variant="outline" size="sm" onClick={onClose} disabled={submitting}>
-            {cancelLabel}
+            {cancelLabel ?? t('common.cancel')}
           </Button>
           <Button
             type="submit"
@@ -181,20 +185,20 @@ export function ConfirmReasonModal({
             size="sm"
             loading={submitting}
           >
-            {confirmLabel}
+            {confirmLabel ?? t('confirmReason.defaultConfirm')}
           </Button>
         </>
       }
     >
       <form id="dcms-confirm-reason-form" onSubmit={handleSubmit}>
-        <FormField label={reasonLabel} required error={error}>
+        <FormField label={reasonLabel ?? t('confirmReason.defaultLabel')} required error={error}>
           <Textarea
             value={reason}
             onChange={(e) => {
               setReason(e.target.value);
               if (error) setError(null);
             }}
-            placeholder={reasonPlaceholder}
+            placeholder={reasonPlaceholder ?? t('confirmReason.defaultPlaceholder')}
             hasError={Boolean(error)}
             rows={3}
             autoFocus

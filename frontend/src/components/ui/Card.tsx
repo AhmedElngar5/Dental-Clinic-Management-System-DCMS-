@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
+import { useLanguage } from '../../i18n';
 import { cn } from './cn';
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -175,12 +176,13 @@ export function EmptyState({
 }
 
 export function LoadingState({
-  label = 'Loading clinical records...',
+  label,
   className
 }: {
   label?: string;
   className?: string;
 }) {
+  const { t } = useLanguage();
   return (
     <div
       role="status"
@@ -191,7 +193,7 @@ export function LoadingState({
       )}
     >
       <Loader2 className="w-4 h-4 animate-spin text-clinical-600 shrink-0" aria-hidden="true" />
-      <span>{label}</span>
+      <span>{label ?? t('common.loading')}</span>
     </div>
   );
 }

@@ -60,6 +60,7 @@ export type { ModalProps, ModalSize, ConfirmReasonModalProps } from './Modal';
 export {
   DentalMarkIcon,
   SidebarBrand,
+  LanguageSwitcher,
   SidebarNavItem,
   TopContextBar,
   Breadcrumb,
@@ -67,6 +68,7 @@ export {
 } from './Navigation';
 export type {
   SidebarBrandProps,
+  LanguageSwitcherProps,
   SidebarNavItemProps,
   TopContextBarProps,
   BreadcrumbItem,

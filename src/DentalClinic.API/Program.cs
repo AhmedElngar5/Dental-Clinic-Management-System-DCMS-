@@ -20,6 +20,7 @@ builder.Services.AddApiServices(builder.Configuration);
 var app = builder.Build();
 
 app.UseSerilogRequestLogging();
+app.UseRequestLocalization();
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())
