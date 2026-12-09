@@ -102,6 +102,14 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
         }
     }
 
+    public async Task AcquireNamedLockAsync(string resourceName, CancellationToken ct = default)
+    {
+        if (!Database.IsSqlServer())
+            return;
+
+        await AcquireAppLockAsync(resourceName, ct);
+    }
+
     private async Task AcquireAppLockAsync(string resourceName, CancellationToken ct)
     {
         var resultParam = new Microsoft.Data.SqlClient.SqlParameter

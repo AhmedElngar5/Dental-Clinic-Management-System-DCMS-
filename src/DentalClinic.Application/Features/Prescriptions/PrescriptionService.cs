@@ -50,6 +50,7 @@ public sealed class CreatePrescriptionValidator : AbstractValidator<CreatePrescr
     public CreatePrescriptionValidator()
     {
         RuleFor(x => x.PatientId).GreaterThan(0);
+        RuleFor(x => x.Notes).MaximumLength(500);
         RuleFor(x => x.Items).NotEmpty().WithMessage("At least one medication item is required.");
         RuleForEach(x => x.Items).ChildRules(i =>
         {
@@ -57,6 +58,8 @@ public sealed class CreatePrescriptionValidator : AbstractValidator<CreatePrescr
             i.RuleFor(m => m.Dosage).NotEmpty().MaximumLength(80);
             i.RuleFor(m => m.Frequency).NotEmpty().MaximumLength(100);
             i.RuleFor(m => m.DurationDays).GreaterThan(0).LessThanOrEqualTo(365);
+            i.RuleFor(m => m.Quantity).MaximumLength(40);
+            i.RuleFor(m => m.Instructions).MaximumLength(300);
         });
     }
 }
@@ -153,9 +156,15 @@ public class PrescriptionService : IPrescriptionService
             !await _db.MedicalRecords.AnyAsync(m => m.Id == request.MedicalRecordId.Value && m.PatientId == request.PatientId, ct))
             throw new NotFoundException(nameof(MedicalRecord), request.MedicalRecordId.Value);
 
-        if (request.AppointmentId.HasValue &&
-            !await _db.Appointments.AnyAsync(a => a.Id == request.AppointmentId.Value && a.PatientId == request.PatientId, ct))
-            throw new NotFoundException(nameof(Appointment), request.AppointmentId.Value);
+        if (request.AppointmentId.HasValue)
+        {
+            var appt = await _db.Appointments.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == request.AppointmentId.Value && a.PatientId == request.PatientId, ct)
+                ?? throw new NotFoundException(nameof(Appointment), request.AppointmentId.Value);
+
+            if (appt.DoctorId != doctorId)
+                throw new ForbiddenException("Cannot link a prescription to another doctor's appointment.");
+        }
 
         var now = _dateTime.UtcNow;
         var nextNum = (await _db.Prescriptions.MaxAsync(p => (int?)p.Id, ct) ?? 0) + 1;

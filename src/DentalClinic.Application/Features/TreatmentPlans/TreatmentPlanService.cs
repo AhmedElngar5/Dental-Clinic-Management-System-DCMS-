@@ -119,8 +119,12 @@ public class ProcedureService : IProcedureService
 
     private static void ValidateProcedure(UpsertProcedureRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.Name))
-            throw new ValidationAppException("procedure", "Code and Name are required.");
+        if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Trim().Length > 30)
+            throw new ValidationAppException("code", "Procedure code is required and cannot exceed 30 characters.");
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 150)
+            throw new ValidationAppException("name", "Procedure name is required and cannot exceed 150 characters.");
+        if (!Enum.IsDefined(request.Category))
+            throw new ValidationAppException("category", "Invalid procedure category.");
         if (request.DefaultDurationMinutes <= 0)
             throw new ValidationAppException("defaultDurationMinutes", "Duration must be positive.");
         if (request.DefaultPrice < 0m)
@@ -336,6 +340,9 @@ public class TreatmentPlanService : ITreatmentPlanService
             .FirstOrDefaultAsync(tp => tp.Id == id, ct)
             ?? throw new NotFoundException(nameof(TreatmentPlan), id);
 
+        if (plan.DoctorId != doctorId)
+            throw new ForbiddenException("Only the authoring doctor may modify this treatment plan.");
+
         if (request.RowVersion is { Length: > 0 } && !plan.RowVersion.SequenceEqual(request.RowVersion))
             throw new ConflictException("Treatment plan was modified concurrently. Refresh and retry.");
 
@@ -346,7 +353,17 @@ public class TreatmentPlanService : ITreatmentPlanService
         plan.ClinicalNotes = request.ClinicalNotes?.Trim();
         if (request.Status == TreatmentPlanStatus.Cancelled)
         {
+            var planItemIds = plan.Items.Select(i => i.Id).ToList();
+            var hasActiveBilledItems = planItemIds.Count > 0 && await _db.InvoiceItems.AsNoTracking()
+                .AnyAsync(ii => ii.TreatmentItemId != null && !ii.IsVoided && planItemIds.Contains(ii.TreatmentItemId.Value), ct);
+            if (hasActiveBilledItems)
+                throw new ConflictException("Cannot cancel a treatment plan that has items on an active invoice. Void the invoice first.");
+
             plan.Status = TreatmentPlanStatus.Cancelled;
+            foreach (var item in plan.Items.Where(i => i.Status != TreatmentItemStatus.Completed))
+            {
+                item.Status = TreatmentItemStatus.Cancelled;
+            }
         }
         else if (plan.Status != TreatmentPlanStatus.Completed)
         {
@@ -370,7 +387,12 @@ public class TreatmentPlanService : ITreatmentPlanService
         UpdateTreatmentItemStatusRequest request,
         CancellationToken ct = default)
     {
-        _ = _currentUser.DoctorId
+        if (!Enum.IsDefined(request.Status))
+            throw new ValidationAppException("status", "Invalid treatment item status.");
+        if (request.Notes is { Length: > 500 })
+            throw new ValidationAppException("notes", "Item notes cannot exceed 500 characters.");
+
+        var doctorId = _currentUser.DoctorId
             ?? throw new ForbiddenException("Only authenticated Doctors may update procedure progress.");
 
         var plan = await _db.TreatmentPlans
@@ -381,8 +403,19 @@ public class TreatmentPlanService : ITreatmentPlanService
         var item = plan.Items.FirstOrDefault(i => i.Id == itemId)
             ?? throw new NotFoundException(nameof(TreatmentItem), itemId);
 
+        if (plan.DoctorId != doctorId && item.AssignedDoctorId != doctorId)
+            throw new ForbiddenException("Only the authoring or assigned doctor may update this treatment procedure.");
+
         if (plan.Status == TreatmentPlanStatus.Cancelled)
             throw new ConflictException("Cannot update procedures on a cancelled treatment plan.");
+
+        if (request.Status == TreatmentItemStatus.Cancelled)
+        {
+            var isBilled = await _db.InvoiceItems.AsNoTracking()
+                .AnyAsync(ii => ii.TreatmentItemId == itemId && !ii.IsVoided, ct);
+            if (isBilled)
+                throw new ConflictException("Cannot cancel a treatment item that is billed on an active invoice. Void the invoice first.");
+        }
 
         var now = _dateTime.UtcNow;
         item.Status = request.Status;

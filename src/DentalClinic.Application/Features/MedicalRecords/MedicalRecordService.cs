@@ -78,11 +78,14 @@ public sealed class CreateMedicalRecordValidator : AbstractValidator<CreateMedic
     {
         RuleFor(x => x.PatientId).GreaterThan(0);
         RuleFor(x => x.ChiefComplaint).NotEmpty().MaximumLength(500);
+        RuleFor(x => x.MedicalHistoryUpdate).MaximumLength(1000);
         RuleFor(x => x.ExaminationFindings).NotEmpty().MaximumLength(2000);
         RuleFor(x => x.ClinicalNotes).MaximumLength(4000);
         RuleForEach(x => x.Diagnoses).ChildRules(d =>
         {
             d.RuleFor(i => i.Description).NotEmpty().MaximumLength(500);
+            d.RuleFor(i => i.Code).MaximumLength(30);
+            d.RuleFor(i => i.Surfaces).MaximumLength(10);
             d.RuleFor(i => i.Severity).IsInEnum();
         });
     }
@@ -302,8 +305,8 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<MedicalRecordAddendumDto> AddAddendumAsync(int id, CreateAddendumRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.AddendumNote))
-            throw new ValidationAppException("addendumNote", "Addendum text cannot be empty.");
+        if (string.IsNullOrWhiteSpace(request.AddendumNote) || request.AddendumNote.Trim().Length > 2000)
+            throw new ValidationAppException("addendumNote", "Addendum text is required and cannot exceed 2000 characters.");
 
         var doctorId = RequireDoctorId();
         var record = await _db.MedicalRecords.FirstOrDefaultAsync(m => m.Id == id, ct)

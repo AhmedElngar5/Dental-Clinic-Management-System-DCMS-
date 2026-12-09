@@ -33,8 +33,24 @@ if (app.Environment.IsDevelopment())
 
 if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Server:EnableHttpsRedirection", true))
 {
+    if (!app.Environment.IsDevelopment())
+    {
+        app.UseHsts();
+    }
     app.UseHttpsRedirection();
 }
+
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+        context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
+        context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+        return Task.CompletedTask;
+    });
+    await next();
+});
 
 var wwwrootPath = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
 var hasSpaIndex = Directory.Exists(wwwrootPath) && File.Exists(Path.Combine(wwwrootPath, "index.html"));

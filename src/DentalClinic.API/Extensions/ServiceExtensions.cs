@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using DentalClinic.API.Middleware;
@@ -5,9 +6,11 @@ using DentalClinic.API.Services;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Infrastructure.Identity;
+using DentalClinic.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 namespace DentalClinic.API.Extensions;
@@ -52,6 +55,30 @@ public static class ServiceExtensions
                 ValidAudience = jwtSection["Audience"],
                 IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
                 ClockSkew = TimeSpan.FromSeconds(30)
+            };
+            options.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    var rawUserId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                                    ?? context.Principal?.FindFirstValue("sub");
+                    if (!int.TryParse(rawUserId, out var userId))
+                    {
+                        context.Fail("Invalid user identifier claim.");
+                        return;
+                    }
+
+                    var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+                    var isActive = await db.Users.AsNoTracking()
+                        .Where(u => u.Id == userId)
+                        .Select(u => (bool?)u.IsActive)
+                        .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                    if (isActive != true)
+                    {
+                        context.Fail("User account is deactivated or no longer exists.");
+                    }
+                }
             };
         });
 

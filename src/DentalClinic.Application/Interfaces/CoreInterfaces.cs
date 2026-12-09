@@ -40,6 +40,7 @@ public interface IApplicationDbContext
         Func<CancellationToken, Task<TResult>> operation,
         CancellationToken ct = default);
     Task AcquireBookingLockAsync(int doctorId, int? operatoryId, CancellationToken ct = default);
+    Task AcquireNamedLockAsync(string resourceName, CancellationToken ct = default);
 }
 
 public interface ICurrentUserService

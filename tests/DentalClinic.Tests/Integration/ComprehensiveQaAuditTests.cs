@@ -6,6 +6,7 @@ using DentalClinic.Application.Features.Admin;
 using DentalClinic.Application.Features.Appointments;
 using DentalClinic.Application.Features.Auth;
 using DentalClinic.Application.Features.Billing;
+using DentalClinic.Application.Features.DentalChart;
 using DentalClinic.Application.Features.Doctors;
 using DentalClinic.Application.Features.MedicalRecords;
 using DentalClinic.Application.Features.Patients;
@@ -84,9 +85,15 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
         var loginNewPw = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequest("qa.staff@dentalclinic.local", "NewStaff@2026!"));
         Assert.Equal(HttpStatusCode.OK, loginNewPw.StatusCode);
 
-        // Deactivate user -> login blocked
+        // Deactivate user -> existing JWT AND login immediately blocked (401)
         var deactivateResp = await admin.PatchAsJsonAsync($"/api/users/{qaUser.Id}/status", new SetUserActiveRequest(false));
         Assert.Equal(HttpStatusCode.NoContent, deactivateResp.StatusCode);
+
+        var activeJwtAfterDeactivate = await qaClient.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, activeJwtAfterDeactivate.StatusCode);
+
+        var activeJwtPatientsAfterDeactivate = await qaClient.GetAsync("/api/patients");
+        Assert.Equal(HttpStatusCode.Unauthorized, activeJwtPatientsAfterDeactivate.StatusCode);
 
         var deactivatedLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequest("qa.staff@dentalclinic.local", "NewStaff@2026!"));
         Assert.Equal(HttpStatusCode.Unauthorized, deactivatedLogin.StatusCode);
@@ -457,6 +464,112 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
             var db = scope.ServiceProvider.GetRequiredService<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>();
             await db.Database.EnsureDeletedAsync();
         }
+    }
+
+    [Fact]
+    public async Task SecurityAndIntegrity_AlertSideChannel_CrossDoctorPlans_Validation_And_SecurityHeaders()
+    {
+        var admin = await _factory.CreateAuthenticatedClientAsync("admin@dentalclinic.local");
+        var docSalma = await _factory.CreateAuthenticatedClientAsync("dr.salma@dentalclinic.local");
+        var docOmar = await _factory.CreateAuthenticatedClientAsync("dr.omar@dentalclinic.local");
+        var acct = await _factory.CreateAuthenticatedClientAsync("accountant@dentalclinic.local");
+
+        // 1. Security headers present on responses
+        var healthResp = await _factory.CreateClient().GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
+        Assert.Equal("nosniff", healthResp.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("DENY", healthResp.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal("strict-origin-when-cross-origin", healthResp.Headers.GetValues("Referrer-Policy").Single());
+
+        // 2. Accountant hasAlerts=true side-channel blocked (returns full patient list, masked flags)
+        var acctAll = (await acct.GetFromJsonAsync<PagedResult<PatientSummaryDto>>("/api/patients?pageSize=50"))!;
+        var acctAlerts = (await acct.GetFromJsonAsync<PagedResult<PatientSummaryDto>>("/api/patients?pageSize=50&hasAlerts=true"))!;
+        Assert.Equal(acctAll.TotalCount, acctAlerts.TotalCount);
+        Assert.All(acctAlerts.Items, p => Assert.False(p.HasMedicalAlerts));
+
+        var docAlerts = (await docSalma.GetFromJsonAsync<PagedResult<PatientSummaryDto>>("/api/patients?pageSize=50&hasAlerts=true"))!;
+        Assert.True(docAlerts.TotalCount < acctAll.TotalCount);
+        Assert.All(docAlerts.Items, p => Assert.True(p.HasMedicalAlerts));
+
+        // 3. Cross-doctor Treatment Plan & Item ownership isolation + invalid enum + billed cancellation guard
+        var procs = (await docSalma.GetFromJsonAsync<List<ProcedureDto>>("/api/procedures"))!;
+        var evalProc = procs.First(p => !p.RequiresTooth);
+
+        var planResp = await docSalma.PostAsJsonAsync("/api/treatment-plans", new CreateTreatmentPlanRequest(
+            1, "Salma Owned Plan", null, TreatmentPlanStatus.Approved,
+            [new TreatmentItemInput(evalProc.Id, null, null, null, null, 0m, 1, null)]));
+        Assert.Equal(HttpStatusCode.Created, planResp.StatusCode);
+        var plan = (await planResp.Content.ReadFromJsonAsync<TreatmentPlanDto>())!;
+        var itemId = plan.Items[0].Id;
+
+        // Dr. Omar cannot update or cancel Dr. Salma's plan or item
+        var omarUpdatePlan = await docOmar.PutAsJsonAsync($"/api/treatment-plans/{plan.Id}",
+            new UpdateTreatmentPlanRequest("Hijacked Plan", null, TreatmentPlanStatus.Cancelled, null, plan.RowVersion));
+        Assert.Equal(HttpStatusCode.Forbidden, omarUpdatePlan.StatusCode);
+
+        var omarUpdateItem = await docOmar.PatchAsJsonAsync($"/api/treatment-plans/{plan.Id}/items/{itemId}/status",
+            new UpdateTreatmentItemStatusRequest(TreatmentItemStatus.Completed, null));
+        Assert.Equal(HttpStatusCode.Forbidden, omarUpdateItem.StatusCode);
+
+        // Invalid enum value rejected with 400 BadRequest
+        var badItemStatus = await docSalma.PatchAsJsonAsync($"/api/treatment-plans/{plan.Id}/items/{itemId}/status",
+            new UpdateTreatmentItemStatusRequest((TreatmentItemStatus)99, null));
+        Assert.Equal(HttpStatusCode.BadRequest, badItemStatus.StatusCode);
+
+        // Concurrent double-billing on the same treatment item allows only one (201 + 409, never 500)
+        var t1 = acct.PostAsJsonAsync("/api/invoices", new CreateInvoiceRequest(
+            1, plan.Id, [itemId], null, 0m, false, true, null, "Race 1"));
+        var t2 = acct.PostAsJsonAsync("/api/invoices", new CreateInvoiceRequest(
+            1, plan.Id, [itemId], null, 0m, false, true, null, "Race 2"));
+        var raceResults = await Task.WhenAll(t1, t2);
+        Assert.Equal(1, raceResults.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(1, raceResults.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+
+        // Cannot cancel billed treatment item or plan containing active billed item (409 Conflict)
+        var cancelBilledItem = await docSalma.PatchAsJsonAsync($"/api/treatment-plans/{plan.Id}/items/{itemId}/status",
+            new UpdateTreatmentItemStatusRequest(TreatmentItemStatus.Cancelled, "Try cancel billed"));
+        Assert.Equal(HttpStatusCode.Conflict, cancelBilledItem.StatusCode);
+
+        var cancelBilledPlan = await docSalma.PutAsJsonAsync($"/api/treatment-plans/{plan.Id}",
+            new UpdateTreatmentPlanRequest(plan.Title, null, TreatmentPlanStatus.Cancelled, null, plan.RowVersion));
+        Assert.Equal(HttpStatusCode.Conflict, cancelBilledPlan.StatusCode);
+
+        // Cancelling an unbilled plan cascades to its items and prevents billing
+        var plan2Resp = await docSalma.PostAsJsonAsync("/api/treatment-plans", new CreateTreatmentPlanRequest(
+            1, "Plan To Cancel", null, TreatmentPlanStatus.Approved,
+            [new TreatmentItemInput(evalProc.Id, null, null, null, null, 0m, 1, null)]));
+        var plan2 = (await plan2Resp.Content.ReadFromJsonAsync<TreatmentPlanDto>())!;
+        var cancelledPlanResp = await docSalma.PutAsJsonAsync($"/api/treatment-plans/{plan2.Id}",
+            new UpdateTreatmentPlanRequest(plan2.Title, null, TreatmentPlanStatus.Cancelled, null, plan2.RowVersion));
+        Assert.Equal(HttpStatusCode.OK, cancelledPlanResp.StatusCode);
+        var cancelledPlan = (await cancelledPlanResp.Content.ReadFromJsonAsync<TreatmentPlanDto>())!;
+        Assert.All(cancelledPlan.Items, i => Assert.Equal(TreatmentItemStatus.Cancelled, i.Status));
+
+        var billCancelledPlanItem = await acct.PostAsJsonAsync("/api/invoices", new CreateInvoiceRequest(
+            1, plan2.Id, [plan2.Items[0].Id], null, 0m, false, true, null, "Should fail"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, billCancelledPlanItem.StatusCode);
+
+        // 4. Out-of-range enums and over-length strings return 400 BadRequest (never 500)
+        var badToothCond = await docSalma.PostAsJsonAsync("/api/patients/1/dental-chart/conditions",
+            new RecordToothConditionRequest(36, (ToothConditionType)99, false, false, false, false, false, null, null, null));
+        Assert.Equal(HttpStatusCode.BadRequest, badToothCond.StatusCode);
+
+        var overLongNote = await docSalma.PostAsJsonAsync("/api/patients/1/dental-chart/conditions",
+            new RecordToothConditionRequest(36, ToothConditionType.Caries, true, false, false, false, false, SeverityLevel.Mild, null, new string('x', 501)));
+        Assert.Equal(HttpStatusCode.BadRequest, overLongNote.StatusCode);
+
+        var badScheduleDay = await admin.PutAsJsonAsync("/api/doctors/1/schedules",
+            new ReplaceDoctorSchedulesRequest([new ScheduleWindowItem((DayOfWeek)99, new TimeOnly(9, 0), new TimeOnly(17, 0), null, true)]));
+        Assert.Equal(HttpStatusCode.BadRequest, badScheduleDay.StatusCode);
+
+        var badProcCat = await admin.PostAsJsonAsync("/api/procedures",
+            new UpsertProcedureRequest("D9998", "Bad Cat", (ProcedureCategory)99, 30, 100m, false, false, true));
+        Assert.Equal(HttpStatusCode.BadRequest, badProcCat.StatusCode);
+
+        var overLongRx = await docSalma.PostAsJsonAsync("/api/prescriptions",
+            new CreatePrescriptionRequest(1, null, null, new string('n', 501),
+                [new PrescriptionItemInput("Ibuprofen", "400mg", "q8h", 3, null, null)]));
+        Assert.Equal(HttpStatusCode.BadRequest, overLongRx.StatusCode);
     }
 
     private static DateOnly NextWeekday(DateOnly start, DayOfWeek target)

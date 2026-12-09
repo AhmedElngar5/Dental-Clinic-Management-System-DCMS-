@@ -319,6 +319,10 @@ public class ClinicAdminService : IClinicAdminService
             throw new ValidationAppException("phone", "Phone is required and cannot exceed 30 characters.");
         if (string.IsNullOrWhiteSpace(request.Address) || request.Address.Trim().Length > 300)
             throw new ValidationAppException("address", "Address is required and cannot exceed 300 characters.");
+        if (!string.IsNullOrWhiteSpace(request.Email) && (request.Email.Trim().Length > 150 || !request.Email.Contains('@')))
+            throw new ValidationAppException("email", "Email must be a valid address and cannot exceed 150 characters.");
+        if (request.TaxRegistrationNumber is { Length: > 50 })
+            throw new ValidationAppException("taxRegistrationNumber", "Tax registration number cannot exceed 50 characters.");
         if (string.IsNullOrWhiteSpace(request.CurrencyCode) || request.CurrencyCode.Trim().Length > 10)
             throw new ValidationAppException("currencyCode", "Currency code is required and cannot exceed 10 characters.");
         if (request.DefaultSlotMinutes is <= 0 or > 120)

@@ -231,6 +231,7 @@ public class BillingService : IBillingService
 
         var invoiceId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
+            await _db.AcquireNamedLockAsync("DCMS_Billing_InvoiceCreate", innerCt);
             var nextNum = (await _db.Invoices.MaxAsync(i => (int?)i.Id, innerCt) ?? 0) + 1;
             var invoice = new Invoice
             {
@@ -271,7 +272,7 @@ public class BillingService : IBillingService
                     if (request.TreatmentPlanId.HasValue && ti.TreatmentPlanId != request.TreatmentPlanId.Value)
                         throw new ValidationAppException("treatmentItemIds", $"Treatment item #{ti.Id} does not belong to treatment plan #{request.TreatmentPlanId.Value}.");
 
-                    if (ti.Status == TreatmentItemStatus.Cancelled)
+                    if (ti.Status == TreatmentItemStatus.Cancelled || ti.TreatmentPlan.Status == TreatmentPlanStatus.Cancelled)
                         throw new DomainException($"Cancelled treatment item #{ti.Id} cannot be billed.");
 
                     invoice.Items.Add(new InvoiceItem
@@ -324,7 +325,9 @@ public class BillingService : IBillingService
             {
                 await _db.SaveChangesAsync(innerCt);
             }
-            catch (DbUpdateException ex) when (ex.InnerException?.Message.Contains("UX_InvoiceItems_TreatmentItemId_Active") == true)
+            catch (DbUpdateException ex) when (
+                ex.InnerException?.Message.Contains("IX_InvoiceItems_TreatmentItemId", StringComparison.OrdinalIgnoreCase) == true ||
+                ex.InnerException?.Message.Contains("UX_InvoiceItems_TreatmentItemId_Active", StringComparison.OrdinalIgnoreCase) == true)
             {
                 throw new ConflictException("One or more selected treatment items were concurrently billed on another invoice.");
             }
@@ -386,6 +389,7 @@ public class BillingService : IBillingService
 
         var paymentId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
+            await _db.AcquireNamedLockAsync("DCMS_Billing_PaymentCreate", innerCt);
             var invoice = await _db.Invoices.FirstOrDefaultAsync(i => i.Id == request.InvoiceId, innerCt)
                 ?? throw new NotFoundException(nameof(Invoice), request.InvoiceId);
 
@@ -438,6 +442,7 @@ public class BillingService : IBillingService
         var now = _dateTime.UtcNow;
         var reversalId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
+            await _db.AcquireNamedLockAsync("DCMS_Billing_PaymentCreate", innerCt);
             var original = await _db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId, innerCt)
                 ?? throw new NotFoundException(nameof(Payment), paymentId);
 

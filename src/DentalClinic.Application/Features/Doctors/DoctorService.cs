@@ -241,8 +241,14 @@ public class DoctorService : IDoctorService
         var doctor = await _db.Doctors.Include(d => d.Schedules).FirstOrDefaultAsync(d => d.Id == doctorId, ct)
             ?? throw new NotFoundException(nameof(Doctor), doctorId);
 
+        if (request.Schedules is null)
+            throw new ValidationAppException("schedules", "Schedules list is required.");
+
         foreach (var item in request.Schedules)
         {
+            if (!Enum.IsDefined(item.DayOfWeek))
+                throw new ValidationAppException("schedules", $"Invalid day of week '{item.DayOfWeek}'.");
+
             if (item.EndTime <= item.StartTime)
                 throw new ValidationAppException("schedules", $"End time must be after start time for {item.DayOfWeek}.");
 
@@ -303,7 +309,10 @@ public class DoctorService : IDoctorService
         if (!_currentUser.IsInRole(ClinicRoles.Admin) && _currentUser.DoctorId != doctorId)
             throw new ForbiddenException("Doctors may only submit time-off for their own profile.");
 
-        if (request.EndAtUtc <= request.StartAtUtc)
+        var startUtc = NormalizeUtc(request.StartAtUtc);
+        var endUtc = NormalizeUtc(request.EndAtUtc);
+
+        if (endUtc <= startUtc)
             throw new ValidationAppException("endAtUtc", "Time-off end time must be after start time.");
 
         if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 250)
@@ -313,8 +322,8 @@ public class DoctorService : IDoctorService
             a.DoctorId == doctorId &&
             a.Status != AppointmentStatus.Cancelled &&
             a.Status != AppointmentStatus.NoShow &&
-            a.StartAtUtc < request.EndAtUtc &&
-            a.EndAtUtc > request.StartAtUtc, ct);
+            a.StartAtUtc < endUtc &&
+            a.EndAtUtc > startUtc, ct);
 
         if (hasBookings)
             throw new ConflictException("Doctor has existing active appointments during the requested time-off window. Reschedule or cancel them first.");
@@ -322,8 +331,8 @@ public class DoctorService : IDoctorService
         var entity = new DoctorTimeOff
         {
             DoctorId = doctorId,
-            StartAtUtc = request.StartAtUtc,
-            EndAtUtc = request.EndAtUtc,
+            StartAtUtc = startUtc,
+            EndAtUtc = endUtc,
             Reason = request.Reason.Trim(),
             IsApproved = true,
             CreatedAtUtc = _dateTime.UtcNow
@@ -374,8 +383,8 @@ public class DoctorService : IDoctorService
         if (schedulesForDay.Count == 0)
             return [];
 
-        var dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(clinicDate.ToDateTime(TimeOnly.MinValue), tz);
-        var dayEndUtc = TimeZoneInfo.ConvertTimeToUtc(clinicDate.ToDateTime(TimeOnly.MaxValue), tz);
+        var dayStartUtc = ConvertClinicLocalToUtcSafe(clinicDate.ToDateTime(TimeOnly.MinValue), tz);
+        var dayEndUtc = ConvertClinicLocalToUtcSafe(clinicDate.ToDateTime(TimeOnly.MaxValue), tz);
 
         var existingAppointments = await _db.Appointments.AsNoTracking()
             .Where(a => a.DoctorId == doctorId &&
@@ -402,8 +411,15 @@ public class DoctorService : IDoctorService
 
             while (cursorLocal.AddMinutes(slotDuration) <= endLocal)
             {
+                var slotEndLocal = cursorLocal.AddMinutes(slotDuration);
+                if (tz.IsInvalidTime(cursorLocal) || tz.IsInvalidTime(slotEndLocal))
+                {
+                    cursorLocal = cursorLocal.AddMinutes(stepMinutes);
+                    continue;
+                }
+
                 var slotStartUtc = TimeZoneInfo.ConvertTimeToUtc(cursorLocal, tz);
-                var slotEndUtc = TimeZoneInfo.ConvertTimeToUtc(cursorLocal.AddMinutes(slotDuration), tz);
+                var slotEndUtc = TimeZoneInfo.ConvertTimeToUtc(slotEndLocal, tz);
 
                 bool isFuture = slotStartUtc >= now.AddMinutes(-5);
                 bool overlapsAppt = existingAppointments.Any(a => a.StartAtUtc < slotEndUtc && a.EndAtUtc > slotStartUtc);
@@ -439,4 +455,19 @@ public class DoctorService : IDoctorService
                 .Select(s => new DoctorScheduleDto(
                     s.Id, s.DayOfWeek, s.StartTime, s.EndTime, s.DefaultOperatoryId, s.DefaultOperatory?.Name, s.IsActive))
                 .ToList());
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
+
+    private static DateTime ConvertClinicLocalToUtcSafe(DateTime localTime, TimeZoneInfo tz)
+    {
+        if (tz.IsInvalidTime(localTime))
+            localTime = localTime.AddHours(1);
+        return TimeZoneInfo.ConvertTimeToUtc(localTime, tz);
+    }
 }

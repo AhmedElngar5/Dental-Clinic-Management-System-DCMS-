@@ -165,7 +165,10 @@ public class DentalChartService : IDentalChartService
             .ToListAsync(ct);
 
         var itemsQuery = _db.TreatmentItems.AsNoTracking()
-            .Where(ti => ti.TreatmentPlan.PatientId == patientId && ti.ToothNumber != null && ti.Status != TreatmentItemStatus.Cancelled);
+            .Where(ti => ti.TreatmentPlan.PatientId == patientId
+                && ti.TreatmentPlan.Status != TreatmentPlanStatus.Cancelled
+                && ti.ToothNumber != null
+                && ti.Status != TreatmentItemStatus.Cancelled);
         if (asOfUtc.HasValue)
             itemsQuery = itemsQuery.Where(ti => ti.CreatedAtUtc <= asOfUtc.Value);
 
@@ -197,6 +200,15 @@ public class DentalChartService : IDentalChartService
     {
         var doctorId = _currentUser.DoctorId
             ?? throw new ForbiddenException("Only authenticated Doctors may chart tooth conditions.");
+
+        if (!Enum.IsDefined(request.ConditionType))
+            throw new ValidationAppException("conditionType", "Invalid tooth condition type.");
+
+        if (request.Severity.HasValue && !Enum.IsDefined(request.Severity.Value))
+            throw new ValidationAppException("severity", "Invalid severity level.");
+
+        if (request.Notes is { Length: > 500 })
+            throw new ValidationAppException("notes", "Condition notes cannot exceed 500 characters.");
 
         if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
             throw new NotFoundException(nameof(Patient), patientId);

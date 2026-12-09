@@ -116,8 +116,15 @@ public sealed class CreatePatientRequestValidator : AbstractValidator<CreatePati
         RuleFor(x => x.DateOfBirth).LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow));
         RuleFor(x => x.Gender).IsInEnum();
         RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
+        RuleFor(x => x.AlternatePhone).MaximumLength(30);
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
         RuleFor(x => x.NationalId).MaximumLength(30);
+        RuleFor(x => x.Address).MaximumLength(300);
+        RuleFor(x => x.EmergencyContactName).MaximumLength(120);
+        RuleFor(x => x.EmergencyContactPhone).MaximumLength(30);
+        RuleFor(x => x.Allergies).MaximumLength(500);
+        RuleFor(x => x.ChronicConditions).MaximumLength(500);
+        RuleFor(x => x.MedicalNotes).MaximumLength(1000);
     }
 }
 
@@ -130,7 +137,15 @@ public sealed class UpdatePatientRequestValidator : AbstractValidator<UpdatePati
         RuleFor(x => x.DateOfBirth).LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow));
         RuleFor(x => x.Gender).IsInEnum();
         RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
+        RuleFor(x => x.AlternatePhone).MaximumLength(30);
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
+        RuleFor(x => x.NationalId).MaximumLength(30);
+        RuleFor(x => x.Address).MaximumLength(300);
+        RuleFor(x => x.EmergencyContactName).MaximumLength(120);
+        RuleFor(x => x.EmergencyContactPhone).MaximumLength(30);
+        RuleFor(x => x.Allergies).MaximumLength(500);
+        RuleFor(x => x.ChronicConditions).MaximumLength(500);
+        RuleFor(x => x.MedicalNotes).MaximumLength(1000);
     }
 }
 
@@ -195,12 +210,12 @@ public class PatientService : IPatientService
                 p.Phone.Contains(s));
         }
 
+        bool canSeeClinicalAlertFlag = !_currentUser.IsInRole(ClinicRoles.Accountant) || _currentUser.IsInRole(ClinicRoles.Admin);
+
         if (gender.HasValue) q = q.Where(p => p.Gender == gender.Value);
         if (isActive.HasValue) q = q.Where(p => p.IsActive == isActive.Value);
-        if (hasAlerts == true)
+        if (hasAlerts == true && canSeeClinicalAlertFlag)
             q = q.Where(p => (p.Allergies != null && p.Allergies != "") || (p.ChronicConditions != null && p.ChronicConditions != ""));
-
-        bool canSeeClinicalAlertFlag = !_currentUser.IsInRole(ClinicRoles.Accountant) || _currentUser.IsInRole(ClinicRoles.Admin);
 
         q = query.SortBy?.ToLowerInvariant() switch
         {
@@ -395,6 +410,12 @@ public class PatientService : IPatientService
         long length,
         CancellationToken ct = default)
     {
+        if (!Enum.IsDefined(category))
+            throw new ValidationAppException("category", "Invalid attachment category.");
+
+        if (notes is { Length: > 500 })
+            throw new ValidationAppException("notes", "Attachment notes cannot exceed 500 characters.");
+
         if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
             throw new NotFoundException(nameof(Patient), patientId);
 

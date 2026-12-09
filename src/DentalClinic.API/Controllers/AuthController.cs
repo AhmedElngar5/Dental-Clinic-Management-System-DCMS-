@@ -55,6 +55,6 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<IdentityUserSummary>> Me(CancellationToken ct)
     {
         var user = await _identity.GetUserByIdAsync(_currentUser.UserIdRequired, ct);
-        return user is null ? Unauthorized() : Ok(user);
+        return user is null || !user.IsActive ? Unauthorized() : Ok(user);
     }
 }

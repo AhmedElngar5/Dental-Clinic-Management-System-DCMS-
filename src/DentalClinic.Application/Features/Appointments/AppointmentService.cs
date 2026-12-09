@@ -231,7 +231,7 @@ public class AppointmentService : IAppointmentService
     {
         await _createValidator.EnsureValidAsync(request, ct);
 
-        var startUtc = DateTime.SpecifyKind(request.StartAtUtc, DateTimeKind.Utc);
+        var startUtc = NormalizeUtc(request.StartAtUtc);
         var endUtc = startUtc.AddMinutes(request.DurationMinutes);
 
         if (startUtc < _dateTime.UtcNow.AddMinutes(-5))
@@ -244,7 +244,10 @@ public class AppointmentService : IAppointmentService
         if (request.TreatmentItemId.HasValue)
         {
             var validItem = await _db.TreatmentItems
-                .AnyAsync(ti => ti.Id == request.TreatmentItemId.Value && ti.TreatmentPlan.PatientId == request.PatientId && ti.Status != TreatmentItemStatus.Cancelled, ct);
+                .AnyAsync(ti => ti.Id == request.TreatmentItemId.Value
+                    && ti.TreatmentPlan.PatientId == request.PatientId
+                    && ti.TreatmentPlan.Status != TreatmentPlanStatus.Cancelled
+                    && ti.Status != TreatmentItemStatus.Cancelled, ct);
             if (!validItem)
                 throw new ValidationAppException("treatmentItemId", "Specified treatment item does not belong to this patient or is cancelled.");
         }
@@ -282,7 +285,7 @@ public class AppointmentService : IAppointmentService
     {
         await _updateValidator.EnsureValidAsync(request, ct);
 
-        var startUtc = DateTime.SpecifyKind(request.StartAtUtc, DateTimeKind.Utc);
+        var startUtc = NormalizeUtc(request.StartAtUtc);
         var endUtc = startUtc.AddMinutes(request.DurationMinutes);
 
         if (startUtc < _dateTime.UtcNow.AddMinutes(-5))
@@ -433,4 +436,12 @@ public class AppointmentService : IAppointmentService
                 throw new ConflictException("The selected dental chair/operatory is already reserved during this time window.");
         }
     }
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
 }
