@@ -1,10 +1,179 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   MediCare DCMS — "Ceramic & Deep Cypress" Clinical Design System Tokens
+   ========================================================================== */
+
+@theme {
+  /* Brand & Clinical Accent Palette */
+  --color-cypress-950: #0A1918;
+  --color-cypress-900: #0F2422;
+  --color-cypress-800: #173431;
+  --color-cypress-700: #1F4743;
+
+  --color-clinical-50: #F0FDFA;
+  --color-clinical-100: #CCFBF1;
+  --color-clinical-200: #99F6E4;
+  --color-clinical-500: #14B8A6;
+  --color-clinical-600: #0F766E;
+  --color-clinical-700: #0D5D57;
+  --color-clinical-800: #115E59;
+
+  /* Ceramic Surfaces & Mineral Neutrals */
+  --color-porcelain-50: #F5F7F6;
+  --color-porcelain-100: #ECEFED;
+  --color-porcelain-200: #DCE3E0;
+  --color-porcelain-300: #C5D0CC;
+
+  --color-ink-950: #0F1C1B;
+  --color-ink-900: #162624;
+  --color-ink-700: #334745;
+  --color-ink-500: #5B6F6C;
+  --color-ink-400: #7E928F;
+
+  /* Semantic Clinical Feedback */
+  --color-healthy-50: #ECFDF5;
+  --color-healthy-200: #A7F3D0;
+  --color-healthy-700: #047857;
+
+  --color-enamel-50: #EFF6FF;
+  --color-enamel-200: #BFDBFE;
+  --color-enamel-700: #1D4ED8;
+
+  --color-caution-50: #FFFBEB;
+  --color-caution-200: #FDE68A;
+  --color-caution-700: #B45309;
+
+  --color-alert-50: #FFF1F2;
+  --color-alert-200: #FECDD3;
+  --color-alert-600: #E11D48;
+  --color-alert-700: #BE123C;
+
+  --color-endo-50: #F5F3FF;
+  --color-endo-200: #DDD6FE;
+  --color-endo-700: #6D28D9;
+
+  /* Bilingual Typography Stacks */
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", "Plus Jakarta Sans", "Segoe UI", Tahoma, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Elevation & Radii */
+  --radius-card: 0.875rem;
+  --radius-control: 0.625rem;
+  --radius-pill: 9999px;
+
+  --shadow-surface: 0 1px 2px 0 rgba(15, 36, 34, 0.05), 0 1px 1px -1px rgba(15, 36, 34, 0.03);
+  --shadow-elevated: 0 8px 24px -6px rgba(15, 36, 34, 0.12), 0 2px 6px -2px rgba(15, 36, 34, 0.06);
+  --shadow-modal: 0 24px 48px -12px rgba(10, 25, 24, 0.28);
+}
+
+:root {
+  /* Core Semantic CSS Custom Properties (runtime accessible) */
+  --dcms-bg-canvas: #F5F7F6;
+  --dcms-bg-surface: #FFFFFF;
+  --dcms-bg-subtle: #F0F4F3;
+  --dcms-bg-rail: #0F2422;
+  --dcms-bg-rail-hover: #173431;
+  --dcms-border-subtle: #E2E8E6;
+  --dcms-border-strong: #C5D0CC;
+
+  --dcms-text-primary: #162624;
+  --dcms-text-secondary: #485B58;
+  --dcms-text-muted: #6E827F;
+
+  --dcms-brand: #0F766E;
+  --dcms-brand-hover: #0D5D57;
+  --dcms-brand-soft: #F0FDFA;
+  --dcms-focus-ring: rgba(15, 118, 110, 0.24);
+
+  /* Layout Dimensions */
+  --dcms-sidebar-width: 16rem;      /* 256px */
+  --dcms-topbar-height: 3.5rem;     /* 56px */
+  --dcms-content-max: 90rem;        /* 1440px */
+  --dcms-touch-min: 2.25rem;        /* 36px clinical touch/click target */
+
+  /* Spacing Scale Reference (4px base grid) */
+  --dcms-space-1: 0.25rem;          /* 4px */
+  --dcms-space-2: 0.5rem;           /* 8px */
+  --dcms-space-3: 0.75rem;          /* 12px */
+  --dcms-space-4: 1rem;             /* 16px */
+  --dcms-space-5: 1.25rem;          /* 20px */
+  --dcms-space-6: 1.5rem;           /* 24px */
+  --dcms-space-8: 2rem;             /* 32px */
+}
+
+/* Base Document Foundation */
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--dcms-text-primary);
+    background-color: var(--dcms-bg-canvas);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html[dir="rtl"],
+  [dir="rtl"] {
+    font-family: var(--font-arabic);
+  }
+
+  body {
+    background-color: var(--dcms-bg-canvas);
+    color: var(--dcms-text-primary);
+    margin: 0;
+  }
+
+  /* Accessible consistent keyboard focus ring */
+  :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--dcms-brand);
+    outline-offset: 2px;
+  }
+}
+
+/* Clinical Utility Classes */
+.dcms-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.dcms-card {
+  background-color: var(--dcms-bg-surface);
+  border: 1px solid var(--dcms-border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+}
+
+.dcms-safety-strip {
+  border-inline-start: 4px solid #E11D48;
+}
+
+/* Subtle Custom Scrollbar for Clinical Data Tables & Rail */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD5D2;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9FB0AC;
+}
+
+/* Clean Clinical Print Rules (Invoices & Prescriptions) */
 @media print {
   .no-print {
     display: none !important;
   }
   body {
-    background: white !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .dcms-card {
+    box-shadow: none !important;
+    border-color: #CBD5E1 !important;
   }
 }

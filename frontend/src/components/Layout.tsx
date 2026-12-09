@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 import {
-  Activity,
   Calendar,
   CreditCard,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
+  Palette,
   ShieldCheck,
   Stethoscope,
   Users,
@@ -16,6 +16,17 @@ import {
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type { RoleName } from '../types/api';
+import {
+  Alert,
+  Badge,
+  Button,
+  FormField,
+  IconButton,
+  Input,
+  Modal,
+  SidebarBrand,
+  SidebarNavItem
+} from './ui';
 
 interface NavItem {
   to: string;
@@ -68,118 +79,113 @@ export function Layout() {
       setPwMsg({ type: 'ok', text: 'Password updated successfully.' });
       setPwForm({ currentPassword: '', newPassword: '' });
     } catch (err) {
-      setPwMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to change password.' });
+      setPwMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to change password.'
+      });
     } finally {
       setPwSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-porcelain-50 text-ink-900">
       {/* Mobile Header Bar */}
-      <header className="no-print lg:hidden sticky top-0 z-30 bg-slate-900 text-slate-100 px-4 py-3 flex items-center justify-between border-b border-slate-800">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-teal-500 flex items-center justify-center text-white font-bold">
-            <Activity className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="font-bold text-sm leading-tight">DCMS Clinic</div>
-            <div className="text-[11px] text-slate-400 truncate max-w-[180px]">{user?.fullName}</div>
-          </div>
-        </div>
-        <button
-          type="button"
+      <header className="no-print lg:hidden sticky top-0 z-30 h-14 bg-cypress-900 text-porcelain-50 px-4 flex items-center justify-between border-b border-cypress-800">
+        <SidebarBrand
+          compact
+          title="MediCare DCMS"
+          subtitle={user?.fullName ?? 'Dental Clinic Suite'}
+          className="max-w-[230px]"
+        />
+        <IconButton
+          label="Toggle navigation menu"
+          variant="dark"
           onClick={() => setMobileMenuOpen((v) => !v)}
-          aria-label="Toggle navigation menu"
-          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
         >
           {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
+        </IconButton>
       </header>
 
       {/* Mobile Backdrop */}
       {mobileMenuOpen && (
         <div
-          className="no-print fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
+          className="no-print fixed inset-0 z-30 bg-cypress-950/60 backdrop-blur-[1px] lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
+      {/* Deep Cypress Navigation Rail */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-100 flex flex-col shrink-0 transform transition-transform duration-200 lg:static lg:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`no-print w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-transform max-lg:duration-200 lg:static ${
+          mobileMenuOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full max-lg:rtl:translate-x-full'
         }`}
       >
-        <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-teal-500 flex items-center justify-center text-white font-bold">
-              <Activity className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="font-bold text-sm tracking-wide">DCMS Clinic</div>
-              <div className="text-xs text-slate-400">Dental Management</div>
-            </div>
-          </div>
-          <button
-            type="button"
+        <div className="px-4 py-4 border-b border-cypress-800 flex items-center justify-between gap-2">
+          <SidebarBrand title="MediCare DCMS" subtitle="Dental Clinic Suite" />
+          <IconButton
+            label="Close navigation menu"
+            variant="dark"
+            size="sm"
             onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close navigation menu"
-            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="lg:hidden"
           >
             <X className="w-4 h-4" />
-          </button>
+          </IconButton>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav aria-label="Clinic navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
           {visibleNav.map((item) => (
-            <NavLink
+            <SidebarNavItem
               key={item.to}
               to={item.to}
               end={item.to === '/'}
+              label={item.label}
+              icon={item.icon}
               onClick={() => setMobileMenuOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-teal-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`
-              }
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </NavLink>
+            />
           ))}
+          {import.meta.env.DEV && hasRole('Admin') && (
+            <div className="pt-3 mt-3 border-t border-cypress-800/80">
+              <SidebarNavItem
+                to="/design-system"
+                label="Design System"
+                icon={<Palette className="w-4 h-4" />}
+                badge="DEV"
+                onClick={() => setMobileMenuOpen(false)}
+              />
+            </div>
+          )}
         </nav>
 
-        <div className="p-4 border-t border-slate-800 space-y-2.5">
+        <div className="p-4 border-t border-cypress-800 bg-cypress-950/40 space-y-2.5">
           <div className="text-xs">
             <div className="font-semibold text-white truncate">{user?.fullName}</div>
-            <div className="text-slate-400 truncate">{user?.email}</div>
-            <div className="flex flex-wrap gap-1 mt-1.5">
+            <div className="text-porcelain-300/75 truncate">{user?.email}</div>
+            <div className="flex flex-wrap gap-1 mt-2">
               {user?.roles.map((r) => (
-                <span
-                  key={r}
-                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-900/80 text-teal-200 border border-teal-700"
-                >
+                <Badge key={r} variant="rail" size="xs">
                   {r}
-                </span>
+                </Badge>
               ))}
             </div>
           </div>
+
           <button
             type="button"
             onClick={() => {
               setPwMsg(null);
               setShowPwModal(true);
             }}
-            className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors cursor-pointer"
+            className="w-full min-h-9 flex items-center justify-center gap-2 px-3 py-1.5 rounded-[10px] text-xs font-semibold bg-cypress-800 hover:bg-cypress-700 text-porcelain-100 border border-cypress-700/70 transition-colors cursor-pointer"
           >
             <KeyRound className="w-3.5 h-3.5" />
             Change Password
           </button>
           <button
+            type="button"
             onClick={logout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-600 text-slate-200 transition-colors cursor-pointer"
+            className="w-full min-h-9 flex items-center justify-center gap-2 px-3 py-1.5 rounded-[10px] text-xs font-semibold bg-cypress-800 hover:bg-alert-600 text-porcelain-100 border border-cypress-700/70 hover:border-alert-600 transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             Sign Out
@@ -188,46 +194,70 @@ export function Layout() {
       </aside>
 
       <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
-        <Outlet />
+        <div className="max-w-[var(--dcms-content-max)] mx-auto">
+          <Outlet />
+        </div>
       </main>
 
-      {showPwModal && (
-        <div className="no-print fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <form onSubmit={handleChangePassword} className="bg-white rounded-xl border border-slate-200 p-6 w-full max-w-sm space-y-3 shadow-xl">
-            <h2 className="text-base font-bold text-slate-900">Change Account Password</h2>
-            {pwMsg && (
-              <div className={`p-2.5 rounded-lg text-xs ${pwMsg.type === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
-                {pwMsg.text}
-              </div>
-            )}
-            <input
+      <Modal
+        open={showPwModal}
+        onClose={() => setShowPwModal(false)}
+        title="Change Account Password"
+        description="Use at least 8 characters with uppercase, lowercase, digit, and symbol."
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowPwModal(false)}
+              disabled={pwSubmitting}
+            >
+              Close
+            </Button>
+            <Button
+              type="submit"
+              form="dcms-change-password-form"
+              variant="primary"
+              size="sm"
+              loading={pwSubmitting}
+            >
+              Update Password
+            </Button>
+          </>
+        }
+      >
+        <form id="dcms-change-password-form" onSubmit={handleChangePassword} className="space-y-3.5">
+          {pwMsg && (
+            <Alert variant={pwMsg.type === 'ok' ? 'success' : 'danger'}>
+              {pwMsg.text}
+            </Alert>
+          )}
+          <FormField label="Current Password" htmlFor="dcms-current-pw" required>
+            <Input
+              id="dcms-current-pw"
               type="password"
               required
-              placeholder="Current Password"
+              autoComplete="current-password"
+              placeholder="Enter current password"
               value={pwForm.currentPassword}
               onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
-            <input
+          </FormField>
+          <FormField label="New Password" htmlFor="dcms-new-pw" required>
+            <Input
+              id="dcms-new-pw"
               type="password"
               required
               minLength={8}
-              placeholder="New Password (8+ chars, upper/lower/digit/symbol)"
+              autoComplete="new-password"
+              placeholder="8+ chars, upper/lower/digit/symbol"
               value={pwForm.newPassword}
               onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowPwModal(false)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">
-                Close
-              </button>
-              <button type="submit" disabled={pwSubmitting} className="px-4 py-1.5 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
-                {pwSubmitting ? 'Updating...' : 'Update Password'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+          </FormField>
+        </form>
+      </Modal>
     </div>
   );
 }

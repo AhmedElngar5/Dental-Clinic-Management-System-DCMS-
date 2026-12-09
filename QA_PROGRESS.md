@@ -7,7 +7,8 @@
 - **Frontend Production Build (React 19 + TypeScript + Vite 6):** Passing (`tsc -b && vite build`, verified no hardcoded demo credentials in production JS bundle)
 - **Automated xUnit Suite:** **34 / 34 Passed** (18 unit + 16 SQL Server integration tests)
 - **Total Defects Discovered & Resolved:** **32 / 32 `FIXED AND VERIFIED`** (0 remaining)
-- **Reports:** [UI_UX_AUDIT_REPORT.md](UI_UX_AUDIT_REPORT.md), [BUG_FIX_REPORT.md](BUG_FIX_REPORT.md)
+- **Reports & Docs:** [UI_UX_AUDIT_REPORT.md](UI_UX_AUDIT_REPORT.md), [BUG_FIX_REPORT.md](BUG_FIX_REPORT.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)
+- **Design System (Milestone 2):** **COMPLETED & VERIFIED** ("Ceramic & Deep Cypress" clinical visual foundation, reusable UI library under `frontend/src/components/ui/`, controlled `Layout.tsx` shell, bilingual EN/AR `/design-system` showcase, `DESIGN_SYSTEM.md`)
 - **Database (`(localdb)\MSSQLLocalDB` — `DentalClinicDb`):** Connected, 32 tables, 54 FKs, 26 CHECK constraints, 52 FDI teeth, PBKDF2-hashed Identity passwords, persistence verified directly via `sqlcmd`
 
 ## Completed Tasks
@@ -57,8 +58,26 @@
 - System PATH lacked `node`/`npm`; portable Node.js v22.12.0 was used from scratch directory (user should install Node.js 20+ globally before using `Start-Dev.bat`).
 - Architecture note: DCMS is an internal staff dental clinic platform (4 roles: `Admin`, `Receptionist`, `Doctor`, `Accountant`); there is no public patient self-registration portal or doctor self-application approval queue (Admins create/manage staff users and link Doctor profiles directly).
 
+## Milestone 2 — Reusable Clinical Design System ("Ceramic & Deep Cypress")
+- **Status:** **COMPLETED & VERIFIED** (stopped cleanly at end of Milestone 2; user-role pages intentionally NOT redesigned yet)
+- **Research Grounding:** Built directly from existing [`Documentation/Research/UI_UX_INSPIRATION.md`](Documentation/Research/UI_UX_INSPIRATION.md) and [`Documentation/Research/COMPETITOR_ANALYSIS.md`](Documentation/Research/COMPETITOR_ANALYSIS.md). *(Note: `DESIGN_RESEARCH.md`, `DESIGN_INSPIRATION_MATRIX.md`, and `DESIGN_DIRECTION.md` were absent from the repo; no duplicate research was performed.)*
+- **Deliverables Implemented:**
+  - Global visual foundation: `frontend/index.html` (Google Fonts: `Plus Jakarta Sans`, `IBM Plex Sans Arabic`, `JetBrains Mono` + clinical tooth SVG favicon), `frontend/src/index.css` (Tailwind v4 `@theme` color/font/radius/shadow tokens, `:root` CSS vars, `[dir="rtl"]` Arabic stack, `:focus-visible`, `.dcms-tabular`, `.dcms-card`, `.dcms-safety-strip`, `@media print`), `frontend/src/design-system/tokens.ts` (typed JS/TS mirror including FDI odontogram tokens, spacing, layout, breakpoints).
+  - Reusable UI library (`frontend/src/components/ui/`): `cn.ts`, `Button.tsx` (`Button`, `IconButton`), `FormControls.tsx` (`FormField`, `Input`, `Select`, `Textarea`, `Checkbox`, `SearchInput`), `Badge.tsx` (`Badge`, `CodePill`, `ToothBadge`, `AppointmentStatusBadge`, `InvoiceStatusBadge`), `Alert.tsx` (`Alert`, `MedicalSafetyBanner`), `Table.tsx` (`DataTableContainer`, `Table`, `TableHead`, `TableHeaderCell`, `TableBody`, `TableRow`, `TableCell`, `TableEmptyRow`, `TableLoadingRow`, `PaginationBar`), `Modal.tsx` (`Modal`, `ConfirmReasonModal`), `Navigation.tsx` (`DentalMarkIcon`, `SidebarBrand`, `SidebarNavItem`, `TopContextBar`, `Breadcrumb`, `TabBar`), `Card.tsx` (`Card`, `CardHeader`, `StatCard`, `PageHeader`, `EmptyState`, `LoadingState`), and barrel `index.ts`.
+  - Controlled shell update: `frontend/src/components/Layout.tsx` (Deep Cypress `#0F2422` rail, Porcelain `#F5F7F6` canvas, RTL-safe mobile drawer, accessible Change Password `Modal`, dev-only Admin `/design-system` link).
+  - Interactive Showcase: `frontend/src/pages/DesignSystemPage.tsx` mounted at `/design-system` (Admin-protected) in `frontend/src/App.tsx` with live EN (LTR) / AR (RTL) direction toggle.
+  - Documentation: `DESIGN_SYSTEM.md` in project root.
+- **Visual Defects Caught & Fixed During Real-Chrome Screenshot Audit:**
+  1. `FormControls.tsx`: Split default border vs `hasError` border classes so Tailwind v4 specificity never overrides crimson `#E11D48` (`border-alert-600`) validation error borders.
+  2. `Layout.tsx`: Scoped off-canvas sidebar translation with `max-lg:` so `rtl:translate-x-full` never beats `lg:translate-x-0` on desktop Arabic RTL (verified right-docked rail at `x=1110, width=256` on `1366×768`).
+  3. `DesignSystemPage.tsx`: Added `dir="ltr"` on hex color code swatches so `#F0FDFA` renders cleanly in Arabic RTL.
+- **Milestone 2 Verification Results:**
+  - Frontend production build (`tsc -b && vite build`): **PASSED** (0 errors; `HardcodedPasswordInProdBundle=False`).
+  - Chrome Playwright visual & interactive verification (`verify-design-system.mjs`): **18 / 18 PASSED** (EN LTR & AR RTL desktop `1366×768` + small mobile `360×800`, interactive buttons/forms/search/alerts/table pagination/loading/empty/modals/Escape key/validation, crimson error border check, RTL right-rail check, 0px horizontal overflow across all 7 existing routes on desktop & mobile, 0 console errors, 0 uncaught page errors, 0 failed API calls).
+  - Screenshots visually inspected via image review (`ds-en-foundations`, `ds-en-controls`, `ds-en-data`, `ds-en-modal`, `ds-ar-rtl-desktop`, `ds-ar-rtl-data`, `ds-ar-mobile-360`, `ds-en-mobile-drawer-360`, `regression-dashboard-desktop`).
+
 ## Last Completed Action
-- Completed Master Bug Fixing & Project Quality Improvement sweep: fixed 7 additional backend/frontend defects (SecurityStamp JWT revocation on role demotion/password changes, N+1 removal in `ListUsersAsync`, `sp_getapplock` code-gen concurrency locks across all entities, orphan upload cleanup, placeholder medical alert handling, complete double-submit guards, Employees pagination, dynamic currency across all pages), verified 34/34 xUnit + 11/11 Phase 8 Chrome checks, and created `BUG_FIX_REPORT.md`.
+- Completed **Milestone 2**: Implemented the complete reusable **"Ceramic & Deep Cypress"** clinical design system, controlled global shell foundation, interactive EN/AR `/design-system` verification page, and `DESIGN_SYSTEM.md`; verified visually in Chrome (**18 / 18 passed**) and rebuilt cleanly with zero regressions.
 
 ## Exact Next Action
-- Commit verified Master Sweep fixes and `BUG_FIX_REPORT.md` cleanly on `main`.
+- Stopped cleanly at the end of Milestone 2 as instructed. Awaiting user confirmation to begin Milestone 3 (adopting the design system across user-role pages).

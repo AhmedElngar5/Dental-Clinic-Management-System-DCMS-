@@ -6,6 +6,7 @@ import { AdminPage } from './pages/AdminPage';
 import { AppointmentsPage } from './pages/AppointmentsPage';
 import { BillingPage } from './pages/BillingPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { DesignSystemPage } from './pages/DesignSystemPage';
 import { DoctorsPage } from './pages/DoctorsPage';
 import { LoginPage } from './pages/LoginPage';
 import { PatientProfilePage } from './pages/PatientProfilePage';
@@ -15,7 +16,7 @@ import type { RoleName } from './types/api';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-slate-500">Loading clinic session...</div>;
+  if (loading) return <div className="min-h-screen flex items-center justify-center bg-porcelain-50 text-ink-500 text-sm">Loading clinic session...</div>;
   return user ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
@@ -55,6 +56,14 @@ export function App() {
               element={
                 <RoleRoute roles={['Admin']}>
                   <AdminPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/design-system"
+              element={
+                <RoleRoute roles={['Admin']}>
+                  <DesignSystemPage />
                 </RoleRoute>
               }
             />
