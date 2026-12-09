@@ -35,6 +35,7 @@ export function DoctorsPage() {
   const [timeOffDoc, setTimeOffDoc] = useState<Doctor | null>(null);
   const [timeOffForm, setTimeOffForm] = useState({ startAt: '', endAt: '', reason: '' });
   const [submitting, setSubmitting] = useState(false);
+  const [currency, setCurrency] = useState('EGP');
   const [error, setError] = useState<string | null>(null);
 
   const [addForm, setAddForm] = useState({
@@ -78,6 +79,9 @@ export function DoctorsPage() {
 
   useEffect(() => {
     apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true').then(setOperatories).catch(() => {});
+    apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
+      .then((s) => s.currencyCode && setCurrency(s.currencyCode))
+      .catch(() => {});
     if (isAdmin) {
       apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
     }
@@ -91,7 +95,9 @@ export function DoctorsPage() {
 
   const handleAddDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/doctors', {
         method: 'POST',
@@ -111,6 +117,8 @@ export function DoctorsPage() {
       if (isAdmin) apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed adding doctor.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -171,8 +179,9 @@ export function DoctorsPage() {
 
   const handleSaveSchedules = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!schedDoc) return;
+    if (!schedDoc || submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${schedDoc.id}/schedules`, {
         method: 'PUT',
@@ -190,13 +199,16 @@ export function DoctorsPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed updating schedules.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleAddTimeOff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!timeOffDoc) return;
+    if (!timeOffDoc || submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${timeOffDoc.id}/time-off`, {
         method: 'POST',
@@ -211,6 +223,8 @@ export function DoctorsPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed adding time-off.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -300,7 +314,9 @@ export function DoctorsPage() {
             <input required type="number" min="0" placeholder="Consultation Fee (EGP)" value={addForm.consultationFee} onChange={(e) => setAddForm({ ...addForm, consultationFee: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div className="flex gap-2">
-            <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold cursor-pointer">Save Doctor</button>
+            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
+              {submitting ? 'Saving...' : 'Save Doctor'}
+            </button>
             <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 rounded-lg bg-slate-100 text-sm font-semibold cursor-pointer">Cancel</button>
           </div>
         </form>
@@ -378,7 +394,9 @@ export function DoctorsPage() {
             ))}
           </div>
           <div className="flex gap-2">
-            <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold cursor-pointer">Save Weekly Schedule</button>
+            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-indigo-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+              {submitting ? 'Saving...' : 'Save Weekly Schedule'}
+            </button>
             <button type="button" onClick={() => setSchedDoc(null)} className="px-4 py-2 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
           </div>
         </form>
@@ -393,7 +411,9 @@ export function DoctorsPage() {
             <input required placeholder="Reason (e.g. Conference, Annual Leave)" value={timeOffForm.reason} onChange={(e) => setTimeOffForm({ ...timeOffForm, reason: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
           </div>
           <div className="flex gap-2">
-            <button type="submit" className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold cursor-pointer">Save Time Off</button>
+            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-amber-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+              {submitting ? 'Saving...' : 'Save Time Off'}
+            </button>
             <button type="button" onClick={() => setTimeOffDoc(null)} className="px-4 py-2 rounded-lg bg-white text-xs font-semibold cursor-pointer">Cancel</button>
           </div>
         </form>
@@ -451,7 +471,7 @@ export function DoctorsPage() {
                 </div>
                 <div>
                   <div className="text-slate-400">Consult Fee</div>
-                  <div className="font-semibold text-slate-800">{d.consultationFee} EGP</div>
+                  <div className="font-semibold text-slate-800">{d.consultationFee} {currency}</div>
                 </div>
               </div>
 

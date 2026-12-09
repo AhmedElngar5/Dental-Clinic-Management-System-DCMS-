@@ -13,6 +13,8 @@ import type {
 export function AdminPage() {
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [empPage, setEmpPage] = useState(1);
+  const [empTotalPages, setEmpTotalPages] = useState(1);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
   const [operatories, setOperatories] = useState<Operatory[]>([]);
   const [settings, setSettings] = useState<ClinicSettings | null>(null);
@@ -45,9 +47,14 @@ export function AdminPage() {
     defaultTaxRatePercent: 0
   });
 
-  const load = () => {
+  const load = (targetEmpPage = empPage) => {
     apiFetch<UserSummary[]>('/api/users').then(setUsers).catch(() => {});
-    apiFetch<PagedResult<Employee>>('/api/employees?pageSize=50').then((r) => setEmployees(r.items)).catch(() => {});
+    apiFetch<PagedResult<Employee>>(`/api/employees?pageNumber=${targetEmpPage}&pageSize=20`)
+      .then((r) => {
+        setEmployees(r.items);
+        setEmpTotalPages(Math.max(1, r.totalPages));
+      })
+      .catch(() => {});
     apiFetch<Procedure[]>('/api/procedures').then(setProcedures).catch(() => {});
     apiFetch<Operatory[]>('/api/clinic/operatories').then(setOperatories).catch(() => {});
     apiFetch<ClinicSettings>('/api/clinic/settings')
@@ -80,8 +87,8 @@ export function AdminPage() {
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    load(empPage);
+  }, [empPage]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -92,7 +99,10 @@ export function AdminPage() {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/users', {
         method: 'POST',
@@ -108,6 +118,8 @@ export function AdminPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed creating user.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -185,7 +197,10 @@ export function AdminPage() {
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/employees', {
         method: 'POST',
@@ -205,12 +220,17 @@ export function AdminPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed adding employee.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleCreateOperatory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/clinic/operatories', {
         method: 'POST',
@@ -221,12 +241,17 @@ export function AdminPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed creating chair.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleCreateProcedure = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/procedures', {
         method: 'POST',
@@ -246,13 +271,17 @@ export function AdminPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed adding procedure.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setSuccessMsg(null);
+    setSubmitting(true);
     try {
       await apiFetch('/api/clinic/settings', {
         method: 'PUT',
@@ -272,6 +301,8 @@ export function AdminPage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed updating clinic settings.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -431,6 +462,13 @@ export function AdminPage() {
                 ))}
               </tbody>
             </table>
+            {empTotalPages > 1 && (
+              <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
+                <button type="button" disabled={empPage <= 1} onClick={() => setEmpPage((p) => p - 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Previous</button>
+                <span>Page {empPage} of {empTotalPages}</span>
+                <button type="button" disabled={empPage >= empTotalPages} onClick={() => setEmpPage((p) => p + 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Next</button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -467,7 +505,7 @@ export function AdminPage() {
                     <td className="px-4 py-3">{e.jobTitle}</td>
                     <td className="px-4 py-3">{e.phone}</td>
                     <td className="px-4 py-3">{e.hireDate}</td>
-                    <td className="px-4 py-3 text-right font-semibold">{e.baseSalary.toLocaleString()} EGP</td>
+                    <td className="px-4 py-3 text-right font-semibold">{e.baseSalary.toLocaleString()} {settings?.currencyCode ?? 'EGP'}</td>
                     <td className="px-4 py-3 text-right">
                       <button type="button" onClick={() => toggleEmployeeActive(e)} className={`px-2.5 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${e.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
                         {e.isActive ? 'Active' : 'Inactive'}
@@ -477,6 +515,13 @@ export function AdminPage() {
                 ))}
               </tbody>
             </table>
+            {empTotalPages > 1 && (
+              <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
+                <button type="button" disabled={empPage <= 1} onClick={() => setEmpPage((p) => p - 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Previous</button>
+                <span>Page {empPage} of {empTotalPages}</span>
+                <button type="button" disabled={empPage >= empTotalPages} onClick={() => setEmpPage((p) => p + 1)} className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer">Next</button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -557,7 +602,7 @@ export function AdminPage() {
                       <td className="px-4 py-2.5 font-mono text-xs font-bold">{p.code}</td>
                       <td className="px-4 py-2.5">{p.name}</td>
                       <td className="px-4 py-2.5">{p.defaultDurationMinutes} min</td>
-                      <td className="px-4 py-2.5 text-right font-semibold">{p.defaultPrice.toLocaleString()} EGP</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{p.defaultPrice.toLocaleString()} {settings?.currencyCode ?? 'EGP'}</td>
                       <td className="px-4 py-2.5 text-right">
                         <button type="button" onClick={() => toggleProcedureActive(p)} className={`px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${p.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
                           {p.isActive ? 'Active' : 'Inactive'}
