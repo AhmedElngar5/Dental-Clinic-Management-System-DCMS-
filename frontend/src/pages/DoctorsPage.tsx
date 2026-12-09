@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Clock, Edit2, Plus, Stethoscope, Trash2 } from 'lucide-react';
+import { Calendar, Clock, Edit2, Plus, Search, Stethoscope, Trash2 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type { Doctor, Operatory, UserSummary } from '../types/api';
@@ -23,6 +23,8 @@ export function DoctorsPage() {
   const canViewTimeOff = hasRole('Admin', 'Doctor', 'Receptionist');
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [search, setSearch] = useState('');
+  const [specializationFilter, setSpecializationFilter] = useState('');
   const [doctorUsers, setDoctorUsers] = useState<UserSummary[]>([]);
   const [operatories, setOperatories] = useState<Operatory[]>([]);
   const [timeOffMap, setTimeOffMap] = useState<Record<number, TimeOffItem[]>>({});
@@ -54,8 +56,12 @@ export function DoctorsPage() {
     isActive: true
   });
 
-  const load = () => {
-    apiFetch<Doctor[]>('/api/doctors')
+  const load = (searchTerm = search, specTerm = specializationFilter) => {
+    const q = new URLSearchParams();
+    if (searchTerm.trim()) q.set('search', searchTerm.trim());
+    if (specTerm.trim()) q.set('specialization', specTerm.trim());
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    apiFetch<Doctor[]>(`/api/doctors${qs}`)
       .then((list) => {
         setDoctors(list);
         if (canViewTimeOff) {
@@ -70,12 +76,15 @@ export function DoctorsPage() {
   };
 
   useEffect(() => {
-    load();
     apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true').then(setOperatories).catch(() => {});
     if (isAdmin) {
       apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
     }
   }, [isAdmin]);
+
+  useEffect(() => {
+    load(search, specializationFilter);
+  }, [search, specializationFilter]);
 
   const unlinkedDoctorUsers = doctorUsers.filter((u) => !u.doctorId);
 
@@ -230,6 +239,38 @@ export function DoctorsPage() {
 
       {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>}
 
+      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[200px] max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search doctors by name, code, or specialty..."
+            className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+          />
+        </div>
+        <input
+          type="text"
+          value={specializationFilter}
+          onChange={(e) => setSpecializationFilter(e.target.value)}
+          placeholder="Filter by specialization..."
+          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm min-w-[200px]"
+        />
+        {(search || specializationFilter) && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setSpecializationFilter('');
+            }}
+            className="text-xs text-teal-700 font-semibold hover:underline cursor-pointer"
+          >
+            Clear Filters
+          </button>
+        )}
+      </div>
+
       {showAdd && isAdmin && (
         <form onSubmit={handleAddDoctor} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
           <h2 className="text-sm font-bold text-slate-800">Link New Doctor Profile to Doctor User</h2>
@@ -337,6 +378,11 @@ export function DoctorsPage() {
         </form>
       )}
 
+      {doctors.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-400">
+          No doctors match your current search or specialization filter.
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {doctors.map((d) => {
           const canManageDocTimeOff = isAdmin || (isDoctor && user?.doctorId === d.id);
@@ -449,6 +495,7 @@ export function DoctorsPage() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }

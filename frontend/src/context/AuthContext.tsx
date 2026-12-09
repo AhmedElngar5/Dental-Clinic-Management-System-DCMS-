@@ -15,7 +15,13 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSummary | null>(() => {
     const raw = localStorage.getItem('dcms_user');
-    return raw ? (JSON.parse(raw) as UserSummary) : null;
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as UserSummary;
+    } catch {
+      clearStoredAuth();
+      return null;
+    }
   });
   const [loading, setLoading] = useState(true);
 

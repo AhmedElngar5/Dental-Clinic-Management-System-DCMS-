@@ -41,6 +41,7 @@ if (Test-Path $httpFile) { Remove-Item $httpFile -Force }
 
 Write-Host "2/4 Building React Frontend (Production)..." -ForegroundColor Cyan
 $env:PATH = "C:\Program Files\nodejs;$env:PATH"
+$env:VITE_ENABLE_DEMO_LOGIN = if ($EnableDemoUsers) { "true" } else { "false" }
 Push-Location "frontend"
 npm.cmd run build
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Frontend build failed." }

@@ -7,9 +7,11 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Menu,
   ShieldCheck,
   Stethoscope,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -43,6 +45,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function Layout() {
   const { user, logout, hasRole } = useAuth();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showPwModal, setShowPwModal] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -67,24 +70,68 @@ export function Layout() {
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
-      <aside className="no-print w-64 bg-slate-900 text-slate-100 flex flex-col shrink-0">
-        <div className="p-5 border-b border-slate-800 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-teal-500 flex items-center justify-center text-white font-bold">
-            <Activity className="w-5 h-5" />
+    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50">
+      {/* Mobile Header Bar */}
+      <header className="no-print lg:hidden sticky top-0 z-30 bg-slate-900 text-slate-100 px-4 py-3 flex items-center justify-between border-b border-slate-800">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-teal-500 flex items-center justify-center text-white font-bold">
+            <Activity className="w-4 h-4" />
           </div>
           <div>
-            <div className="font-bold text-sm tracking-wide">DCMS Clinic</div>
-            <div className="text-xs text-slate-400">Dental Management</div>
+            <div className="font-bold text-sm leading-tight">DCMS Clinic</div>
+            <div className="text-[11px] text-slate-400 truncate max-w-[180px]">{user?.fullName}</div>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-label="Toggle navigation menu"
+          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+        >
+          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </header>
 
-        <nav className="flex-1 p-3 space-y-1">
+      {/* Mobile Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`no-print fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-100 flex flex-col shrink-0 transform transition-transform duration-200 lg:static lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-teal-500 flex items-center justify-center text-white font-bold">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="font-bold text-sm tracking-wide">DCMS Clinic</div>
+              <div className="text-xs text-slate-400">Dental Management</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation menu"
+            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {visibleNav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.to === '/'}
+              onClick={() => setMobileMenuOpen(false)}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                   isActive
@@ -135,7 +182,7 @@ export function Layout() {
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 p-6 lg:p-8 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
         <Outlet />
       </main>
 

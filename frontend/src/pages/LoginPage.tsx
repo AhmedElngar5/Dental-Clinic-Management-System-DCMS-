@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { Activity, AlertCircle, Lock, Mail } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
+const SHOW_DEMO_QUICK_FILL =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
+
 const DEMO_ACCOUNTS = [
   { label: 'Admin', email: 'admin@dentalclinic.local' },
   { label: 'Receptionist', email: 'reception@dentalclinic.local' },
@@ -13,8 +16,8 @@ const DEMO_ACCOUNTS = [
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('admin@dentalclinic.local');
-  const [password, setPassword] = useState('ClinicUser@2026!');
+  const [email, setEmail] = useState(SHOW_DEMO_QUICK_FILL ? 'admin@dentalclinic.local' : '');
+  const [password, setPassword] = useState(SHOW_DEMO_QUICK_FILL ? 'ClinicUser@2026!' : '');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -91,27 +94,29 @@ export function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-6 pt-5 border-t border-slate-200">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-            Dev Seed Quick-Fill Accounts
+        {SHOW_DEMO_QUICK_FILL && (
+          <div className="mt-6 pt-5 border-t border-slate-200">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              Dev Seed Quick-Fill Accounts
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {DEMO_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  onClick={() => {
+                    setEmail(acc.email);
+                    setPassword('ClinicUser@2026!');
+                  }}
+                  className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-teal-400 hover:bg-teal-50 text-xs transition-colors cursor-pointer"
+                >
+                  <div className="font-semibold text-slate-800">{acc.label}</div>
+                  <div className="text-[10px] text-slate-500 truncate">{acc.email}</div>
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                onClick={() => {
-                  setEmail(acc.email);
-                  setPassword('ClinicUser@2026!');
-                }}
-                className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-teal-400 hover:bg-teal-50 text-xs transition-colors cursor-pointer"
-              >
-                <div className="font-semibold text-slate-800">{acc.label}</div>
-                <div className="text-[10px] text-slate-500 truncate">{acc.email}</div>
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

@@ -13,7 +13,7 @@ import {
 } from '../types/api';
 
 export function AppointmentsPage() {
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
   const [searchParams] = useSearchParams();
   const canBook = hasRole('Admin', 'Receptionist');
   const isDoctor = hasRole('Doctor');
@@ -215,7 +215,11 @@ export function AppointmentsPage() {
             <select
               required
               value={form.doctorId}
-              onChange={(e) => setForm({ ...form, doctorId: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, doctorId: e.target.value, time: form.time.includes('T') ? '10:00' : form.time });
+                setAvailableSlots([]);
+                setSlotsSearched(false);
+              }}
               className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
             >
               <option value="">Select Doctor...</option>
@@ -239,7 +243,11 @@ export function AppointmentsPage() {
               type="date"
               required
               value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, date: e.target.value, time: form.time.includes('T') ? '10:00' : form.time });
+                setAvailableSlots([]);
+                setSlotsSearched(false);
+              }}
               className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
             <input
@@ -251,7 +259,11 @@ export function AppointmentsPage() {
             />
             <select
               value={form.durationMinutes}
-              onChange={(e) => setForm({ ...form, durationMinutes: Number(e.target.value) })}
+              onChange={(e) => {
+                setForm({ ...form, durationMinutes: Number(e.target.value), time: form.time.includes('T') ? '10:00' : form.time });
+                setAvailableSlots([]);
+                setSlotsSearched(false);
+              }}
               className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
             >
               {[15, 30, 45, 60, 90].map((m) => (
@@ -475,7 +487,7 @@ export function AppointmentsPage() {
                           Check In
                         </button>
                       )}
-                      {a.status === 3 && (isDoctor || hasRole('Admin')) && (
+                      {a.status === 3 && (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
                         <button
                           onClick={() => changeStatus(a.id, 4)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer"
@@ -483,7 +495,7 @@ export function AppointmentsPage() {
                           <Check className="w-3 h-3" /> Complete
                         </button>
                       )}
-                      {isActive && (canBook || isDoctor) && (
+                      {(a.status === 1 || a.status === 2) && (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
                         <button
                           onClick={() => changeStatus(a.id, 6)}
                           className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"

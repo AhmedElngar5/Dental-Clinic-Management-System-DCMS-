@@ -92,6 +92,7 @@ export function AdminPage() {
         })
       });
       setNewUser({ email: '', fullName: '', password: '', role: 'Receptionist' });
+      setSuccessMsg('Staff user created successfully.');
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed creating user.');
@@ -120,6 +121,7 @@ export function AdminPage() {
         method: 'POST',
         body: JSON.stringify({ newPassword })
       });
+      setSuccessMsg(`Password reset successfully for ${u.email}.`);
       loadAuditLogs();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Password reset failed.');
@@ -144,6 +146,7 @@ export function AdminPage() {
         })
       });
       setNewEmp({ fullName: '', jobTitle: '', phone: '', email: '', hireDate: new Date().toISOString().slice(0, 10), baseSalary: '7000' });
+      setSuccessMsg('Employee added successfully.');
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed adding employee.');
@@ -159,6 +162,7 @@ export function AdminPage() {
         body: JSON.stringify({ roomCode: newOp.roomCode, name: newOp.name, isActive: true })
       });
       setNewOp({ roomCode: '', name: '' });
+      setSuccessMsg('Operatory chair added successfully.');
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed creating chair.');
@@ -183,6 +187,7 @@ export function AdminPage() {
         })
       });
       setNewProc({ code: '', name: '', category: 3, defaultDurationMinutes: 30, defaultPrice: '1000', requiresTooth: true, requiresSurface: false });
+      setSuccessMsg('Dental procedure added successfully.');
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed adding procedure.');
@@ -508,7 +513,13 @@ export function AdminPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {auditLogs.map((l) => (
+                {auditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                      No audit log entries match the current filter.
+                    </td>
+                  </tr>
+                ) : auditLogs.map((l) => (
                   <tr key={l.id}>
                     <td className="px-4 py-2.5 font-mono">{new Date(l.timestampUtc).toLocaleString()}</td>
                     <td className="px-4 py-2.5">{l.userId ?? 'Anon'}</td>

@@ -8,6 +8,7 @@ import type { PagedResult, PatientSummary } from '../types/api';
 export function PatientsPage() {
   const { hasRole } = useAuth();
   const canCreate = hasRole('Admin', 'Receptionist');
+  const canSeeAlerts = !hasRole('Accountant') || hasRole('Admin');
 
   const [data, setData] = useState<PagedResult<PatientSummary> | null>(null);
   const [search, setSearch] = useState('');
@@ -33,7 +34,7 @@ export function PatientsPage() {
     const q = new URLSearchParams({ pageNumber: String(page), pageSize: '15' });
     if (search.trim()) q.set('search', search.trim());
     if (genderFilter) q.set('gender', genderFilter);
-    if (alertsOnly) q.set('hasAlerts', 'true');
+    if (alertsOnly && canSeeAlerts) q.set('hasAlerts', 'true');
     apiFetch<PagedResult<PatientSummary>>(`/api/patients?${q.toString()}`)
       .then(setData)
       .catch((e) => setError(e.message));
@@ -210,17 +211,19 @@ export function PatientsPage() {
             <option value="1">Male</option>
             <option value="2">Female</option>
           </select>
-          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={alertsOnly}
-              onChange={(e) => {
-                setAlertsOnly(e.target.checked);
-                setPage(1);
-              }}
-            />
-            Medical Alerts Only
-          </label>
+          {canSeeAlerts && (
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={alertsOnly}
+                onChange={(e) => {
+                  setAlertsOnly(e.target.checked);
+                  setPage(1);
+                }}
+              />
+              Medical Alerts Only
+            </label>
+          )}
           {data && <span className="text-xs text-slate-500 ml-auto">{data.totalCount} total</span>}
         </div>
 
@@ -232,41 +235,57 @@ export function PatientsPage() {
                 <th className="px-4 py-3">Patient</th>
                 <th className="px-4 py-3">DOB / Gender</th>
                 <th className="px-4 py-3">Phone</th>
-                <th className="px-4 py-3">Alerts</th>
+                {canSeeAlerts && <th className="px-4 py-3">Alerts</th>}
                 <th className="px-4 py-3 text-right">Profile</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data?.items.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50/80">
-                  <td className="px-4 py-3 font-mono text-xs font-semibold text-teal-700">{p.patientCode}</td>
-                  <td className="px-4 py-3 font-semibold text-slate-900 flex items-center gap-2">
-                    <User className="w-4 h-4 text-slate-400" />
-                    {p.fullName}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {p.dateOfBirth} · {p.gender === 1 ? 'Male' : 'Female'}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{p.phone}</td>
-                  <td className="px-4 py-3">
-                    {p.hasMedicalAlerts ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
-                        <AlertTriangle className="w-3 h-3" /> Medical Alert
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-400">None</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Link
-                      to={`/patients/${p.id}`}
-                      className="inline-flex px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-teal-600 text-white text-xs font-semibold transition-colors"
-                    >
-                      Open 360°
-                    </Link>
+              {!data ? (
+                <tr>
+                  <td colSpan={canSeeAlerts ? 6 : 5} className="px-4 py-8 text-center text-slate-400">
+                    Loading patients...
                   </td>
                 </tr>
-              ))}
+              ) : data.items.length === 0 ? (
+                <tr>
+                  <td colSpan={canSeeAlerts ? 6 : 5} className="px-4 py-8 text-center text-slate-400">
+                    No patients match your current search or filter.
+                  </td>
+                </tr>
+              ) : (
+                data.items.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-50/80">
+                    <td className="px-4 py-3 font-mono text-xs font-semibold text-teal-700">{p.patientCode}</td>
+                    <td className="px-4 py-3 font-semibold text-slate-900 flex items-center gap-2">
+                      <User className="w-4 h-4 text-slate-400" />
+                      {p.fullName}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {p.dateOfBirth} · {p.gender === 1 ? 'Male' : 'Female'}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">{p.phone}</td>
+                    {canSeeAlerts && (
+                      <td className="px-4 py-3">
+                        {p.hasMedicalAlerts ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                            <AlertTriangle className="w-3 h-3" /> Medical Alert
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">None</span>
+                        )}
+                      </td>
+                    )}
+                    <td className="px-4 py-3 text-right">
+                      <Link
+                        to={`/patients/${p.id}`}
+                        className="inline-flex px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-teal-600 text-white text-xs font-semibold transition-colors"
+                      >
+                        Open 360°
+                      </Link>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

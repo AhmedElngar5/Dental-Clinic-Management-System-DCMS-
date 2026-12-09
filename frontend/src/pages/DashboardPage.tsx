@@ -59,6 +59,12 @@ export function DashboardPage() {
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>
       )}
 
+      {!summary && !error && (
+        <div className="p-6 rounded-xl bg-white border border-slate-200 text-sm text-slate-500">
+          Loading dashboard metrics...
+        </div>
+      )}
+
       {summary && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -154,17 +160,21 @@ export function DashboardPage() {
                           Billed: {pt.billedAmount.toLocaleString()} · Collected: {pt.collectedAmount.toLocaleString()} EGP
                         </span>
                       </div>
-                      <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden flex gap-0.5">
-                        <div
-                          className="bg-blue-500 h-full"
-                          style={{ width: `${(pt.billedAmount / maxVal) * 100}%` }}
-                          title={`Billed: ${pt.billedAmount}`}
-                        />
-                        <div
-                          className="bg-emerald-500 h-full"
-                          style={{ width: `${(pt.collectedAmount / maxVal) * 100}%` }}
-                          title={`Collected: ${pt.collectedAmount}`}
-                        />
+                      <div className="space-y-1">
+                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="bg-blue-500 h-full rounded-full"
+                            style={{ width: `${Math.min(100, (pt.billedAmount / maxVal) * 100)}%` }}
+                            title={`Billed: ${pt.billedAmount}`}
+                          />
+                        </div>
+                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="bg-emerald-500 h-full rounded-full"
+                            style={{ width: `${Math.min(100, (pt.collectedAmount / maxVal) * 100)}%` }}
+                            title={`Collected: ${pt.collectedAmount}`}
+                          />
+                        </div>
                       </div>
                     </div>
                   );

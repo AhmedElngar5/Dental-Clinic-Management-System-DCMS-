@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -28,6 +28,7 @@ import {
   type MedicalRecord,
   type PagedResult,
   type PatientAttachment,
+  type PatientDetail,
   type PatientOverview,
   type Prescription,
   type Procedure,
@@ -39,7 +40,7 @@ type Tab = 'overview' | 'odontogram' | 'records' | 'plans' | 'prescriptions' | '
 export function PatientProfilePage() {
   const { id } = useParams<{ id: string }>();
   const patientId = Number(id);
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
 
   const isDoctor = hasRole('Doctor');
   const isClinicalRead = hasRole('Doctor', 'Admin');
@@ -49,6 +50,7 @@ export function PatientProfilePage() {
 
   const [tab, setTab] = useState<Tab>(isAccountantOnly ? 'plans' : 'overview');
   const [overview, setOverview] = useState<PatientOverview | null>(null);
+  const [patientDetail, setPatientDetail] = useState<PatientDetail | null>(null);
   const [records, setRecords] = useState<MedicalRecord[]>([]);
   const [plans, setPlans] = useState<TreatmentPlan[]>([]);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
@@ -105,12 +107,22 @@ export function PatientProfilePage() {
 
   const [uploadCategory, setUploadCategory] = useState<number>(isClinicalRead ? 1 : 5);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadAll = () => {
     setError(null);
     if (!isAccountantOnly) {
-      apiFetch<PatientOverview>(`/api/patients/${patientId}/overview`).then(setOverview).catch((e) => setError(e.message));
+      apiFetch<PatientOverview>(`/api/patients/${patientId}/overview`)
+        .then((ov) => {
+          setOverview(ov);
+          setPatientDetail(ov.patient);
+        })
+        .catch((e) => setError(e.message));
       apiFetch<PatientAttachment[]>(`/api/patients/${patientId}/attachments`).then(setAttachments).catch(() => {});
+    } else {
+      apiFetch<PatientDetail>(`/api/patients/${patientId}`)
+        .then(setPatientDetail)
+        .catch((e) => setError(e.message));
     }
     apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`)
       .then((r) => setPlans(r.items))
@@ -357,6 +369,7 @@ export function PatientProfilePage() {
     try {
       await apiFetch(`/api/patients/${patientId}/attachments`, { method: 'POST', body: fd });
       setUploadFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'File upload failed.');
@@ -395,7 +408,7 @@ export function PatientProfilePage() {
     }
   };
 
-  const patient = overview?.patient;
+  const patient = overview?.patient ?? patientDetail;
 
   return (
     <div className="space-y-5">
@@ -645,7 +658,7 @@ export function PatientProfilePage() {
                     <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${rec.status === 2 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                       {rec.status === 2 ? 'Finalized (Locked)' : 'Draft'}
                     </span>
-                    {isDoctor && rec.status === 1 && (
+                    {isDoctor && rec.status === 1 && user?.doctorId === rec.doctorId && (
                       <>
                         <button type="button" onClick={() => startEditDraft(rec)} className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer">
                           Edit Draft
@@ -810,12 +823,12 @@ export function PatientProfilePage() {
                       <span className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700">
                         {TREATMENT_ITEM_STATUS[item.status]}
                       </span>
-                      {isDoctor && item.status === 1 && (
+                      {isDoctor && tp.status !== 6 && (user?.doctorId === tp.doctorId || user?.doctorId === item.assignedDoctorId) && item.status === 1 && (
                         <button type="button" onClick={() => handleUpdateItemStatus(tp.id, item.id, 2)} className="px-2 py-1 rounded bg-indigo-50 text-indigo-700 text-xs font-semibold cursor-pointer">
                           Start
                         </button>
                       )}
-                      {isDoctor && item.status !== 3 && item.status !== 4 && (
+                      {isDoctor && tp.status !== 6 && (user?.doctorId === tp.doctorId || user?.doctorId === item.assignedDoctorId) && item.status !== 3 && item.status !== 4 && (
                         <>
                           <button type="button" onClick={() => handleUpdateItemStatus(tp.id, item.id, 3)} className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer">
                             Mark Completed
@@ -954,6 +967,7 @@ export function PatientProfilePage() {
                 ))}
             </select>
             <input
+              ref={fileInputRef}
               type="file"
               accept=".jpg,.jpeg,.png,.webp,.pdf,.dcm"
               onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}

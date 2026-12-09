@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CreditCard, Plus, Printer, RotateCcw, Send } from 'lucide-react';
+import { CreditCard, Plus, Printer, RotateCcw, Search, Send } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -30,6 +30,8 @@ export function BillingPage() {
   const [view, setView] = useState<'invoices' | 'payments'>('invoices');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('');
   const [patients, setPatients] = useState<PatientSummary[]>([]);
   const [selectedPatientPlans, setSelectedPatientPlans] = useState<TreatmentPlan[]>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -53,8 +55,11 @@ export function BillingPage() {
     notes: ''
   });
 
-  const load = () => {
-    apiFetch<PagedResult<Invoice>>('/api/invoices?pageSize=50')
+  const load = (searchTerm = invoiceSearch, statusTerm = invoiceStatusFilter) => {
+    const q = new URLSearchParams({ pageSize: '50' });
+    if (searchTerm.trim()) q.set('search', searchTerm.trim());
+    if (statusTerm) q.set('status', statusTerm);
+    apiFetch<PagedResult<Invoice>>(`/api/invoices?${q.toString()}`)
       .then((res) => setInvoices(res.items))
       .catch((e) => setError(e.message));
     if (canManageBilling) {
@@ -65,9 +70,12 @@ export function BillingPage() {
   };
 
   useEffect(() => {
-    load();
     apiFetch<PagedResult<PatientSummary>>('/api/patients?pageSize=100').then((r) => setPatients(r.items)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    load(invoiceSearch, invoiceStatusFilter);
+  }, [invoiceSearch, invoiceStatusFilter]);
 
   const handlePatientSelect = (pid: string) => {
     setNewInv({ ...newInv, patientId: pid, selectedItemIds: [] });
@@ -411,7 +419,30 @@ export function BillingPage() {
       )}
 
       {view === 'invoices' ? (
-        <div className="no-print bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <div className="no-print space-y-3">
+          <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[200px] max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={invoiceSearch}
+                onChange={(e) => setInvoiceSearch(e.target.value)}
+                placeholder="Search by invoice #, patient name, or code..."
+                className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+            <select
+              value={invoiceStatusFilter}
+              onChange={(e) => setInvoiceStatusFilter(e.target.value)}
+              className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+            >
+              <option value="">All Statuses</option>
+              {Object.entries(INVOICE_STATUS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
               <tr>
@@ -479,6 +510,7 @@ export function BillingPage() {
               })}
             </tbody>
           </table>
+          </div>
         </div>
       ) : (
         <div className="no-print bg-white rounded-xl border border-slate-200 overflow-x-auto">
