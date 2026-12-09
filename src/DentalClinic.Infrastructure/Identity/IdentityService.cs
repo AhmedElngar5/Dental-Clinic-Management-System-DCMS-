@@ -78,13 +78,25 @@ public class IdentityService : IIdentityService
             query = query.Where(u => u.IsActive == isActive.Value);
 
         var users = await query.OrderBy(u => u.FullName).ToListAsync(ct);
+        var userIds = users.Select(u => u.Id).ToList();
         var doctorLookup = await _db.Doctors.AsNoTracking()
             .ToDictionaryAsync(d => d.UserId, d => (int?)d.Id, ct);
+
+        var roleRows = await (
+            from ur in _db.UserRoles.AsNoTracking()
+            join r in _db.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            where userIds.Contains(ur.UserId) && r.Name != null
+            select new { ur.UserId, RoleName = r.Name! }
+        ).ToListAsync(ct);
+
+        var rolesLookup = roleRows
+            .GroupBy(x => x.UserId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.RoleName).OrderBy(n => n).ToList());
 
         var results = new List<IdentityUserSummary>(users.Count);
         foreach (var user in users)
         {
-            var roles = (await _userManager.GetRolesAsync(user)).ToList();
+            var roles = rolesLookup.GetValueOrDefault(user.Id, []);
             if (!string.IsNullOrWhiteSpace(role) && !roles.Contains(role, StringComparer.OrdinalIgnoreCase))
                 continue;
 
@@ -96,7 +108,8 @@ public class IdentityService : IIdentityService
                 user.IsActive,
                 roles,
                 doctorId,
-                user.CreatedAtUtc));
+                user.CreatedAtUtc,
+                user.SecurityStamp));
         }
 
         return results;
@@ -205,6 +218,16 @@ public class IdentityService : IIdentityService
 
         var addRes = await _userManager.AddToRolesAsync(user, requestedRoles);
         EnsureIdentitySucceeded(addRes);
+
+        // Rotate security stamp & revoke refresh tokens so role changes take effect immediately
+        await _userManager.UpdateSecurityStampAsync(user);
+        var activeTokens = await _db.RefreshTokens
+            .Where(t => t.UserId == userId && t.RevokedAtUtc == null)
+            .ToListAsync(ct);
+        var now = _dateTime.UtcNow;
+        foreach (var token in activeTokens)
+            token.RevokedAtUtc = now;
+        await _db.SaveChangesAsync(ct);
     }
 
     public async Task ChangeOwnPasswordAsync(int userId, string currentPassword, string newPassword, CancellationToken ct = default)
@@ -271,7 +294,8 @@ public class IdentityService : IIdentityService
             user.IsActive,
             roles,
             doctorId,
-            user.CreatedAtUtc);
+            user.CreatedAtUtc,
+            user.SecurityStamp);
     }
 
     private static void EnsureIdentitySucceeded(IdentityResult result)

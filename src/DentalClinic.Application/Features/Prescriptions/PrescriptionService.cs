@@ -170,34 +170,39 @@ public class PrescriptionService : IPrescriptionService
         }
 
         var now = _dateTime.UtcNow;
-        var nextNum = (await _db.Prescriptions.MaxAsync(p => (int?)p.Id, ct) ?? 0) + 1;
-
-        var rx = new Prescription
+        var rx = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
-            PrescriptionNumber = $"RX-{now:yyyy}-{nextNum:D4}",
-            PatientId = request.PatientId,
-            DoctorId = doctorId,
-            MedicalRecordId = request.MedicalRecordId,
-            AppointmentId = request.AppointmentId,
-            IssuedAtUtc = now,
-            Notes = request.Notes?.Trim()
-        };
+            await _db.AcquireNamedLockAsync("DCMS_CodeGen_Prescription", innerCt);
+            var nextNum = (await _db.Prescriptions.MaxAsync(p => (int?)p.Id, innerCt) ?? 0) + 1;
 
-        foreach (var item in request.Items)
-        {
-            rx.Items.Add(new PrescriptionItem
+            var created = new Prescription
             {
-                MedicationName = item.MedicationName.Trim(),
-                Dosage = item.Dosage.Trim(),
-                Frequency = item.Frequency.Trim(),
-                DurationDays = item.DurationDays,
-                Quantity = item.Quantity?.Trim(),
-                Instructions = item.Instructions?.Trim()
-            });
-        }
+                PrescriptionNumber = $"RX-{now:yyyy}-{nextNum:D4}",
+                PatientId = request.PatientId,
+                DoctorId = doctorId,
+                MedicalRecordId = request.MedicalRecordId,
+                AppointmentId = request.AppointmentId,
+                IssuedAtUtc = now,
+                Notes = request.Notes?.Trim()
+            };
 
-        _db.Prescriptions.Add(rx);
-        await _db.SaveChangesAsync(ct);
+            foreach (var item in request.Items)
+            {
+                created.Items.Add(new PrescriptionItem
+                {
+                    MedicationName = item.MedicationName.Trim(),
+                    Dosage = item.Dosage.Trim(),
+                    Frequency = item.Frequency.Trim(),
+                    DurationDays = item.DurationDays,
+                    Quantity = item.Quantity?.Trim(),
+                    Instructions = item.Instructions?.Trim()
+                });
+            }
+
+            _db.Prescriptions.Add(created);
+            await _db.SaveChangesAsync(innerCt);
+            return created;
+        }, ct);
 
         await _audit.LogAsync("PrescriptionIssued", nameof(Prescription), rx.Id.ToString(), null, new { rx.PrescriptionNumber, request.PatientId }, ct: ct);
         return await GetByIdAsync(rx.Id, ct);

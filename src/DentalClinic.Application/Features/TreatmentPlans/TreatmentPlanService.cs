@@ -303,24 +303,30 @@ public class TreatmentPlanService : ITreatmentPlanService
             throw new NotFoundException("Active Patient", request.PatientId);
 
         var now = _dateTime.UtcNow;
-        var nextNum = (await _db.TreatmentPlans.MaxAsync(tp => (int?)tp.Id, ct) ?? 0) + 1;
-
-        var plan = new TreatmentPlan
+        var plan = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
-            PlanNumber = $"TP-{now:yyyy}-{nextNum:D4}",
-            PatientId = request.PatientId,
-            DoctorId = doctorId,
-            Title = request.Title.Trim(),
-            ClinicalNotes = request.ClinicalNotes?.Trim(),
-            Status = request.InitialStatus is TreatmentPlanStatus.Draft or TreatmentPlanStatus.Proposed or TreatmentPlanStatus.Approved
-                ? request.InitialStatus
-                : TreatmentPlanStatus.Proposed
-        };
+            await _db.AcquireNamedLockAsync("DCMS_CodeGen_TreatmentPlan", innerCt);
+            var nextNum = (await _db.TreatmentPlans.MaxAsync(tp => (int?)tp.Id, innerCt) ?? 0) + 1;
 
-        await AddValidatedItemsAsync(plan, request.Items, doctorId, ct);
+            var created = new TreatmentPlan
+            {
+                PlanNumber = $"TP-{now:yyyy}-{nextNum:D4}",
+                PatientId = request.PatientId,
+                DoctorId = doctorId,
+                Title = request.Title.Trim(),
+                ClinicalNotes = request.ClinicalNotes?.Trim(),
+                Status = request.InitialStatus is TreatmentPlanStatus.Draft or TreatmentPlanStatus.Proposed or TreatmentPlanStatus.Approved
+                    ? request.InitialStatus
+                    : TreatmentPlanStatus.Proposed
+            };
 
-        _db.TreatmentPlans.Add(plan);
-        await _db.SaveChangesAsync(ct);
+            await AddValidatedItemsAsync(created, request.Items, doctorId, innerCt);
+
+            _db.TreatmentPlans.Add(created);
+            await _db.SaveChangesAsync(innerCt);
+            return created;
+        }, ct);
+
         await _audit.LogAsync("TreatmentPlanCreated", nameof(TreatmentPlan), plan.Id.ToString(), null, new { plan.PlanNumber, request.PatientId }, ct: ct);
 
         return await GetByIdAsync(plan.Id, ct);

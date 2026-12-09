@@ -79,7 +79,8 @@ public sealed record IdentityUserSummary(
     bool IsActive,
     IReadOnlyList<string> Roles,
     int? DoctorId,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    [property: System.Text.Json.Serialization.JsonIgnore] string? SecurityStamp = null);
 
 public interface IIdentityService
 {

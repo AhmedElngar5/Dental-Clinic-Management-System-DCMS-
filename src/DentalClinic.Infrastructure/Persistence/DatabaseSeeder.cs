@@ -216,7 +216,7 @@ public static class DatabaseSeeder
                     Email = "youssef.ibrahim@example.com",
                     Address = "Zamalek, Cairo",
                     Allergies = "Penicillin",
-                    ChronicConditions = "None",
+                    ChronicConditions = null,
                     IsActive = true
                 },
                 new Patient

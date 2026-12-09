@@ -311,29 +311,35 @@ public class PatientService : IPatientService
         if (nationalId is not null && await _db.Patients.AnyAsync(p => p.NationalId == nationalId, ct))
             throw new ConflictException($"A patient with National ID '{nationalId}' already exists.");
 
-        var nextNum = (await _db.Patients.MaxAsync(p => (int?)p.Id, ct) ?? 0) + 1;
-        var entity = new Patient
+        var entity = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
-            PatientCode = $"PAT-{nextNum:D4}",
-            FirstName = request.FirstName.Trim(),
-            LastName = request.LastName.Trim(),
-            DateOfBirth = request.DateOfBirth,
-            Gender = request.Gender,
-            Phone = request.Phone.Trim(),
-            AlternatePhone = request.AlternatePhone?.Trim(),
-            Email = request.Email?.Trim(),
-            NationalId = nationalId,
-            Address = request.Address?.Trim(),
-            EmergencyContactName = request.EmergencyContactName?.Trim(),
-            EmergencyContactPhone = request.EmergencyContactPhone?.Trim(),
-            Allergies = request.Allergies?.Trim(),
-            ChronicConditions = request.ChronicConditions?.Trim(),
-            MedicalNotes = request.MedicalNotes?.Trim(),
-            IsActive = true
-        };
+            await _db.AcquireNamedLockAsync("DCMS_CodeGen_Patient", innerCt);
+            var nextNum = (await _db.Patients.MaxAsync(p => (int?)p.Id, innerCt) ?? 0) + 1;
+            var created = new Patient
+            {
+                PatientCode = $"PAT-{nextNum:D4}",
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                DateOfBirth = request.DateOfBirth,
+                Gender = request.Gender,
+                Phone = request.Phone.Trim(),
+                AlternatePhone = request.AlternatePhone?.Trim(),
+                Email = request.Email?.Trim(),
+                NationalId = nationalId,
+                Address = request.Address?.Trim(),
+                EmergencyContactName = request.EmergencyContactName?.Trim(),
+                EmergencyContactPhone = request.EmergencyContactPhone?.Trim(),
+                Allergies = request.Allergies?.Trim(),
+                ChronicConditions = request.ChronicConditions?.Trim(),
+                MedicalNotes = request.MedicalNotes?.Trim(),
+                IsActive = true
+            };
 
-        _db.Patients.Add(entity);
-        await _db.SaveChangesAsync(ct);
+            _db.Patients.Add(created);
+            await _db.SaveChangesAsync(innerCt);
+            return created;
+        }, ct);
+
         await _audit.LogAsync("PatientCreated", nameof(Patient), entity.Id.ToString(), null, new { entity.PatientCode }, ct: ct);
 
         return MapDetailDto(entity);
@@ -460,7 +466,15 @@ public class PatientService : IPatientService
         };
 
         _db.PatientAttachments.Add(entity);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            await _fileStorage.DeleteIfExistsAsync(patientId, stored.StoredFileName, CancellationToken.None);
+            throw;
+        }
         await _audit.LogAsync("PatientAttachmentUploaded", nameof(PatientAttachment), entity.Id.ToString(), null, new { patientId, category, stored.FileSizeBytes }, ct: ct);
 
         return new PatientAttachmentDto(

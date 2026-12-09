@@ -572,6 +572,19 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest, overLongRx.StatusCode);
     }
 
+    private static DateOnly NextWeekday(DateOnly start, DayOfWeek target)
+    {
+        int diff = ((int)target - (int)start.DayOfWeek + 7) % 7;
+        return start.AddDays(diff);
+    }
+}
+
+public class SecurityAndBusinessLogicAuditTests : IClassFixture<ClinicApiFactory>
+{
+    private readonly ClinicApiFactory _factory;
+
+    public SecurityAndBusinessLogicAuditTests(ClinicApiFactory factory) => _factory = factory;
+
     [Fact]
     public async Task BusinessLogic_PatientOverlapBlocked_InactiveDoctorBlocked_And_PatientGuards()
     {
@@ -648,6 +661,57 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
             await admin.PutAsJsonAsync($"/api/doctors/{omar.Id}", new UpdateDoctorRequest(
                 omar.FullName, omar.Specialization, omar.LicenseNumber, omar.Phone, omar.ConsultationFee, omar.ColorHex, true));
         }
+    }
+
+    [Fact]
+    public async Task SecurityStamp_RoleDemotionInvalidatesJwt_And_ConcurrentPatientCreationHasNoCodeCollisions()
+    {
+        var anon = _factory.CreateClient();
+        var admin = await _factory.CreateAuthenticatedClientAsync("admin@dentalclinic.local");
+        var recep = await _factory.CreateAuthenticatedClientAsync("reception@dentalclinic.local");
+
+        // 1. Create a temporary Admin user, sign in, verify Admin access
+        var tempEmail = $"temp.admin.{Guid.NewGuid():N}@dentalclinic.local";
+        var createRes = await admin.PostAsJsonAsync("/api/users", new CreateUserRequest(
+            tempEmail, "Temp Admin", "TempAdmin@2026!", [ClinicRoles.Admin]));
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var tempUser = (await createRes.Content.ReadFromJsonAsync<IdentityUserSummary>())!;
+
+        var loginRes = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequest(tempEmail, "TempAdmin@2026!"));
+        Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
+        var auth = (await loginRes.Content.ReadFromJsonAsync<AuthResponse>())!;
+
+        var tempClient = _factory.CreateClient();
+        tempClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await tempClient.GetAsync("/api/users")).StatusCode);
+
+        // Demote temp user from Admin -> Receptionist: existing JWT & refresh token must be invalidated immediately (401)
+        var demoteRes = await admin.PutAsJsonAsync($"/api/users/{tempUser.Id}/roles",
+            new UpdateUserRolesRequest([ClinicRoles.Receptionist]));
+        Assert.Equal(HttpStatusCode.NoContent, demoteRes.StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tempClient.GetAsync("/api/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tempClient.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anon.PostAsJsonAsync("/api/auth/refresh-token", new RefreshTokenRequest(auth.RefreshToken))).StatusCode);
+
+        // 2. Concurrent patient registrations must all succeed (201) with distinct PatientCodes (no 500 collision)
+        var tasks = Enumerable.Range(1, 3).Select(i => recep.PostAsJsonAsync("/api/patients", new CreatePatientRequest(
+            $"Concurrent{i}", "Patient", new DateOnly(1993, 3, i), Gender.Male, $"+20109900112{i}",
+            null, null, null, null, null, null, null, "None", null))).ToArray();
+
+        var responses = await Task.WhenAll(tasks);
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.Created, r.StatusCode));
+
+        var createdPatients = new List<PatientDetailDto>();
+        foreach (var r in responses)
+        {
+            createdPatients.Add((await r.Content.ReadFromJsonAsync<PatientDetailDto>())!);
+        }
+
+        Assert.Equal(3, createdPatients.Select(p => p.PatientCode).Distinct().Count());
+        // ChronicConditions = "None" must NOT falsely trigger HasMedicalAlerts
+        Assert.All(createdPatients, p => Assert.False(p.HasMedicalAlerts));
     }
 
     private static DateOnly NextWeekday(DateOnly start, DayOfWeek target)

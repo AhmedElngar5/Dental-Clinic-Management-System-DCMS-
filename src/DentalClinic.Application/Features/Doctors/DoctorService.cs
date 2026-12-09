@@ -170,25 +170,31 @@ public class DoctorService : IDoctorService
         if (await _db.Doctors.AnyAsync(d => d.LicenseNumber == license, ct))
             throw new ConflictException($"A doctor with license number '{license}' already exists.");
 
-        var nextNum = (await _db.Doctors.MaxAsync(d => (int?)d.Id, ct) ?? 0) + 1;
-        var entity = new Doctor
+        var createdId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
-            UserId = request.UserId,
-            DoctorCode = $"DOC-{nextNum:D3}",
-            FullName = request.FullName.Trim(),
-            Specialization = request.Specialization.Trim(),
-            LicenseNumber = license,
-            Phone = request.Phone.Trim(),
-            ConsultationFee = request.ConsultationFee,
-            ColorHex = request.ColorHex.Trim(),
-            IsActive = true
-        };
+            await _db.AcquireNamedLockAsync("DCMS_CodeGen_Doctor", innerCt);
+            var nextNum = (await _db.Doctors.MaxAsync(d => (int?)d.Id, innerCt) ?? 0) + 1;
+            var entity = new Doctor
+            {
+                UserId = request.UserId,
+                DoctorCode = $"DOC-{nextNum:D3}",
+                FullName = request.FullName.Trim(),
+                Specialization = request.Specialization.Trim(),
+                LicenseNumber = license,
+                Phone = request.Phone.Trim(),
+                ConsultationFee = request.ConsultationFee,
+                ColorHex = request.ColorHex.Trim(),
+                IsActive = true
+            };
 
-        _db.Doctors.Add(entity);
-        await _db.SaveChangesAsync(ct);
-        await _audit.LogAsync("DoctorCreated", nameof(Doctor), entity.Id.ToString(), null, new { entity.DoctorCode, entity.UserId }, ct: ct);
+            _db.Doctors.Add(entity);
+            await _db.SaveChangesAsync(innerCt);
+            return entity;
+        }, ct);
 
-        return await GetByIdAsync(entity.Id, ct);
+        await _audit.LogAsync("DoctorCreated", nameof(Doctor), createdId.Id.ToString(), null, new { createdId.DoctorCode, createdId.UserId }, ct: ct);
+
+        return await GetByIdAsync(createdId.Id, ct);
     }
 
     public async Task<DoctorDto> UpdateAsync(int id, UpdateDoctorRequest request, CancellationToken ct = default)

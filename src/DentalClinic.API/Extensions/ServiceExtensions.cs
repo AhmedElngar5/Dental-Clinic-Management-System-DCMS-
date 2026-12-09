@@ -69,14 +69,22 @@ public static class ServiceExtensions
                     }
 
                     var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
-                    var isActive = await db.Users.AsNoTracking()
+                    var userState = await db.Users.AsNoTracking()
                         .Where(u => u.Id == userId)
-                        .Select(u => (bool?)u.IsActive)
+                        .Select(u => new { u.IsActive, u.SecurityStamp })
                         .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
 
-                    if (isActive != true)
+                    if (userState is null || !userState.IsActive)
                     {
                         context.Fail("User account is deactivated or no longer exists.");
+                        return;
+                    }
+
+                    var tokenStamp = context.Principal?.FindFirstValue("sstamp");
+                    if (!string.IsNullOrEmpty(tokenStamp) &&
+                        !string.Equals(tokenStamp, userState.SecurityStamp, StringComparison.Ordinal))
+                    {
+                        context.Fail("Session has been invalidated due to a security update. Please sign in again.");
                     }
                 }
             };

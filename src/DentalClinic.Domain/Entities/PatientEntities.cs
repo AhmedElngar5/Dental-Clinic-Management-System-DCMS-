@@ -23,7 +23,17 @@ public class Patient : ConcurrencyAuditableEntity
     public bool IsActive { get; set; } = true;
 
     public string FullName => $"{FirstName} {LastName}".Trim();
-    public bool HasMedicalAlerts => !string.IsNullOrWhiteSpace(Allergies) || !string.IsNullOrWhiteSpace(ChronicConditions);
+    public bool HasMedicalAlerts => IsMeaningfulAlert(Allergies) || IsMeaningfulAlert(ChronicConditions);
+
+    private static bool IsMeaningfulAlert(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var trimmed = value.Trim();
+        return !trimmed.Equals("none", StringComparison.OrdinalIgnoreCase)
+            && !trimmed.Equals("n/a", StringComparison.OrdinalIgnoreCase)
+            && !trimmed.Equals("nil", StringComparison.OrdinalIgnoreCase)
+            && trimmed != "-";
+    }
 
     public ICollection<PatientAttachment> Attachments { get; set; } = [];
     public ICollection<Appointment> Appointments { get; set; } = [];
