@@ -572,6 +572,84 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest, overLongRx.StatusCode);
     }
 
+    [Fact]
+    public async Task BusinessLogic_PatientOverlapBlocked_InactiveDoctorBlocked_And_PatientGuards()
+    {
+        var admin = await _factory.CreateAuthenticatedClientAsync("admin@dentalclinic.local");
+        var recep = await _factory.CreateAuthenticatedClientAsync("reception@dentalclinic.local");
+        var docOmar = await _factory.CreateAuthenticatedClientAsync("dr.omar@dentalclinic.local");
+
+        // 1. Invalid phone format rejected (400 BadRequest)
+        var badPhoneResp = await recep.PostAsJsonAsync("/api/patients", new CreatePatientRequest(
+            "Bad", "Phone", new DateOnly(1995, 5, 5), Gender.Male, "abc-not-a-phone",
+            null, null, null, null, null, null, null, null, null));
+        Assert.Equal(HttpStatusCode.BadRequest, badPhoneResp.StatusCode);
+
+        // 2. Receptionist cannot deactivate a patient via PUT /api/patients/{id}
+        var patBefore = (await recep.GetFromJsonAsync<PatientDetailDto>("/api/patients/1"))!;
+        Assert.True(patBefore.IsActive);
+        var recepTryDeactivate = await recep.PutAsJsonAsync("/api/patients/1", new UpdatePatientRequest(
+            patBefore.FirstName, patBefore.LastName, patBefore.DateOfBirth, patBefore.Gender, patBefore.Phone,
+            patBefore.AlternatePhone, patBefore.Email, patBefore.NationalId, patBefore.Address,
+            patBefore.EmergencyContactName, patBefore.EmergencyContactPhone,
+            patBefore.Allergies, patBefore.ChronicConditions, patBefore.MedicalNotes,
+            false, patBefore.RowVersion));
+        Assert.Equal(HttpStatusCode.OK, recepTryDeactivate.StatusCode);
+        var patAfter = (await recepTryDeactivate.Content.ReadFromJsonAsync<PatientDetailDto>())!;
+        Assert.True(patAfter.IsActive);
+
+        // 3. Same patient cannot be double-booked with two different doctors at overlapping times (409 Conflict)
+        var doctors = (await recep.GetFromJsonAsync<List<DoctorDto>>("/api/doctors"))!;
+        var salma = doctors.First(d => d.FullName.Contains("Salma"));
+        var omar = doctors.First(d => d.FullName.Contains("Omar"));
+
+        // Both Salma (09:00-17:00 Cairo) and Omar (12:00-20:00 Cairo) work on future Wednesday at 13:00 Cairo (11:00 UTC)
+        var wed = NextWeekday(DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(28)), DayOfWeek.Wednesday);
+        var sharedSlotUtc = new DateTime(wed.Year, wed.Month, wed.Day, 11, 0, 0, DateTimeKind.Utc);
+
+        var bookSalma = await recep.PostAsJsonAsync("/api/appointments",
+            new CreateAppointmentRequest(1, salma.Id, null, null, sharedSlotUtc, 30, "Salma Visit", null));
+        Assert.Equal(HttpStatusCode.Created, bookSalma.StatusCode);
+
+        var bookOmarSamePatientSameTime = await recep.PostAsJsonAsync("/api/appointments",
+            new CreateAppointmentRequest(1, omar.Id, null, null, sharedSlotUtc, 30, "Overlap Patient Visit", null));
+        Assert.Equal(HttpStatusCode.Conflict, bookOmarSamePatientSameTime.StatusCode);
+
+        // 4. Deactivated Doctor profile cannot perform clinical actions (403 Forbidden) until reactivated
+        var deactivateOmar = await admin.PutAsJsonAsync($"/api/doctors/{omar.Id}", new UpdateDoctorRequest(
+            omar.FullName, omar.Specialization, omar.LicenseNumber, omar.Phone, omar.ConsultationFee, omar.ColorHex, false));
+        Assert.Equal(HttpStatusCode.OK, deactivateOmar.StatusCode);
+
+        try
+        {
+            var blockedRecord = await docOmar.PostAsJsonAsync("/api/medical-records", new CreateMedicalRecordRequest(
+                1, null, null, "Blocked", null, "Blocked findings", null, false, []));
+            Assert.Equal(HttpStatusCode.Forbidden, blockedRecord.StatusCode);
+
+            var blockedChart = await docOmar.PostAsJsonAsync("/api/patients/1/dental-chart/conditions",
+                new RecordToothConditionRequest(16, ToothConditionType.Caries, true, false, false, false, false, SeverityLevel.Mild, null, null));
+            Assert.Equal(HttpStatusCode.Forbidden, blockedChart.StatusCode);
+
+            var blockedRx = await docOmar.PostAsJsonAsync("/api/prescriptions",
+                new CreatePrescriptionRequest(1, null, null, null,
+                    [new PrescriptionItemInput("Paracetamol", "500mg", "q8h", 3, null, null)]));
+            Assert.Equal(HttpStatusCode.Forbidden, blockedRx.StatusCode);
+
+            var procs = (await docOmar.GetFromJsonAsync<List<ProcedureDto>>("/api/procedures"))!;
+            var evalProc = procs.First(p => !p.RequiresTooth);
+            var blockedPlan = await docOmar.PostAsJsonAsync("/api/treatment-plans", new CreateTreatmentPlanRequest(
+                1, "Blocked Plan", null, TreatmentPlanStatus.Approved,
+                [new TreatmentItemInput(evalProc.Id, null, null, null, null, 0m, 1, null)]));
+            Assert.Equal(HttpStatusCode.Forbidden, blockedPlan.StatusCode);
+        }
+        finally
+        {
+            // Restore Dr. Omar active state for other tests in fixture
+            await admin.PutAsJsonAsync($"/api/doctors/{omar.Id}", new UpdateDoctorRequest(
+                omar.FullName, omar.Specialization, omar.LicenseNumber, omar.Phone, omar.ConsultationFee, omar.ColorHex, true));
+        }
+    }
+
     private static DateOnly NextWeekday(DateOnly start, DayOfWeek target)
     {
         int diff = ((int)target - (int)start.DayOfWeek + 7) % 7;

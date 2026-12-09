@@ -115,13 +115,18 @@ public sealed class CreatePatientRequestValidator : AbstractValidator<CreatePati
         RuleFor(x => x.LastName).NotEmpty().MaximumLength(80);
         RuleFor(x => x.DateOfBirth).LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow));
         RuleFor(x => x.Gender).IsInEnum();
-        RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
-        RuleFor(x => x.AlternatePhone).MaximumLength(30);
+        RuleFor(x => x.Phone).NotEmpty().MaximumLength(30)
+            .Matches(@"^\+?[0-9\s\-\(\)]{7,20}$").WithMessage("Phone number must contain 7 to 20 valid phone characters.");
+        RuleFor(x => x.AlternatePhone)
+            .Matches(@"^\+?[0-9\s\-\(\)]{7,20}$").When(x => !string.IsNullOrWhiteSpace(x.AlternatePhone))
+            .MaximumLength(30);
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
         RuleFor(x => x.NationalId).MaximumLength(30);
         RuleFor(x => x.Address).MaximumLength(300);
         RuleFor(x => x.EmergencyContactName).MaximumLength(120);
-        RuleFor(x => x.EmergencyContactPhone).MaximumLength(30);
+        RuleFor(x => x.EmergencyContactPhone)
+            .Matches(@"^\+?[0-9\s\-\(\)]{7,20}$").When(x => !string.IsNullOrWhiteSpace(x.EmergencyContactPhone))
+            .MaximumLength(30);
         RuleFor(x => x.Allergies).MaximumLength(500);
         RuleFor(x => x.ChronicConditions).MaximumLength(500);
         RuleFor(x => x.MedicalNotes).MaximumLength(1000);
@@ -136,13 +141,18 @@ public sealed class UpdatePatientRequestValidator : AbstractValidator<UpdatePati
         RuleFor(x => x.LastName).NotEmpty().MaximumLength(80);
         RuleFor(x => x.DateOfBirth).LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow));
         RuleFor(x => x.Gender).IsInEnum();
-        RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
-        RuleFor(x => x.AlternatePhone).MaximumLength(30);
+        RuleFor(x => x.Phone).NotEmpty().MaximumLength(30)
+            .Matches(@"^\+?[0-9\s\-\(\)]{7,20}$").WithMessage("Phone number must contain 7 to 20 valid phone characters.");
+        RuleFor(x => x.AlternatePhone)
+            .Matches(@"^\+?[0-9\s\-\(\)]{7,20}$").When(x => !string.IsNullOrWhiteSpace(x.AlternatePhone))
+            .MaximumLength(30);
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
         RuleFor(x => x.NationalId).MaximumLength(30);
         RuleFor(x => x.Address).MaximumLength(300);
         RuleFor(x => x.EmergencyContactName).MaximumLength(120);
-        RuleFor(x => x.EmergencyContactPhone).MaximumLength(30);
+        RuleFor(x => x.EmergencyContactPhone)
+            .Matches(@"^\+?[0-9\s\-\(\)]{7,20}$").When(x => !string.IsNullOrWhiteSpace(x.EmergencyContactPhone))
+            .MaximumLength(30);
         RuleFor(x => x.Allergies).MaximumLength(500);
         RuleFor(x => x.ChronicConditions).MaximumLength(500);
         RuleFor(x => x.MedicalNotes).MaximumLength(1000);
@@ -354,7 +364,11 @@ public class PatientService : IPatientService
         entity.Address = request.Address?.Trim();
         entity.EmergencyContactName = request.EmergencyContactName?.Trim();
         entity.EmergencyContactPhone = request.EmergencyContactPhone?.Trim();
-        entity.IsActive = request.IsActive;
+
+        if (_currentUser.IsInRole(ClinicRoles.Admin))
+        {
+            entity.IsActive = request.IsActive;
+        }
 
         // Only Doctors or Admin can update clinical allergy/chronic medical alerts; Receptionists update demographics only
         if (_currentUser.IsInRole(ClinicRoles.Doctor) || _currentUser.IsInRole(ClinicRoles.Admin))

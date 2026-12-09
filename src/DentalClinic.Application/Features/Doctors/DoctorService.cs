@@ -303,11 +303,16 @@ public class DoctorService : IDoctorService
 
     public async Task<DoctorTimeOffDto> CreateTimeOffAsync(int doctorId, CreateDoctorTimeOffRequest request, CancellationToken ct = default)
     {
-        if (!await _db.Doctors.AnyAsync(d => d.Id == doctorId, ct))
-            throw new NotFoundException(nameof(Doctor), doctorId);
+        var doctor = await _db.Doctors.AsNoTracking().FirstOrDefaultAsync(d => d.Id == doctorId, ct)
+            ?? throw new NotFoundException(nameof(Doctor), doctorId);
 
-        if (!_currentUser.IsInRole(ClinicRoles.Admin) && _currentUser.DoctorId != doctorId)
-            throw new ForbiddenException("Doctors may only submit time-off for their own profile.");
+        if (!_currentUser.IsInRole(ClinicRoles.Admin))
+        {
+            if (_currentUser.DoctorId != doctorId)
+                throw new ForbiddenException("Doctors may only submit time-off for their own profile.");
+            if (!doctor.IsActive)
+                throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
+        }
 
         var startUtc = NormalizeUtc(request.StartAtUtc);
         var endUtc = NormalizeUtc(request.EndAtUtc);

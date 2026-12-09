@@ -201,6 +201,9 @@ public class DentalChartService : IDentalChartService
         var doctorId = _currentUser.DoctorId
             ?? throw new ForbiddenException("Only authenticated Doctors may chart tooth conditions.");
 
+        if (!await _db.Doctors.AsNoTracking().AnyAsync(d => d.Id == doctorId && d.IsActive, ct))
+            throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
+
         if (!Enum.IsDefined(request.ConditionType))
             throw new ValidationAppException("conditionType", "Invalid tooth condition type.");
 

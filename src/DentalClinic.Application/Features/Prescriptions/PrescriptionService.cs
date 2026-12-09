@@ -149,6 +149,9 @@ public class PrescriptionService : IPrescriptionService
         var doctorId = _currentUser.DoctorId
             ?? throw new ForbiddenException("Only authenticated Doctors may issue prescriptions.");
 
+        if (!await _db.Doctors.AsNoTracking().AnyAsync(d => d.Id == doctorId && d.IsActive, ct))
+            throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
+
         if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId, ct))
             throw new NotFoundException(nameof(Patient), request.PatientId);
 

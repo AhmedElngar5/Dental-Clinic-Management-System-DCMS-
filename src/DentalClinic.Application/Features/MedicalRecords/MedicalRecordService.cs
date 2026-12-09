@@ -187,7 +187,7 @@ public class MedicalRecordService : IMedicalRecordService
     public async Task<MedicalRecordDto> CreateAsync(CreateMedicalRecordRequest request, CancellationToken ct = default)
     {
         await _createValidator.EnsureValidAsync(request, ct);
-        var doctorId = RequireDoctorId();
+        var doctorId = await RequireActiveDoctorIdAsync(ct);
 
         if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId, ct))
             throw new NotFoundException(nameof(Patient), request.PatientId);
@@ -248,7 +248,7 @@ public class MedicalRecordService : IMedicalRecordService
         if (request.Diagnoses.Any(d => string.IsNullOrWhiteSpace(d.Description) || d.Description.Trim().Length > 500 || !Enum.IsDefined(d.Severity)))
             throw new ValidationAppException("diagnoses", "Each diagnosis must have a valid severity and non-empty description (max 500 chars).");
 
-        var doctorId = RequireDoctorId();
+        var doctorId = await RequireActiveDoctorIdAsync(ct);
         var record = await _db.MedicalRecords
             .Include(m => m.Diagnoses)
             .FirstOrDefaultAsync(m => m.Id == id, ct)
@@ -290,7 +290,7 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<MedicalRecordDto> FinalizeAsync(int id, CancellationToken ct = default)
     {
-        var doctorId = RequireDoctorId();
+        var doctorId = await RequireActiveDoctorIdAsync(ct);
         var record = await _db.MedicalRecords.FirstOrDefaultAsync(m => m.Id == id, ct)
             ?? throw new NotFoundException(nameof(MedicalRecord), id);
 
@@ -308,7 +308,7 @@ public class MedicalRecordService : IMedicalRecordService
         if (string.IsNullOrWhiteSpace(request.AddendumNote) || request.AddendumNote.Trim().Length > 2000)
             throw new ValidationAppException("addendumNote", "Addendum text is required and cannot exceed 2000 characters.");
 
-        var doctorId = RequireDoctorId();
+        var doctorId = await RequireActiveDoctorIdAsync(ct);
         var record = await _db.MedicalRecords.FirstOrDefaultAsync(m => m.Id == id, ct)
             ?? throw new NotFoundException(nameof(MedicalRecord), id);
 
@@ -335,8 +335,17 @@ public class MedicalRecordService : IMedicalRecordService
         return new MedicalRecordAddendumDto(addendum.Id, addendum.AuthorDoctorId, doctorName, addendum.AddendumNote, addendum.CreatedAtUtc);
     }
 
-    private int RequireDoctorId() =>
-        _currentUser.DoctorId ?? throw new ForbiddenException("Only authenticated Doctors with an active Doctor profile may perform clinical charting.");
+    private async Task<int> RequireActiveDoctorIdAsync(CancellationToken ct)
+    {
+        var doctorId = _currentUser.DoctorId
+            ?? throw new ForbiddenException("Only authenticated Doctors with an active Doctor profile may perform clinical charting.");
+
+        var isActive = await _db.Doctors.AsNoTracking().AnyAsync(d => d.Id == doctorId && d.IsActive, ct);
+        if (!isActive)
+            throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
+
+        return doctorId;
+    }
 
     private static Diagnosis BuildDiagnosisEntity(DiagnosisInput input, DateTime now)
     {

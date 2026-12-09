@@ -254,8 +254,9 @@ public class AppointmentService : IAppointmentService
 
         var createdId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
+            await _db.AcquireNamedLockAsync($"DCMS_PatientBooking_{request.PatientId}", innerCt);
             await _db.AcquireBookingLockAsync(request.DoctorId, request.OperatoryId, innerCt);
-            await ValidateDoctorScheduleAndConflictsAsync(request.DoctorId, request.OperatoryId, startUtc, endUtc, excludeAppointmentId: null, innerCt);
+            await ValidateDoctorScheduleAndConflictsAsync(request.PatientId, request.DoctorId, request.OperatoryId, startUtc, endUtc, excludeAppointmentId: null, innerCt);
 
             var entity = new Appointment
             {
@@ -302,8 +303,9 @@ public class AppointmentService : IAppointmentService
             if (request.RowVersion is { Length: > 0 } && !existing.RowVersion.SequenceEqual(request.RowVersion))
                 throw new ConflictException("Appointment was modified by another user. Please refresh.");
 
+            await _db.AcquireNamedLockAsync($"DCMS_PatientBooking_{existing.PatientId}", innerCt);
             await _db.AcquireBookingLockAsync(request.DoctorId, request.OperatoryId, innerCt);
-            await ValidateDoctorScheduleAndConflictsAsync(request.DoctorId, request.OperatoryId, startUtc, endUtc, excludeAppointmentId: id, innerCt);
+            await ValidateDoctorScheduleAndConflictsAsync(existing.PatientId, request.DoctorId, request.OperatoryId, startUtc, endUtc, excludeAppointmentId: id, innerCt);
 
             existing.DoctorId = request.DoctorId;
             existing.OperatoryId = request.OperatoryId;
@@ -343,6 +345,11 @@ public class AppointmentService : IAppointmentService
                 if (_currentUser.DoctorId != appt.DoctorId)
                     throw new ForbiddenException("Doctors can only update status for their own appointments.");
 
+                var isActiveDoctor = await _db.Doctors.AsNoTracking()
+                    .AnyAsync(d => d.Id == _currentUser.DoctorId && d.IsActive, ct);
+                if (!isActiveDoctor)
+                    throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
+
                 if (request.NewStatus is not (AppointmentStatus.Completed or AppointmentStatus.NoShow))
                     throw new ForbiddenException("Doctors may only transition assigned appointments to Completed or NoShow.");
             }
@@ -362,6 +369,7 @@ public class AppointmentService : IAppointmentService
     }
 
     private async Task ValidateDoctorScheduleAndConflictsAsync(
+        int patientId,
         int doctorId,
         int? operatoryId,
         DateTime startUtc,
@@ -421,6 +429,17 @@ public class AppointmentService : IAppointmentService
 
         if (doctorConflict)
             throw new ConflictException($"Doctor '{doctor.FullName}' already has an overlapping appointment during this time window.");
+
+        var patientConflict = await _db.Appointments.AnyAsync(a =>
+            a.PatientId == patientId &&
+            (!excludeAppointmentId.HasValue || a.Id != excludeAppointmentId.Value) &&
+            a.Status != AppointmentStatus.Cancelled &&
+            a.Status != AppointmentStatus.NoShow &&
+            a.StartAtUtc < endUtc &&
+            a.EndAtUtc > startUtc, ct);
+
+        if (patientConflict)
+            throw new ConflictException("This patient already has an overlapping appointment during the requested time window.");
 
         if (operatoryId.HasValue)
         {
