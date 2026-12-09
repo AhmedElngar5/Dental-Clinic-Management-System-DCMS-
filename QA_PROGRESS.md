@@ -10,6 +10,7 @@
 - **Reports & Docs:** [UI_UX_AUDIT_REPORT.md](UI_UX_AUDIT_REPORT.md), [BUG_FIX_REPORT.md](BUG_FIX_REPORT.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md), [LOCALIZATION_AUDIT.md](LOCALIZATION_AUDIT.md)
 - **Design System (Milestone 2):** **COMPLETED & VERIFIED** ("Ceramic & Deep Cypress" clinical visual foundation, reusable UI library under `frontend/src/components/ui/`, controlled `Layout.tsx` shell, bilingual EN/AR `/design-system` showcase, `DESIGN_SYSTEM.md`)
 - **Bilingual Localization (Milestone 3):** **COMPLETED & VERIFIED** (ASP.NET Core `IStringLocalizer<SharedResource>` + `.resx` satellite assemblies + `RequestLocalizationMiddleware` + `.AspNetCore.Culture` cookie + React `LanguageProvider` + `Intl` formatters + localized global shell & all shared UI components + `LOCALIZATION_AUDIT.md`)
+- **Admin Interface Redesign (Milestone 4):** **COMPLETED & VERIFIED** (Redesigned & fully localized `DashboardPage`, `AdminPage`, `PatientsPage`, `DoctorsPage`, `AppointmentsPage` using Ceramic & Deep Cypress `ui/*` + EN/AR i18n; `0` physical directional classes; 14/14 Chrome EN/AR checks passed; unrelated clinical/billing/login pages intentionally untouched)
 - **Database (`(localdb)\MSSQLLocalDB` — `DentalClinicDb`):** Connected, 32 tables, 54 FKs, 26 CHECK constraints, 52 FDI teeth, PBKDF2-hashed Identity passwords, persistence verified directly via `sqlcmd`
 
 ## Completed Tasks
@@ -99,8 +100,25 @@
   - Chrome Playwright localization audit (`verify-localization-m3.mjs`): **16 / 16 PASSED** (switching EN/AR on desktop & mobile, `.AspNetCore.Culture` cookie + reload persistence, Arabic/English live API Identity errors, `Intl` formatting, shared UI components, right-docked desktop/mobile RTL drawers, `0px` overflow across all 8 routes in EN & AR on `1366×768` & `360×800`).
   - Documentation created: `LOCALIZATION_AUDIT.md`.
 
+## Milestone 4 — Admin Interface Redesign (EN LTR + AR RTL)
+- **Status:** **COMPLETED & VERIFIED** (stopped cleanly at end of Admin Interface Redesign; unrelated `PatientProfilePage.tsx`, `BillingPage.tsx`, and `LoginPage.tsx` intentionally left untouched)
+- **Pages Redesigned & Fully Localized (0 physical directional classes across all 5):**
+  1. `frontend/src/pages/DashboardPage.tsx` — Commercial KPI row (`StatCard`), clickable Today's Appointment Breakdown tiles deep-linking to `/appointments?status={1..6}`, Monthly/Yearly Revenue vs Collections with real Collection Rate %, Payment Methods share bars, logical RTL-safe Doctor Productivity table.
+  2. `frontend/src/pages/AdminPage.tsx` — Real 4-KPI admin summary strip, 5 ARIA tabs with live counts, searchable & filterable Users/Employees/Procedures tables, accessible Modals for all create/edit/role/password actions, fixed stray employee pagination bar in Users tab, added missing Clinic Email input (`#set-email`) in Settings tab, localized Audit Logs.
+  3. `frontend/src/pages/PatientsPage.tsx` — Commercial paginated directory with `CodePill`, culture-aware DOB, `Medical Alert` badge (hidden from Accountant), and `Register Patient` Modal with labeled `FormField`s and Medical Safety Screening section.
+  4. `frontend/src/pages/DoctorsPage.tsx` — Real KPI strip (total/active/specializations/unlinked doctor users), dynamic Specialization filter dropdown populated from live DB doctors, specialist cards with localized weekly shifts & days off, accessible Modals for Add Doctor, Edit Profile/Status, Weekly Schedule, and Time Off.
+  5. `frontend/src/pages/AppointmentsPage.tsx` — Supports `?doctorId=` and `?status=` deep-links, surfaces live `patientHasMedicalAlerts` badge (hidden from Accountant), accessible Book & Reschedule Modals (both with live Open Doctor Slots finder), audited `ConfirmReasonModal` cancellation, and localized workflow actions.
+- **Visual Defects Caught & Fixed During Chrome Screenshot Inspection:**
+  1. `frontend/src/components/ui/Card.tsx` (`PageHeader`): replaced `shrink-0` with `max-w-full` on `actions` wrapper so multi-button page headers wrap cleanly on `360px` mobile without clipping.
+  2. `frontend/src/pages/DoctorsPage.tsx`: wrapped shift times in inner `<span dir="ltr">` so Arabic shift tiles align day names and hours together cleanly.
+- **Verification Results:**
+  - `npm run build` (`tsc -b && vite build`): **PASSED** (0 errors; `HardcodedPasswordInProdBundle=False`).
+  - Physical directional CSS scan: **`0`** across all 5 redesigned pages (`DashboardPage`, `AdminPage`, `PatientsPage`, `DoctorsPage`, `AppointmentsPage`).
+  - Chrome Playwright bilingual audit (`verify-admin-redesign.mjs`): **14 / 14 PASSED** across EN LTR & AR RTL on Desktop (`1366×768`) and Small Mobile (`360×800`), including real `PUT /api/clinic/settings` persistence check, dynamic specialization filter, modal interactions, `0px` horizontal overflow across all 5 pages, 0 console/page/API errors, plus visual inspection of all desktop & mobile screenshots.
+  - Updated `UI_UX_AUDIT_REPORT.md` and `QA_PROGRESS.md`.
+
 ## Last Completed Action
-- Completed **Milestone 3**: Implemented complete bilingual ASP.NET Core + React localization foundation, RTL/LTR shell and shared component localization, culture-aware formatting, automated xUnit localization integration tests (**37 / 37 passed**), real-Chrome bilingual verification (**16 / 16 passed**), and created `LOCALIZATION_AUDIT.md`.
+- Completed **Admin Interface Redesign (Milestone 4)**: Redesigned and localized all 5 Administrator-facing pages (`DashboardPage`, `AdminPage`, `PatientsPage`, `DoctorsPage`, `AppointmentsPage`), fixed 2 visual bugs caught in Chrome screenshots, verified **14 / 14** Chrome EN/AR checks, and updated `UI_UX_AUDIT_REPORT.md` & `QA_PROGRESS.md`.
 
 ## Exact Next Action
-- Stopped cleanly at the end of Milestone 3 as instructed. Ready for Milestone 4 (redesigning & localizing individual role pages) when requested.
+- Stopped cleanly at the end of the Admin Interface Redesign milestone. Ready for the next role redesign milestone (e.g., Clinical Patient/Doctor Workspace, Billing, or Login) when requested.

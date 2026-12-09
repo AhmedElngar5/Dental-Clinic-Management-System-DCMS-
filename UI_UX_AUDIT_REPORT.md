@@ -192,3 +192,42 @@
   1. التصميم المعماري لـ DCMS هو نظام إدارة عيادة داخلي لموظفي العيادة الأربعة (`Admin`, `Receptionist`, `Doctor`, `Accountant`) وليس بوابة تسجيل ذاتي للمرضى أو طلبات التحاق للأطباء.
   2. أداة `chrome_devtools` MCP لم تكن متصلة بملف Chrome الافتراضي لأن Remote Debugging غير مفعّل عليه، وتم تنفيذ كامل اختبارات المتصفح الفعلية على Google Chrome المثبت محلياً عبر `playwright-core` (مع فحص بصري للقطات الشاشة).
   3. يلزم تثبيت Node.js 20+ في System PATH على الجهاز قبل استخدام `Start-Dev.bat` مباشرة.
+
+---
+
+## 12. تحديث مرحلة إعادة تصميم واجهات المدير (Admin Interface Redesign — Milestone 4)
+
+تمت إعادة تصميم وتوطين جميع صفحات الإدارة الخمس في MediCare DCMS بالكامل بهوية **Ceramic & Deep Cypress** ومكتبة `frontend/src/components/ui/*` والترجمة الثنائية اللغة (**العربية RTL والإنجليزية LTR**) بدون أي بيانات وهمية أو المساس بالعمليات الفعلية لقاعدة البيانات أو صفحات المريض/الطبيب السريرية الأخرى (`PatientProfilePage.tsx`, `BillingPage.tsx`, `LoginPage.tsx`):
+
+### الصفحات المُعاد تصميمها والتحسينات المُنفّذة:
+1. **[DashboardPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DashboardPage.tsx) (لوحة عمليات العيادة والتقارير والإحصائيات):**
+   - استبدال البطاقات والجداول التقليدية بـ `PageHeader`, `StatCard`, `Card`, `DataTableContainer`, `Table`, `CodePill`, `Badge`, `EmptyState`, `LoadingState`.
+   - تحويل بطاقات **توزيع مواعيد اليوم (Today's Appointment Breakdown)** لروابط تفاعلية تفتح صفحة المواعيد مُفلترة تلقائياً على الحالة (`/appointments?status={1..6}`).
+   - إضافة شارة **نسبة التحصيل الفعلية** (`totalCollected / totalBilled`) وشرائط التوزيع لوسائل الدفع محسوبة 100% من بيانات قاعدة البيانات الحقيقية، مع تبديل شهري/سنوي وتنسيق عملات ونسب عبر `Intl`.
+   - إصلاح تصادم أعمدة جدول إنتاجية الأطباء في الوضع العربي RTL باستخدام محاذاة منطقية (`text-start`/`text-end`).
+2. **[AdminPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AdminPage.tsx) (المستخدمون والأدوار، الموظفون، الكتالوج والغرف، الإعدادات، سجل التدقيق):**
+   - شريط مؤشرات KPI حقيقي لعدد الحسابات النشطة والموظفين وغرف الكشف وإجراءات الكتالوج.
+   - **إصلاح عيب حقيقي #1:** إزالة شريط Pagination الخاطئ المنسوخ من الموظفين داخل تبويب المستخدمين.
+   - **إصلاح عيب حقيقي #2:** إضافة حقل **البريد الإلكتروني للعيادة (`#set-email`)** المفقود سابقاً في نموذج إعدادات العيادة مع الحفاظ الكامل على `PUT /api/clinic/settings`.
+   - إضافة البحث والفلترة للمستخدمين (بالاسم/البريد، الدور، الحالة) وللموظفين وللإجراءات (بالاسم/الكود والتصنيف السريري).
+   - تحويل جميع نماذج الإضافة والتعديل وإدارة الأدوار وإعادة كلمة المرور إلى `Modal` متوافق مع مفتاح `Escape` وARIA.
+3. **[PatientsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientsPage.tsx) (سجل وإدارة المرضى):**
+   - جدول احترافي بشارات `CodePill` و`Medical Alert` (مع استمرار إخفائها عن `Accountant`)، ونافذة تسجيل مريض جديد `Modal` بتسميات `FormField` كاملة وقسم **فحص السلامة الطبية**.
+4. **[DoctorsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DoctorsPage.tsx) (إدارة الأطباء والتخصصات وساعات العمل والإجازات):**
+   - شريط KPI حقيقي (إجمالي الأطباء، النشطون، عدد التخصصات، وحسابات الأطباء غير المربوطة الجاهزة للربط).
+   - قائمة منسدلة ديناميكية للتخصصات مبنية من تخصصات الأطباء الفعليين في قاعدة البيانات + البحث النصي.
+   - تحويل نماذج إضافة طبيب وتعديل الملف/الحالة وجدول الساعات الأسبوعية والإجازات إلى `Modal` مع رسائل نجاح/خطأ وحالة تحميل.
+5. **[AppointmentsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AppointmentsPage.tsx) (إدارة المواعيد وجدول الغرف):**
+   - دعم رابط `?status=` القادم من لوحة التحكم بجانب `?doctorId=`.
+   - إظهار شارة `Medical Alert` مباشرةً على صف الموعد من بيانات API الحقيقية (`patientHasMedicalAlerts`) مع مراعاة عزل `Accountant`.
+   - إضافة باحث **الخانات المتاحة للطبيب** داخل نافذة إعادة الجدولة (`Reschedule Modal`) بجانب نافذة الحجز، واستخدام `ConfirmReasonModal` للإلغاء الموثّق.
+
+### عيوب بصرية اكتُشفت وأُصلحت أثناء فحص لقطات الشاشة:
+1. **[Card.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/ui/Card.tsx) (`PageHeader`):** قصّ أزرار الإجراءات المتعددة على الموبايل `360px` بسبب `shrink-0` — أُصلح باستبدالها بـ `max-w-full` لالتفاف الأزرار بسلاسة.
+2. **[DoctorsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DoctorsPage.tsx):** محاذاة أوقات الورديات (`09:00 – 17:00`) يساراً داخل بطاقات RTL — أُصلح بوضع `dir="ltr"` على `<span>` داخلي فقط.
+
+### نتائج التحقق (Admin Redesign):
+- **فحص الكلاسات الفيزيائية (`text-left`, `text-right`, `ml-*`, `mr-*`, `pl-*`, `pr-*`, `space-x-*`):** **`0`** في جميع الصفحات الخمس المُعاد تصميمها.
+- **بناء الإنتاج (`npm run build` / `tsc -b && vite build`):** ناجح (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
+- **فحص Chrome الحقيقي (`verify-admin-redesign.mjs`):** **14 / 14 Passed** باللغتين الإنجليزية (LTR) والعربية (RTL) على Desktop (`1366×768`) وSmall Mobile (`360×800`) مع **`0px` Horizontal Overflow**، و**0 أخطاء Console/Page/API**.
+- *(ملاحظة معمارية شفافة: النظام لا يحتوي على جدول منفصل للتخصصات أو قائمة طلبات التحاق خارجية للأطباء؛ بل يدير المدير ربط ملفات الأطباء وحالة نشاطهم وتخصصاتهم مباشرةً من `DoctorsPage` و`AdminPage`، وقد تم الحفاظ على هذه البنية بدون اختراع بيانات أو مسارات وهمية.)*

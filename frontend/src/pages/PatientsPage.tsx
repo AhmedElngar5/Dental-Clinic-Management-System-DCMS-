@@ -1,16 +1,43 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Plus, Search, User } from 'lucide-react';
+import { ArrowRight, Plus, ShieldAlert, User } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import {
+  Alert,
+  Badge,
+  Button,
+  Checkbox,
+  CodePill,
+  DataTableContainer,
+  FormField,
+  Input,
+  Modal,
+  PageHeader,
+  PaginationBar,
+  SearchInput,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableEmptyRow,
+  TableHead,
+  TableHeaderCell,
+  TableLoadingRow,
+  TableRow
+} from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../i18n';
 import type { PagedResult, PatientSummary } from '../types/api';
 
 export function PatientsPage() {
   const { hasRole } = useAuth();
+  const { t, formatDate, formatNumber } = useLanguage();
+
   const canCreate = hasRole('Admin', 'Receptionist');
   const canSeeAlerts = !hasRole('Accountant') || hasRole('Admin');
 
   const [data, setData] = useState<PagedResult<PatientSummary> | null>(null);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
@@ -32,19 +59,21 @@ export function PatientsPage() {
     chronicConditions: ''
   });
 
-  const load = () => {
+  const load = useCallback(() => {
+    setLoading(true);
     const q = new URLSearchParams({ pageNumber: String(page), pageSize: '15' });
     if (search.trim()) q.set('search', search.trim());
     if (genderFilter) q.set('gender', genderFilter);
     if (alertsOnly && canSeeAlerts) q.set('hasAlerts', 'true');
     apiFetch<PagedResult<PatientSummary>>(`/api/patients?${q.toString()}`)
       .then(setData)
-      .catch((e) => setError(e.message));
-  };
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [page, search, genderFilter, alertsOnly, canSeeAlerts]);
 
   useEffect(() => {
     load();
-  }, [page, search, genderFilter, alertsOnly]);
+  }, [load]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,8 +96,9 @@ export function PatientsPage() {
           chronicConditions: form.chronicConditions || null
         })
       });
+      const createdName = `${form.firstName.trim()} ${form.lastName.trim()}`;
       setShowCreate(false);
-      setSuccessMsg(`Patient "${form.firstName.trim()} ${form.lastName.trim()}" registered successfully.`);
+      setSuccessMsg(t('patients.createdSuccess', { name: createdName }));
       setForm({
         firstName: '',
         lastName: '',
@@ -82,245 +112,332 @@ export function PatientsPage() {
       });
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed creating patient.');
+      setError(err instanceof Error ? err.message : t('patients.createFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const hasFilters = Boolean(search.trim() || genderFilter || alertsOnly);
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Patients Registry</h1>
-          <p className="text-sm text-slate-500">Search clinic patients, inspect medical alert flags, and open full clinical profiles.</p>
-        </div>
-        {canCreate && (
-          <button
-            type="button"
-            onClick={() => setShowCreate(!showCreate)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Register Patient
-          </button>
-        )}
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={t('patients.title')}
+        subtitle={t('patients.subtitle')}
+        actions={
+          canCreate && (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" />}
+              onClick={() => setShowCreate(true)}
+            >
+              {t('patients.registerButton')}
+            </Button>
+          )
+        }
+      />
 
       {error && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>
+        <Alert variant="danger" dismissible onDismiss={() => setError(null)}>
+          {error}
+        </Alert>
       )}
       {successMsg && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{successMsg}</div>
+        <Alert variant="success" dismissible onDismiss={() => setSuccessMsg(null)}>
+          {successMsg}
+        </Alert>
       )}
 
-      {showCreate && (
-        <form onSubmit={handleCreate} className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
-          <h2 className="text-sm font-bold text-slate-800">New Patient Registration</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              required
-              placeholder="First Name"
-              value={form.firstName}
-              onChange={(e) => setForm({ ...form, firstName: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              required
-              placeholder="Last Name"
-              value={form.lastName}
-              onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              required
-              placeholder="Phone (+20...)"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              type="date"
-              required
-              value={form.dateOfBirth}
-              onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <select
-              value={form.gender}
-              onChange={(e) => setForm({ ...form, gender: Number(e.target.value) })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              <option value={1}>Male</option>
-              <option value={2}>Female</option>
-            </select>
-            <input
-              type="email"
-              placeholder="Email (optional)"
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Address"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Allergies (e.g. Penicillin)"
-              value={form.allergies}
-              onChange={(e) => setForm({ ...form, allergies: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Chronic Conditions"
-              value={form.chronicConditions}
-              onChange={(e) => setForm({ ...form, chronicConditions: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-              {submitting ? 'Saving...' : 'Save Patient'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCreate(false)}
-              className="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 text-sm font-semibold cursor-pointer"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Search by name, code (PAT-0001), or phone..."
-              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-            />
-          </div>
-          <select
-            value={genderFilter}
-            onChange={(e) => {
-              setGenderFilter(e.target.value);
-              setPage(1);
-            }}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-          >
-            <option value="">All Genders</option>
-            <option value="1">Male</option>
-            <option value="2">Female</option>
-          </select>
-          {canSeeAlerts && (
-            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={alertsOnly}
+      <DataTableContainer
+        toolbar={
+          <>
+            <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
+              <SearchInput
+                value={search}
                 onChange={(e) => {
-                  setAlertsOnly(e.target.checked);
+                  setSearch(e.target.value);
                   setPage(1);
                 }}
+                onClear={() => {
+                  setSearch('');
+                  setPage(1);
+                }}
+                placeholder={t('patients.searchPlaceholder')}
+                className="w-full sm:w-72"
               />
-              Medical Alerts Only
-            </label>
-          )}
-          {data && <span className="text-xs text-slate-500 ml-auto">{data.totalCount} total</span>}
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3">Patient</th>
-                <th className="px-4 py-3">DOB / Gender</th>
-                <th className="px-4 py-3">Phone</th>
-                {canSeeAlerts && <th className="px-4 py-3">Alerts</th>}
-                <th className="px-4 py-3 text-right">Profile</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {!data ? (
-                <tr>
-                  <td colSpan={canSeeAlerts ? 6 : 5} className="px-4 py-8 text-center text-slate-400">
-                    Loading patients...
-                  </td>
-                </tr>
-              ) : data.items.length === 0 ? (
-                <tr>
-                  <td colSpan={canSeeAlerts ? 6 : 5} className="px-4 py-8 text-center text-slate-400">
-                    No patients match your current search or filter.
-                  </td>
-                </tr>
-              ) : (
-                data.items.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/80">
-                    <td className="px-4 py-3 font-mono text-xs font-semibold text-teal-700">{p.patientCode}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-900 flex items-center gap-2">
-                      <User className="w-4 h-4 text-slate-400" />
-                      {p.fullName}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {p.dateOfBirth} · {p.gender === 1 ? 'Male' : 'Female'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{p.phone}</td>
-                    {canSeeAlerts && (
-                      <td className="px-4 py-3">
-                        {p.hasMedicalAlerts ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
-                            <AlertTriangle className="w-3 h-3" /> Medical Alert
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">None</span>
-                        )}
-                      </td>
-                    )}
-                    <td className="px-4 py-3 text-right">
-                      <Link
-                        to={`/patients/${p.id}`}
-                        className="inline-flex px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-teal-600 text-white text-xs font-semibold transition-colors"
-                      >
-                        Open 360°
-                      </Link>
-                    </td>
-                  </tr>
-                ))
+              <Select
+                value={genderFilter}
+                onChange={(e) => {
+                  setGenderFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-40"
+              >
+                <option value="">{t('patients.allGenders')}</option>
+                <option value="1">{t('gender.1')}</option>
+                <option value="2">{t('gender.2')}</option>
+              </Select>
+              {canSeeAlerts && (
+                <Checkbox
+                  label={t('patients.alertsOnly')}
+                  checked={alertsOnly}
+                  onChange={(e) => {
+                    setAlertsOnly(e.target.checked);
+                    setPage(1);
+                  }}
+                />
               )}
-            </tbody>
-          </table>
-        </div>
+              {hasFilters && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSearch('');
+                    setGenderFilter('');
+                    setAlertsOnly(false);
+                    setPage(1);
+                  }}
+                >
+                  {t('common.clearFilters')}
+                </Button>
+              )}
+            </div>
+            {data && (
+              <Badge variant="neutral" size="sm" className="dcms-tabular">
+                {t('common.recordsCount', { count: formatNumber(data.totalCount) })}
+              </Badge>
+            )}
+          </>
+        }
+        footer={
+          data && (
+            <PaginationBar
+              pageNumber={data.pageNumber}
+              totalPages={data.totalPages}
+              totalCount={data.totalCount}
+              pageSize={data.pageSize}
+              onPageChange={setPage}
+            />
+          )
+        }
+      >
+        <Table>
+          <TableHead>
+            <tr>
+              <TableHeaderCell>{t('patients.colCode')}</TableHeaderCell>
+              <TableHeaderCell>{t('patients.colPatient')}</TableHeaderCell>
+              <TableHeaderCell>{t('patients.colDobGender')}</TableHeaderCell>
+              <TableHeaderCell>{t('patients.colPhone')}</TableHeaderCell>
+              {canSeeAlerts && <TableHeaderCell>{t('patients.colAlerts')}</TableHeaderCell>}
+              <TableHeaderCell align="end">{t('patients.colProfile')}</TableHeaderCell>
+            </tr>
+          </TableHead>
+          <TableBody>
+            {loading && !data ? (
+              <TableLoadingRow colSpan={canSeeAlerts ? 6 : 5} rows={5} />
+            ) : !data || data.items.length === 0 ? (
+              <TableEmptyRow
+                colSpan={canSeeAlerts ? 6 : 5}
+                message={t('patients.empty')}
+                action={
+                  hasFilters ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setSearch('');
+                        setGenderFilter('');
+                        setAlertsOnly(false);
+                        setPage(1);
+                      }}
+                    >
+                      {t('common.clearFilters')}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              data.items.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell>
+                    <CodePill code={p.patientCode} />
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-8 h-8 rounded-full bg-clinical-50 border border-clinical-200 text-clinical-700 flex items-center justify-center shrink-0">
+                        <User className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-ink-950 truncate">{p.fullName}</div>
+                        {p.email && (
+                          <div className="text-xs text-ink-500 truncate">
+                            <span dir="ltr" className="inline-block">
+                              {p.email}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </TableCell>
+                  <TableCell muted className="dcms-tabular">
+                    {formatDate(p.dateOfBirth)} · {p.gender === 1 ? t('gender.1') : t('gender.2')}
+                  </TableCell>
+                  <TableCell muted>
+                    <span dir="ltr" className="inline-block dcms-tabular">
+                      {p.phone}
+                    </span>
+                  </TableCell>
+                  {canSeeAlerts && (
+                    <TableCell>
+                      {p.hasMedicalAlerts ? (
+                        <Badge
+                          variant="danger"
+                          size="xs"
+                          icon={<ShieldAlert className="w-3 h-3" />}
+                        >
+                          {t('safety.medicalAlert')}
+                        </Badge>
+                      ) : (
+                        <span className="text-xs text-ink-400">{t('common.none')}</span>
+                      )}
+                    </TableCell>
+                  )}
+                  <TableCell align="end">
+                    <Link to={`/patients/${p.id}`}>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        rightIcon={<ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />}
+                      >
+                        {t('patients.openProfile')}
+                      </Button>
+                    </Link>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </DataTableContainer>
 
-        {data && data.totalPages > 1 && (
-          <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-              className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer"
+      <Modal
+        open={showCreate}
+        onClose={() => setShowCreate(false)}
+        title={t('patients.createTitle')}
+        description={t('patients.createDesc')}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowCreate(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="patients-create-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
             >
-              Previous
-            </button>
-            <span>Page {data.pageNumber} of {data.totalPages}</span>
-            <button
-              disabled={page >= data.totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer"
+              {t('patients.btnSavePatient')}
+            </Button>
+          </>
+        }
+      >
+        <form id="patients-create-form" onSubmit={handleCreate} className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label={t('patients.fieldFirstName')} htmlFor="pt-first" required>
+              <Input
+                id="pt-first"
+                required
+                value={form.firstName}
+                onChange={(e) => setForm({ ...form, firstName: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldLastName')} htmlFor="pt-last" required>
+              <Input
+                id="pt-last"
+                required
+                value={form.lastName}
+                onChange={(e) => setForm({ ...form, lastName: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldPhone')} htmlFor="pt-phone" required>
+              <Input
+                id="pt-phone"
+                required
+                placeholder="+20 10..."
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldDob')} htmlFor="pt-dob" required>
+              <Input
+                id="pt-dob"
+                type="date"
+                required
+                value={form.dateOfBirth}
+                onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('patients.fieldGender')} htmlFor="pt-gender" required>
+              <Select
+                id="pt-gender"
+                value={form.gender}
+                onChange={(e) => setForm({ ...form, gender: Number(e.target.value) })}
+              >
+                <option value={1}>{t('gender.1')}</option>
+                <option value={2}>{t('gender.2')}</option>
+              </Select>
+            </FormField>
+            <FormField label={t('patients.fieldEmail')} htmlFor="pt-email">
+              <Input
+                id="pt-email"
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+            </FormField>
+            <FormField
+              label={t('patients.fieldAddress')}
+              htmlFor="pt-address"
+              className="sm:col-span-2"
             >
-              Next
-            </button>
+              <Input
+                id="pt-address"
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+              />
+            </FormField>
           </div>
-        )}
-      </div>
+
+          <div className="pt-4 border-t border-porcelain-200 space-y-3">
+            <div className="text-xs font-bold uppercase tracking-wider text-alert-700 flex items-center gap-1.5">
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{t('patients.safetySectionTitle')}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <FormField label={t('patients.fieldAllergies')} htmlFor="pt-allergies">
+                <Input
+                  id="pt-allergies"
+                  placeholder={t('patients.fieldAllergiesPlaceholder')}
+                  value={form.allergies}
+                  onChange={(e) => setForm({ ...form, allergies: e.target.value })}
+                />
+              </FormField>
+              <FormField label={t('patients.fieldConditions')} htmlFor="pt-conditions">
+                <Input
+                  id="pt-conditions"
+                  placeholder={t('patients.fieldConditionsPlaceholder')}
+                  value={form.chronicConditions}
+                  onChange={(e) => setForm({ ...form, chronicConditions: e.target.value })}
+                />
+              </FormField>
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -1,11 +1,49 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Clock, Edit2, Plus, Search, Stethoscope, Trash2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Award,
+  Calendar,
+  Clock,
+  Edit2,
+  Plus,
+  Stethoscope,
+  Trash2,
+  UserCheck,
+  UserPlus
+} from 'lucide-react';
 import { apiFetch } from '../api/client';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  CodePill,
+  EmptyState,
+  FormField,
+  IconButton,
+  Input,
+  LoadingState,
+  Modal,
+  PageHeader,
+  SearchInput,
+  Select,
+  StatCard
+} from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, type TranslationKey } from '../i18n';
 import type { Doctor, Operatory, UserSummary } from '../types/api';
 
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_KEYS: TranslationKey[] = [
+  'days.0',
+  'days.1',
+  'days.2',
+  'days.3',
+  'days.4',
+  'days.5',
+  'days.6'
+];
 
 interface TimeOffItem {
   id: number;
@@ -18,25 +56,40 @@ interface TimeOffItem {
 
 export function DoctorsPage() {
   const { user, hasRole } = useAuth();
+  const { t, formatCurrency, formatDate, formatNumber } = useLanguage();
+
   const isAdmin = hasRole('Admin');
   const isDoctor = hasRole('Doctor');
   const canViewTimeOff = hasRole('Admin', 'Doctor', 'Receptionist');
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [allSpecializations, setAllSpecializations] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [specializationFilter, setSpecializationFilter] = useState('');
   const [doctorUsers, setDoctorUsers] = useState<UserSummary[]>([]);
   const [operatories, setOperatories] = useState<Operatory[]>([]);
   const [timeOffMap, setTimeOffMap] = useState<Record<number, TimeOffItem[]>>({});
+  const [currency, setCurrency] = useState('EGP');
+
   const [showAdd, setShowAdd] = useState(false);
   const [editingDoc, setEditingDoc] = useState<Doctor | null>(null);
   const [schedDoc, setSchedDoc] = useState<Doctor | null>(null);
-  const [schedRows, setSchedRows] = useState<{ dayOfWeek: number; startTime: string; endTime: string; defaultOperatoryId: string; isActive: boolean }[]>([]);
+  const [schedRows, setSchedRows] = useState<
+    {
+      dayOfWeek: number;
+      startTime: string;
+      endTime: string;
+      defaultOperatoryId: string;
+      isActive: boolean;
+    }[]
+  >([]);
   const [timeOffDoc, setTimeOffDoc] = useState<Doctor | null>(null);
   const [timeOffForm, setTimeOffForm] = useState({ startAt: '', endAt: '', reason: '' });
+
   const [submitting, setSubmitting] = useState(false);
-  const [currency, setCurrency] = useState('EGP');
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [addForm, setAddForm] = useState({
     userId: '',
@@ -45,7 +98,7 @@ export function DoctorsPage() {
     licenseNumber: '',
     phone: '',
     consultationFee: '400',
-    colorHex: '#0D9488'
+    colorHex: '#0F766E'
   });
 
   const [editForm, setEditForm] = useState({
@@ -54,31 +107,44 @@ export function DoctorsPage() {
     licenseNumber: '',
     phone: '',
     consultationFee: '0',
-    colorHex: '#0D9488',
+    colorHex: '#0F766E',
     isActive: true
   });
 
-  const load = (searchTerm = search, specTerm = specializationFilter) => {
-    const q = new URLSearchParams();
-    if (searchTerm.trim()) q.set('search', searchTerm.trim());
-    if (specTerm.trim()) q.set('specialization', specTerm.trim());
-    const qs = q.toString() ? `?${q.toString()}` : '';
-    apiFetch<Doctor[]>(`/api/doctors${qs}`)
-      .then((list) => {
-        setDoctors(list);
-        if (canViewTimeOff) {
-          list.forEach((doc) => {
-            apiFetch<TimeOffItem[]>(`/api/doctors/${doc.id}/time-off`)
-              .then((items) => setTimeOffMap((prev) => ({ ...prev, [doc.id]: items })))
-              .catch(() => {});
-          });
-        }
-      })
-      .catch((e) => setError(e.message));
-  };
+  const load = useCallback(
+    (searchTerm = search, specTerm = specializationFilter) => {
+      setLoading(true);
+      const q = new URLSearchParams();
+      if (searchTerm.trim()) q.set('search', searchTerm.trim());
+      if (specTerm.trim()) q.set('specialization', specTerm.trim());
+      const qs = q.toString() ? `?${q.toString()}` : '';
+      apiFetch<Doctor[]>(`/api/doctors${qs}`)
+        .then((list) => {
+          setDoctors(list);
+          if (!searchTerm.trim() && !specTerm.trim()) {
+            const specs = Array.from(
+              new Set(list.map((d) => d.specialization.trim()).filter(Boolean))
+            ).sort();
+            setAllSpecializations(specs);
+          }
+          if (canViewTimeOff) {
+            list.forEach((doc) => {
+              apiFetch<TimeOffItem[]>(`/api/doctors/${doc.id}/time-off`)
+                .then((items) => setTimeOffMap((prev) => ({ ...prev, [doc.id]: items })))
+                .catch(() => {});
+            });
+          }
+        })
+        .catch((e) => setError(e.message))
+        .finally(() => setLoading(false));
+    },
+    [search, specializationFilter, canViewTimeOff]
+  );
 
   useEffect(() => {
-    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true').then(setOperatories).catch(() => {});
+    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true')
+      .then(setOperatories)
+      .catch(() => {});
     apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
       .then((s) => s.currencyCode && setCurrency(s.currencyCode))
       .catch(() => {});
@@ -89,14 +155,16 @@ export function DoctorsPage() {
 
   useEffect(() => {
     load(search, specializationFilter);
-  }, [search, specializationFilter]);
+  }, [search, specializationFilter, load]);
 
   const unlinkedDoctorUsers = doctorUsers.filter((u) => !u.doctorId);
+  const activeDoctorsCount = doctors.filter((d) => d.isActive).length;
 
   const handleAddDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch('/api/doctors', {
@@ -112,11 +180,22 @@ export function DoctorsPage() {
         })
       });
       setShowAdd(false);
-      setAddForm({ userId: '', fullName: '', specialization: '', licenseNumber: '', phone: '', consultationFee: '400', colorHex: '#0D9488' });
+      setAddForm({
+        userId: '',
+        fullName: '',
+        specialization: '',
+        licenseNumber: '',
+        phone: '',
+        consultationFee: '400',
+        colorHex: '#0F766E'
+      });
+      setSuccessMsg(t('doctors.addedSuccess'));
       load();
-      if (isAdmin) apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
+      if (isAdmin) {
+        apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed adding doctor.');
+      setError(err instanceof Error ? err.message : t('doctors.addFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -130,7 +209,7 @@ export function DoctorsPage() {
       licenseNumber: d.licenseNumber,
       phone: d.phone,
       consultationFee: String(d.consultationFee),
-      colorHex: d.colorHex,
+      colorHex: d.colorHex || '#0F766E',
       isActive: d.isActive
     });
   };
@@ -139,6 +218,7 @@ export function DoctorsPage() {
     e.preventDefault();
     if (!editingDoc || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${editingDoc.id}`, {
@@ -154,9 +234,10 @@ export function DoctorsPage() {
         })
       });
       setEditingDoc(null);
+      setSuccessMsg(t('doctors.updatedSuccess'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed updating doctor.');
+      setError(err instanceof Error ? err.message : t('doctors.updateFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -181,6 +262,7 @@ export function DoctorsPage() {
     e.preventDefault();
     if (!schedDoc || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${schedDoc.id}/schedules`, {
@@ -196,9 +278,10 @@ export function DoctorsPage() {
         })
       });
       setSchedDoc(null);
+      setSuccessMsg(t('doctors.scheduleSaved'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed updating schedules.');
+      setError(err instanceof Error ? err.message : t('doctors.scheduleFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -208,6 +291,7 @@ export function DoctorsPage() {
     e.preventDefault();
     if (!timeOffDoc || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${timeOffDoc.id}/time-off`, {
@@ -220,328 +304,686 @@ export function DoctorsPage() {
       });
       setTimeOffDoc(null);
       setTimeOffForm({ startAt: '', endAt: '', reason: '' });
+      setSuccessMsg(t('doctors.timeOffAdded'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed adding time-off.');
+      setError(err instanceof Error ? err.message : t('doctors.timeOffFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDeleteTimeOff = async (docId: number, timeOffId: number) => {
+    setError(null);
+    setSuccessMsg(null);
     try {
       await apiFetch(`/api/doctors/${docId}/time-off/${timeOffId}`, { method: 'DELETE' });
+      setSuccessMsg(t('doctors.timeOffDeleted'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed removing time-off.');
+      setError(err instanceof Error ? err.message : t('doctors.timeOffDeleteFailed'));
     }
   };
 
+  const hasFilters = Boolean(search.trim() || specializationFilter);
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Doctors, Schedules & Days Off</h1>
-          <p className="text-sm text-slate-500">Manage dental specialists, working hours, time-off periods, and linked user accounts.</p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={t('doctors.title')}
+        subtitle={t('doctors.subtitle')}
+        actions={
+          isAdmin && (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" />}
+              onClick={() => setShowAdd(true)}
+            >
+              {t('doctors.addButton')}
+            </Button>
+          )
+        }
+      />
+
+      {/* Real Doctor & Specialization Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label={t('doctors.kpiTotal')}
+          value={formatNumber(doctors.length)}
+          tone="clinical"
+          icon={<Stethoscope className="w-5 h-5" />}
+        />
+        <StatCard
+          label={t('doctors.kpiActive')}
+          value={formatNumber(activeDoctorsCount)}
+          tone="healthy"
+          icon={<UserCheck className="w-5 h-5" />}
+        />
+        <StatCard
+          label={t('doctors.kpiSpecialties')}
+          value={formatNumber(allSpecializations.length)}
+          tone="info"
+          icon={<Award className="w-5 h-5" />}
+        />
         {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setShowAdd(!showAdd)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> Add Doctor Profile
-          </button>
+          <StatCard
+            label={t('doctors.kpiUnlinked')}
+            value={formatNumber(unlinkedDoctorUsers.length)}
+            helper={t('doctors.kpiUnlinkedHelper')}
+            tone={unlinkedDoctorUsers.length > 0 ? 'warning' : 'neutral'}
+            icon={<UserPlus className="w-5 h-5" />}
+          />
         )}
       </div>
 
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>}
+      {error && (
+        <Alert variant="danger" dismissible onDismiss={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+      {successMsg && (
+        <Alert variant="success" dismissible onDismiss={() => setSuccessMsg(null)}>
+          {successMsg}
+        </Alert>
+      )}
 
-      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[200px] max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
+      {/* Search & Specialization Filter Bar */}
+      <Card padding="sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <SearchInput
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search doctors by name, code, or specialty..."
-            className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+            onClear={() => setSearch('')}
+            placeholder={t('doctors.searchPlaceholder')}
+            className="w-full sm:w-80"
           />
-        </div>
-        <input
-          type="text"
-          value={specializationFilter}
-          onChange={(e) => setSpecializationFilter(e.target.value)}
-          placeholder="Filter by specialization..."
-          className="w-full sm:w-auto border border-slate-300 rounded-lg px-3 py-1.5 text-sm min-w-[200px]"
-        />
-        {(search || specializationFilter) && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setSpecializationFilter('');
-            }}
-            className="text-xs text-teal-700 font-semibold hover:underline cursor-pointer"
+          <Select
+            value={specializationFilter}
+            onChange={(e) => setSpecializationFilter(e.target.value)}
+            className="w-full sm:w-60"
           >
-            Clear Filters
-          </button>
-        )}
-      </div>
-
-      {showAdd && isAdmin && (
-        <form onSubmit={handleAddDoctor} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-          <h2 className="text-sm font-bold text-slate-800">Link New Doctor Profile to Doctor User</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select
-              required
-              value={addForm.userId}
-              onChange={(e) => {
-                const u = unlinkedDoctorUsers.find((x) => x.id === Number(e.target.value));
-                setAddForm({ ...addForm, userId: e.target.value, fullName: u?.fullName ?? addForm.fullName });
-              }}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Select Unlinked Doctor User...</option>
-              {unlinkedDoctorUsers.map((u) => (
-                <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>
-              ))}
-            </select>
-            <input required placeholder="Full Name" value={addForm.fullName} onChange={(e) => setAddForm({ ...addForm, fullName: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            <input required placeholder="Specialization" value={addForm.specialization} onChange={(e) => setAddForm({ ...addForm, specialization: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            <input required placeholder="License Number" value={addForm.licenseNumber} onChange={(e) => setAddForm({ ...addForm, licenseNumber: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            <input required placeholder="Phone" value={addForm.phone} onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            <input required type="number" min="0" placeholder="Consultation Fee (EGP)" value={addForm.consultationFee} onChange={(e) => setAddForm({ ...addForm, consultationFee: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-              {submitting ? 'Saving...' : 'Save Doctor'}
-            </button>
-            <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 rounded-lg bg-slate-100 text-sm font-semibold cursor-pointer">Cancel</button>
-          </div>
-        </form>
-      )}
-
-      {editingDoc && (
-        <form onSubmit={handleEditDoctor} className="bg-white p-5 rounded-xl border-2 border-teal-500 space-y-3">
-          <h2 className="text-sm font-bold text-slate-900">Edit Doctor: {editingDoc.doctorCode}</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Full Name</label>
-              <input required value={editForm.fullName} onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Specialization</label>
-              <input required value={editForm.specialization} onChange={(e) => setEditForm({ ...editForm, specialization: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Phone</label>
-              <input required value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            </div>
-            {isAdmin && (
-              <>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">License Number</label>
-                  <input required value={editForm.licenseNumber} onChange={(e) => setEditForm({ ...editForm, licenseNumber: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Consultation Fee (EGP)</label>
-                  <input required type="number" min="0" value={editForm.consultationFee} onChange={(e) => setEditForm({ ...editForm, consultationFee: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-                </div>
-                <label className="flex items-center gap-2 text-sm self-end pb-2">
-                  <input type="checkbox" checked={editForm.isActive} onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} /> Active Doctor
-                </label>
-              </>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-              {submitting ? 'Saving...' : 'Save Changes'}
-            </button>
-            <button type="button" onClick={() => setEditingDoc(null)} className="px-4 py-2 rounded-lg bg-slate-100 text-sm font-semibold cursor-pointer">Cancel</button>
-          </div>
-        </form>
-      )}
-
-      {schedDoc && (
-        <form onSubmit={handleSaveSchedules} className="bg-white p-5 rounded-xl border-2 border-indigo-400 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900">Weekly Schedules — {schedDoc.fullName}</h2>
-            <button
-              type="button"
-              onClick={() => setSchedRows([...schedRows, { dayOfWeek: 0, startTime: '09:00', endTime: '17:00', defaultOperatoryId: '', isActive: true }])}
-              className="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold cursor-pointer"
-            >
-              + Add Day Window
-            </button>
-          </div>
-          <div className="space-y-2">
-            {schedRows.map((row, idx) => (
-              <div key={idx} className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-center">
-                <select value={row.dayOfWeek} onChange={(e) => setSchedRows(schedRows.map((r, i) => i === idx ? { ...r, dayOfWeek: Number(e.target.value) } : r))} className="border border-slate-300 rounded px-2 py-1.5 text-xs bg-white">
-                  {DAYS.map((name, dayIdx) => <option key={dayIdx} value={dayIdx}>{name}</option>)}
-                </select>
-                <input type="time" value={row.startTime} onChange={(e) => setSchedRows(schedRows.map((r, i) => i === idx ? { ...r, startTime: e.target.value } : r))} className="border border-slate-300 rounded px-2 py-1.5 text-xs" />
-                <input type="time" value={row.endTime} onChange={(e) => setSchedRows(schedRows.map((r, i) => i === idx ? { ...r, endTime: e.target.value } : r))} className="border border-slate-300 rounded px-2 py-1.5 text-xs" />
-                <select value={row.defaultOperatoryId} onChange={(e) => setSchedRows(schedRows.map((r, i) => i === idx ? { ...r, defaultOperatoryId: e.target.value } : r))} className="border border-slate-300 rounded px-2 py-1.5 text-xs bg-white">
-                  <option value="">Any Chair</option>
-                  {operatories.map((o) => <option key={o.id} value={o.id}>{o.roomCode}</option>)}
-                </select>
-                <button type="button" onClick={() => setSchedRows(schedRows.filter((_, i) => i !== idx))} className="text-xs text-rose-600 font-semibold cursor-pointer">
-                  Remove
-                </button>
-              </div>
+            <option value="">{t('doctors.allSpecializations')}</option>
+            {allSpecializations.map((spec) => (
+              <option key={spec} value={spec}>
+                {spec}
+              </option>
             ))}
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-indigo-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
-              {submitting ? 'Saving...' : 'Save Weekly Schedule'}
-            </button>
-            <button type="button" onClick={() => setSchedDoc(null)} className="px-4 py-2 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">Cancel</button>
-          </div>
-        </form>
-      )}
-
-      {timeOffDoc && (
-        <form onSubmit={handleAddTimeOff} className="bg-amber-50 p-5 rounded-xl border border-amber-300 space-y-3">
-          <h2 className="text-sm font-bold text-slate-900">Request / Record Time Off — {timeOffDoc.fullName}</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input type="datetime-local" required value={timeOffForm.startAt} onChange={(e) => setTimeOffForm({ ...timeOffForm, startAt: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
-            <input type="datetime-local" required value={timeOffForm.endAt} onChange={(e) => setTimeOffForm({ ...timeOffForm, endAt: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
-            <input required placeholder="Reason (e.g. Conference, Annual Leave)" value={timeOffForm.reason} onChange={(e) => setTimeOffForm({ ...timeOffForm, reason: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-amber-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
-              {submitting ? 'Saving...' : 'Save Time Off'}
-            </button>
-            <button type="button" onClick={() => setTimeOffDoc(null)} className="px-4 py-2 rounded-lg bg-white text-xs font-semibold cursor-pointer">Cancel</button>
-          </div>
-        </form>
-      )}
-
-      {doctors.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-400">
-          No doctors match your current search or specialization filter.
+          </Select>
+          {hasFilters && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearch('');
+                setSpecializationFilter('');
+              }}
+            >
+              {t('common.clearFilters')}
+            </Button>
+          )}
         </div>
+      </Card>
+
+      {/* Doctors Grid */}
+      {loading ? (
+        <Card>
+          <LoadingState />
+        </Card>
+      ) : doctors.length === 0 ? (
+        <EmptyState
+          icon={<Stethoscope className="w-5 h-5" />}
+          title={t('doctors.emptyTitle')}
+          description={t('doctors.emptyDesc')}
+          action={
+            hasFilters ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setSearch('');
+                  setSpecializationFilter('');
+                }}
+              >
+                {t('common.clearFilters')}
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {doctors.map((d) => {
-          const canManageDocTimeOff = isAdmin || (isDoctor && user?.doctorId === d.id);
-          const timeOffs = timeOffMap[d.id] ?? [];
-          return (
-            <div key={d.id} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <div
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold"
-                    style={{ backgroundColor: d.colorHex || '#0D9488' }}
-                  >
-                    <Stethoscope className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="font-bold text-slate-900">{d.fullName}</h2>
-                    <p className="text-xs text-teal-700 font-semibold">{d.specialization}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {!d.isActive && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-700 whitespace-nowrap">
-                      Inactive
-                    </span>
-                  )}
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 whitespace-nowrap">
-                    {d.doctorCode}
-                  </span>
-                  {canManageDocTimeOff && (
-                    <button onClick={() => openEditDoctor(d)} className="p-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer" title="Edit Profile">
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-slate-50 p-3 rounded-lg">
-                <div>
-                  <div className="text-slate-400">License</div>
-                  <div className="font-semibold text-slate-800 break-words">{d.licenseNumber}</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">Phone</div>
-                  <div className="font-semibold text-slate-800 break-all">{d.phone}</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">Consult Fee</div>
-                  <div className="font-semibold text-slate-800">{d.consultationFee} {currency}</div>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <div className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-teal-600" />
-                    Weekly Schedule
-                  </div>
-                  <div className="flex items-center gap-3 whitespace-nowrap">
-                    {isAdmin && (
-                      <button type="button" onClick={() => openScheduleEditor(d)} className="text-xs text-indigo-700 font-semibold hover:underline cursor-pointer">
-                        Edit Hours
-                      </button>
-                    )}
-                    <Link to={`/appointments?doctorId=${d.id}`} className="text-xs text-teal-700 font-semibold hover:underline">
-                      View Appointments →
-                    </Link>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {d.schedules.map((s) => (
-                    <div key={s.id} className="px-2 py-1.5 rounded border border-slate-200 text-[11px]">
-                      <div className="font-bold text-slate-800">{DAYS[s.dayOfWeek]}</div>
-                      <div className="text-slate-600">{s.startTime.slice(0, 5)} – {s.endTime.slice(0, 5)}</div>
-                      {s.defaultOperatoryName && (
-                        <div className="text-[10px] text-teal-700 truncate">{s.defaultOperatoryName}</div>
-                      )}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {doctors.map((d) => {
+            const canManageDoc = isAdmin || (isDoctor && user?.doctorId === d.id);
+            const timeOffs = timeOffMap[d.id] ?? [];
+            return (
+              <Card key={d.id} className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-11 h-11 rounded-[12px] flex items-center justify-center text-white font-bold shrink-0 shadow-xs"
+                      style={{ backgroundColor: d.colorHex || '#0F766E' }}
+                    >
+                      <Stethoscope className="w-5 h-5" />
                     </div>
-                  ))}
-                </div>
-              </div>
-
-              {canViewTimeOff && (
-                <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-amber-600" /> Days Off / Leave
-                    </span>
-                    {canManageDocTimeOff && (
-                      <button type="button" onClick={() => setTimeOffDoc(d)} className="text-xs text-amber-700 font-semibold hover:underline cursor-pointer">
-                        + Add Leave
-                      </button>
+                    <div className="min-w-0">
+                      <h2 className="font-bold text-base text-ink-950 truncate">{d.fullName}</h2>
+                      <p className="text-xs text-clinical-700 font-semibold truncate">
+                        {d.specialization}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Badge variant={d.isActive ? 'success' : 'danger'} dot size="xs">
+                      {d.isActive ? t('common.active') : t('common.inactive')}
+                    </Badge>
+                    <CodePill code={d.doctorCode} />
+                    {canManageDoc && (
+                      <IconButton
+                        label={t('doctors.editProfileLabel')}
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditDoctor(d)}
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </IconButton>
                     )}
                   </div>
-                  {timeOffs.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">No upcoming time-off scheduled.</p>
+                </div>
+
+                {/* Metadata Bar */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs bg-porcelain-50 border border-porcelain-200 p-3 rounded-[10px]">
+                  <div className="min-w-0">
+                    <div className="text-ink-500">{t('doctors.license')}</div>
+                    <div className="font-semibold text-ink-950 font-mono mt-0.5 truncate">
+                      <span dir="ltr">{d.licenseNumber}</span>
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-ink-500">{t('doctors.phone')}</div>
+                    <div className="font-semibold text-ink-950 dcms-tabular mt-0.5 truncate">
+                      <span dir="ltr">{d.phone}</span>
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-ink-500">{t('doctors.consultFee')}</div>
+                    <div className="font-bold text-clinical-700 dcms-tabular mt-0.5">
+                      {formatCurrency(d.consultationFee, currency)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Weekly Schedule */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-ink-700 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-clinical-600" />
+                      <span>{t('doctors.weeklySchedule')}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {isAdmin && (
+                        <Button size="xs" variant="outline" onClick={() => openScheduleEditor(d)}>
+                          {t('doctors.editHours')}
+                        </Button>
+                      )}
+                      <Link to={`/appointments?doctorId=${d.id}`}>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          rightIcon={<ArrowRight className="w-3 h-3 rtl:rotate-180" />}
+                        >
+                          {t('doctors.viewAppointments')}
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
+                  {d.schedules.length === 0 ? (
+                    <p className="text-xs text-ink-400">{t('doctors.noSchedule')}</p>
                   ) : (
-                    <div className="space-y-1">
-                      {timeOffs.map((to) => (
-                        <div key={to.id} className="flex items-center justify-between px-2.5 py-1 rounded bg-amber-50/70 text-[11px] text-amber-900">
-                          <span>
-                            <strong>{to.reason}:</strong> {new Date(to.startAtUtc).toLocaleDateString()} – {new Date(to.endAtUtc).toLocaleDateString()}
-                          </span>
-                          {canManageDocTimeOff && (
-                            <button type="button" onClick={() => handleDeleteTimeOff(d.id, to.id)} className="text-rose-600 cursor-pointer" title="Delete Time Off">
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {d.schedules.map((s) => (
+                        <div
+                          key={s.id}
+                          className="px-2.5 py-2 rounded-[9px] border border-porcelain-200 bg-white text-xs"
+                        >
+                          <div className="font-bold text-ink-900">
+                            {DAY_KEYS[s.dayOfWeek] ? t(DAY_KEYS[s.dayOfWeek]) : s.dayOfWeek}
+                          </div>
+                          <div className="text-ink-500 dcms-tabular text-[11px] mt-0.5">
+                            <span dir="ltr" className="inline-block">
+                              {s.startTime.slice(0, 5)} – {s.endTime.slice(0, 5)}
+                            </span>
+                          </div>
+                          {s.defaultOperatoryName && (
+                            <div className="text-[11px] text-clinical-700 font-medium truncate mt-0.5">
+                              {s.defaultOperatoryName}
+                            </div>
                           )}
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+
+                {/* Days Off */}
+                {canViewTimeOff && (
+                  <div className="pt-3 border-t border-porcelain-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-ink-700 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-caution-700" />
+                        <span>{t('doctors.daysOffTitle')}</span>
+                      </span>
+                      {canManageDoc && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          leftIcon={<Plus className="w-3 h-3" />}
+                          onClick={() => setTimeOffDoc(d)}
+                        >
+                          {t('doctors.addLeave')}
+                        </Button>
+                      )}
+                    </div>
+                    {timeOffs.length === 0 ? (
+                      <p className="text-xs text-ink-400">{t('doctors.noTimeOff')}</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {timeOffs.map((to) => (
+                          <div
+                            key={to.id}
+                            className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[8px] bg-caution-50 border border-caution-200 text-xs text-caution-700"
+                          >
+                            <span className="min-w-0 truncate">
+                              <strong>{to.reason}:</strong> {formatDate(to.startAtUtc)} –{' '}
+                              {formatDate(to.endAtUtc)}
+                            </span>
+                            {canManageDoc && (
+                              <IconButton
+                                label={t('doctors.deleteTimeOffLabel')}
+                                variant="danger"
+                                size="sm"
+                                onClick={() => void handleDeleteTimeOff(d.id, to.id)}
+                                className="w-7 h-7"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </IconButton>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+        </div>
       )}
+
+      {/* ====================================================================
+          MODALS: ADD DOCTOR, EDIT DOCTOR, WEEKLY SCHEDULE, TIME OFF
+         ==================================================================== */}
+      <Modal
+        open={showAdd && isAdmin}
+        onClose={() => setShowAdd(false)}
+        title={t('doctors.addModalTitle')}
+        description={t('doctors.addModalDesc')}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowAdd(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="doctors-add-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
+            >
+              {t('doctors.btnSaveDoctor')}
+            </Button>
+          </>
+        }
+      >
+        <form id="doctors-add-form" onSubmit={handleAddDoctor} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <FormField
+            label={t('doctors.fieldUserAccount')}
+            htmlFor="doc-add-user"
+            required
+            hint={unlinkedDoctorUsers.length === 0 ? t('doctors.noUnlinkedHint') : undefined}
+            className="sm:col-span-2"
+          >
+            <Select
+              id="doc-add-user"
+              required
+              value={addForm.userId}
+              onChange={(e) => {
+                const u = unlinkedDoctorUsers.find((x) => x.id === Number(e.target.value));
+                setAddForm({ ...addForm, userId: e.target.value, fullName: u?.fullName ?? addForm.fullName });
+              }}
+            >
+              <option value="">{t('doctors.selectUnlinkedUser')}</option>
+              {unlinkedDoctorUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.fullName} ({u.email})
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label={t('admin.fieldFullName')} htmlFor="doc-add-name" required>
+            <Input
+              id="doc-add-name"
+              required
+              value={addForm.fullName}
+              onChange={(e) => setAddForm({ ...addForm, fullName: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t('doctors.fieldSpecialization')} htmlFor="doc-add-spec" required>
+            <Input
+              id="doc-add-spec"
+              required
+              value={addForm.specialization}
+              onChange={(e) => setAddForm({ ...addForm, specialization: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t('doctors.fieldLicense')} htmlFor="doc-add-lic" required>
+            <Input
+              id="doc-add-lic"
+              required
+              value={addForm.licenseNumber}
+              onChange={(e) => setAddForm({ ...addForm, licenseNumber: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t('doctors.phone')} htmlFor="doc-add-phone" required>
+            <Input
+              id="doc-add-phone"
+              required
+              value={addForm.phone}
+              onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
+            />
+          </FormField>
+          <FormField label={`${t('doctors.fieldFee')} (${currency})`} htmlFor="doc-add-fee" required>
+            <Input
+              id="doc-add-fee"
+              type="number"
+              min={0}
+              required
+              value={addForm.consultationFee}
+              onChange={(e) => setAddForm({ ...addForm, consultationFee: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t('doctors.fieldColor')} htmlFor="doc-add-color">
+            <Input
+              id="doc-add-color"
+              type="color"
+              value={addForm.colorHex}
+              onChange={(e) => setAddForm({ ...addForm, colorHex: e.target.value })}
+              className="h-9 p-1 cursor-pointer"
+            />
+          </FormField>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(editingDoc)}
+        onClose={() => setEditingDoc(null)}
+        title={editingDoc ? t('doctors.editModalTitle', { code: editingDoc.doctorCode }) : ''}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setEditingDoc(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="doctors-edit-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
+            >
+              {t('doctors.btnSaveChanges')}
+            </Button>
+          </>
+        }
+      >
+        <form id="doctors-edit-form" onSubmit={handleEditDoctor} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <FormField label={t('admin.fieldFullName')} htmlFor="doc-edit-name" required>
+            <Input
+              id="doc-edit-name"
+              required
+              value={editForm.fullName}
+              onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t('doctors.fieldSpecialization')} htmlFor="doc-edit-spec" required>
+            <Input
+              id="doc-edit-spec"
+              required
+              value={editForm.specialization}
+              onChange={(e) => setEditForm({ ...editForm, specialization: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t('doctors.phone')} htmlFor="doc-edit-phone" required>
+            <Input
+              id="doc-edit-phone"
+              required
+              value={editForm.phone}
+              onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+            />
+          </FormField>
+          {isAdmin && (
+            <>
+              <FormField label={t('doctors.fieldLicense')} htmlFor="doc-edit-lic" required>
+                <Input
+                  id="doc-edit-lic"
+                  required
+                  value={editForm.licenseNumber}
+                  onChange={(e) => setEditForm({ ...editForm, licenseNumber: e.target.value })}
+                />
+              </FormField>
+              <FormField label={`${t('doctors.fieldFee')} (${currency})`} htmlFor="doc-edit-fee" required>
+                <Input
+                  id="doc-edit-fee"
+                  type="number"
+                  min={0}
+                  required
+                  value={editForm.consultationFee}
+                  onChange={(e) => setEditForm({ ...editForm, consultationFee: e.target.value })}
+                />
+              </FormField>
+              <FormField label={t('doctors.fieldColor')} htmlFor="doc-edit-color">
+                <Input
+                  id="doc-edit-color"
+                  type="color"
+                  value={editForm.colorHex}
+                  onChange={(e) => setEditForm({ ...editForm, colorHex: e.target.value })}
+                  className="h-9 p-1 cursor-pointer"
+                />
+              </FormField>
+              <div className="sm:col-span-2 pt-2 border-t border-porcelain-200">
+                <Checkbox
+                  label={t('doctors.fieldActiveDoctor')}
+                  checked={editForm.isActive}
+                  onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
+                />
+              </div>
+            </>
+          )}
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(schedDoc)}
+        onClose={() => setSchedDoc(null)}
+        title={schedDoc ? t('doctors.schedModalTitle', { name: schedDoc.fullName }) : ''}
+        description={t('doctors.schedModalDesc')}
+        size="lg"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Plus className="w-3.5 h-3.5" />}
+              onClick={() =>
+                setSchedRows([
+                  ...schedRows,
+                  { dayOfWeek: 0, startTime: '09:00', endTime: '17:00', defaultOperatoryId: '', isActive: true }
+                ])
+              }
+            >
+              {t('doctors.addDayWindow')}
+            </Button>
+            <div className="flex-1" />
+            <Button variant="outline" size="sm" onClick={() => setSchedDoc(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="doctors-sched-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
+            >
+              {t('doctors.btnSaveSchedule')}
+            </Button>
+          </>
+        }
+      >
+        <form id="doctors-sched-form" onSubmit={handleSaveSchedules} className="space-y-2.5">
+          {schedRows.map((row, idx) => (
+            <div
+              key={idx}
+              className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200"
+            >
+              <div className="col-span-1 sm:col-span-3">
+                <Select
+                  value={row.dayOfWeek}
+                  onChange={(e) =>
+                    setSchedRows(
+                      schedRows.map((r, i) =>
+                        i === idx ? { ...r, dayOfWeek: Number(e.target.value) } : r
+                      )
+                    )
+                  }
+                >
+                  {DAY_KEYS.map((dayKey, dayIdx) => (
+                    <option key={dayIdx} value={dayIdx}>
+                      {t(dayKey)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="col-span-1 sm:col-span-3">
+                <Input
+                  type="time"
+                  value={row.startTime}
+                  onChange={(e) =>
+                    setSchedRows(
+                      schedRows.map((r, i) => (i === idx ? { ...r, startTime: e.target.value } : r))
+                    )
+                  }
+                />
+              </div>
+              <div className="col-span-1 sm:col-span-3">
+                <Input
+                  type="time"
+                  value={row.endTime}
+                  onChange={(e) =>
+                    setSchedRows(
+                      schedRows.map((r, i) => (i === idx ? { ...r, endTime: e.target.value } : r))
+                    )
+                  }
+                />
+              </div>
+              <div className="col-span-1 sm:col-span-2">
+                <Select
+                  value={row.defaultOperatoryId}
+                  onChange={(e) =>
+                    setSchedRows(
+                      schedRows.map((r, i) =>
+                        i === idx ? { ...r, defaultOperatoryId: e.target.value } : r
+                      )
+                    )
+                  }
+                >
+                  <option value="">{t('doctors.anyChair')}</option>
+                  {operatories.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.roomCode}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="col-span-2 sm:col-span-1 flex justify-end">
+                <IconButton
+                  label={t('common.remove')}
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setSchedRows(schedRows.filter((_, i) => i !== idx))}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </IconButton>
+              </div>
+            </div>
+          ))}
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(timeOffDoc)}
+        onClose={() => setTimeOffDoc(null)}
+        title={timeOffDoc ? t('doctors.timeOffModalTitle', { name: timeOffDoc.fullName }) : ''}
+        description={t('doctors.timeOffModalDesc')}
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setTimeOffDoc(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="doctors-timeoff-form"
+              variant="warning"
+              size="sm"
+              loading={submitting}
+            >
+              {t('doctors.btnSaveTimeOff')}
+            </Button>
+          </>
+        }
+      >
+        <form id="doctors-timeoff-form" onSubmit={handleAddTimeOff} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label={t('doctors.fieldStartDateTime')} htmlFor="to-start" required>
+              <Input
+                id="to-start"
+                type="datetime-local"
+                required
+                value={timeOffForm.startAt}
+                onChange={(e) => setTimeOffForm({ ...timeOffForm, startAt: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('doctors.fieldEndDateTime')} htmlFor="to-end" required>
+              <Input
+                id="to-end"
+                type="datetime-local"
+                required
+                value={timeOffForm.endAt}
+                onChange={(e) => setTimeOffForm({ ...timeOffForm, endAt: e.target.value })}
+              />
+            </FormField>
+          </div>
+          <FormField label={t('doctors.fieldReason')} htmlFor="to-reason" required>
+            <Input
+              id="to-reason"
+              required
+              placeholder={t('doctors.fieldReasonPlaceholder')}
+              value={timeOffForm.reason}
+              onChange={(e) => setTimeOffForm({ ...timeOffForm, reason: e.target.value })}
+            />
+          </FormField>
+        </form>
+      </Modal>
     </div>
   );
 }

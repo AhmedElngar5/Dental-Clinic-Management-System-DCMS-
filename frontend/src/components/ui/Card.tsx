@@ -133,7 +133,7 @@ export function PageHeader({
           <h1 className="text-2xl font-bold text-ink-950 tracking-tight leading-8">{title}</h1>
           {subtitle && <p className="text-sm text-ink-500 mt-1">{subtitle}</p>}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-2 max-w-full">{actions}</div>}
       </div>
     </div>
   );

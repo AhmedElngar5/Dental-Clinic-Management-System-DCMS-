@@ -1,39 +1,90 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CalendarClock, CalendarPlus, Check, Clock, XCircle } from 'lucide-react';
-import { apiFetch } from '../api/client';
-import { useAuth } from '../context/AuthContext';
 import {
-  APPOINTMENT_STATUS,
-  type Appointment,
-  type Doctor,
-  type Operatory,
-  type PagedResult,
-  type PatientSummary
+  CalendarClock,
+  CalendarPlus,
+  Check,
+  Clock,
+  ShieldAlert,
+  XCircle
+} from 'lucide-react';
+import { apiFetch } from '../api/client';
+import {
+  Alert,
+  AppointmentStatusBadge,
+  Badge,
+  Button,
+  CodePill,
+  ConfirmReasonModal,
+  DataTableContainer,
+  FormField,
+  Input,
+  Modal,
+  PageHeader,
+  PaginationBar,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableEmptyRow,
+  TableHead,
+  TableHeaderCell,
+  TableLoadingRow,
+  TableRow
+} from '../components/ui';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage, type TranslationKey } from '../i18n';
+import type {
+  Appointment,
+  Doctor,
+  Operatory,
+  PagedResult,
+  PatientSummary
 } from '../types/api';
+
+const STATUS_KEYS: Array<{ value: string; key: TranslationKey }> = [
+  { value: '1', key: 'status.appointment.1' },
+  { value: '2', key: 'status.appointment.2' },
+  { value: '3', key: 'status.appointment.3' },
+  { value: '4', key: 'status.appointment.4' },
+  { value: '5', key: 'status.appointment.5' },
+  { value: '6', key: 'status.appointment.6' }
+];
+
+interface OpenSlot {
+  startAtUtc: string;
+  endAtUtc: string;
+  suggestedOperatoryId: number | null;
+}
 
 export function AppointmentsPage() {
   const { user, hasRole } = useAuth();
+  const { t, formatDate, formatTime, formatNumber } = useLanguage();
   const [searchParams] = useSearchParams();
+
   const canBook = hasRole('Admin', 'Receptionist');
   const isDoctor = hasRole('Doctor');
+  const canSeeAlerts = !hasRole('Accountant') || hasRole('Admin');
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [patients, setPatients] = useState<PatientSummary[]>([]);
   const [operatories, setOperatories] = useState<Operatory[]>([]);
+
   const [filterDoctorId, setFilterDoctorId] = useState<string>(searchParams.get('doctorId') ?? '');
-  const [filterStatus, setFilterStatus] = useState<string>('');
+  const [filterStatus, setFilterStatus] = useState<string>(searchParams.get('status') ?? '');
   const [filterDate, setFilterDate] = useState<string>('');
+
   const [showCreate, setShowCreate] = useState(false);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
-  const [cancelReason, setCancelReason] = useState('Patient requested reschedule');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     patientId: '',
@@ -56,46 +107,67 @@ export function AppointmentsPage() {
     notes: ''
   });
 
-  const [availableSlots, setAvailableSlots] = useState<{ startAtUtc: string; endAtUtc: string; suggestedOperatoryId: number | null }[]>([]);
+  const [availableSlots, setAvailableSlots] = useState<OpenSlot[]>([]);
   const [slotsSearched, setSlotsSearched] = useState(false);
+  const [rescheduleSlots, setRescheduleSlots] = useState<OpenSlot[]>([]);
+  const [rescheduleSlotsSearched, setRescheduleSlotsSearched] = useState(false);
 
   const parseUtc = (iso: string) =>
     new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
 
-  const loadAppointments = (targetPage = page) => {
-    const q = new URLSearchParams({ pageNumber: String(targetPage), pageSize: '20' });
-    if (filterDoctorId) q.set('doctorId', filterDoctorId);
-    if (filterStatus) q.set('status', filterStatus);
-    if (filterDate) {
-      q.set('fromUtc', new Date(`${filterDate}T00:00:00`).toISOString());
-      q.set('toUtc', new Date(`${filterDate}T23:59:59`).toISOString());
-    }
-    apiFetch<PagedResult<Appointment>>(`/api/appointments?${q.toString()}`)
-      .then((res) => {
-        setAppointments(res.items);
-        setTotalPages(Math.max(1, res.totalPages));
-        setTotalCount(res.totalCount);
-      })
-      .catch((e) => setError(e.message));
-  };
+  const loadAppointments = useCallback(
+    (targetPage = page) => {
+      setLoading(true);
+      const q = new URLSearchParams({ pageNumber: String(targetPage), pageSize: '20' });
+      if (filterDoctorId) q.set('doctorId', filterDoctorId);
+      if (filterStatus) q.set('status', filterStatus);
+      if (filterDate) {
+        q.set('fromUtc', new Date(`${filterDate}T00:00:00`).toISOString());
+        q.set('toUtc', new Date(`${filterDate}T23:59:59`).toISOString());
+      }
+      apiFetch<PagedResult<Appointment>>(`/api/appointments?${q.toString()}`)
+        .then((res) => {
+          setAppointments(res.items);
+          setTotalPages(Math.max(1, res.totalPages));
+          setTotalCount(res.totalCount);
+        })
+        .catch((e) => setError(e.message))
+        .finally(() => setLoading(false));
+    },
+    [page, filterDoctorId, filterStatus, filterDate]
+  );
 
   useEffect(() => {
     loadAppointments(page);
-  }, [page, filterDoctorId, filterStatus, filterDate]);
+  }, [page, loadAppointments]);
 
   useEffect(() => {
     apiFetch<Doctor[]>('/api/doctors?isActive=true').then(setDoctors).catch(() => {});
-    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true').then(setOperatories).catch(() => {});
-    apiFetch<PagedResult<PatientSummary>>('/api/patients?pageSize=100').then((r) => setPatients(r.items)).catch(() => {});
+    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true')
+      .then(setOperatories)
+      .catch(() => {});
+    apiFetch<PagedResult<PatientSummary>>('/api/patients?pageSize=100')
+      .then((r) => setPatients(r.items))
+      .catch(() => {});
   }, []);
 
   const loadSlots = () => {
     if (!form.doctorId || !form.date) return;
     setSlotsSearched(true);
-    apiFetch<{ startAtUtc: string; endAtUtc: string; suggestedOperatoryId: number | null }[]>(
+    apiFetch<OpenSlot[]>(
       `/api/doctors/${form.doctorId}/availability?date=${form.date}&durationMinutes=${form.durationMinutes}`
     )
       .then(setAvailableSlots)
+      .catch((e) => setError(e.message));
+  };
+
+  const loadRescheduleSlots = () => {
+    if (!rescheduleForm.doctorId || !rescheduleForm.date) return;
+    setRescheduleSlotsSearched(true);
+    apiFetch<OpenSlot[]>(
+      `/api/doctors/${rescheduleForm.doctorId}/availability?date=${rescheduleForm.date}&durationMinutes=${rescheduleForm.durationMinutes}`
+    )
+      .then(setRescheduleSlots)
       .catch((e) => setError(e.message));
   };
 
@@ -103,6 +175,7 @@ export function AppointmentsPage() {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       const startIso = form.time.includes('T')
@@ -125,9 +198,10 @@ export function AppointmentsPage() {
       setShowCreate(false);
       setAvailableSlots([]);
       setSlotsSearched(false);
+      setSuccessMsg(t('appts.bookedSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create appointment.');
+      setError(err instanceof Error ? err.message : t('appts.bookFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -135,9 +209,15 @@ export function AppointmentsPage() {
 
   const openReschedule = (a: Appointment) => {
     const dt = parseUtc(a.startAtUtc);
-    const localDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    const localTime = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    const localDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+      dt.getDate()
+    ).padStart(2, '0')}`;
+    const localTime = `${String(dt.getHours()).padStart(2, '0')}:${String(
+      dt.getMinutes()
+    ).padStart(2, '0')}`;
     setRescheduling(a);
+    setRescheduleSlots([]);
+    setRescheduleSlotsSearched(false);
     setRescheduleForm({
       doctorId: String(a.doctorId),
       operatoryId: a.operatoryId ? String(a.operatoryId) : '',
@@ -153,9 +233,12 @@ export function AppointmentsPage() {
     e.preventDefault();
     if (!rescheduling || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
-      const startIso = new Date(`${rescheduleForm.date}T${rescheduleForm.time}:00`).toISOString();
+      const startIso = rescheduleForm.time.includes('T')
+        ? rescheduleForm.time
+        : new Date(`${rescheduleForm.date}T${rescheduleForm.time}:00`).toISOString();
       await apiFetch(`/api/appointments/${rescheduling.id}`, {
         method: 'PUT',
         body: JSON.stringify({
@@ -169,9 +252,10 @@ export function AppointmentsPage() {
         })
       });
       setRescheduling(null);
+      setSuccessMsg(t('appts.rescheduledSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reschedule failed.');
+      setError(err instanceof Error ? err.message : t('appts.rescheduleFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -179,473 +263,711 @@ export function AppointmentsPage() {
 
   const changeStatus = async (id: number, newStatus: number) => {
     if (newStatus === 5) {
-      setCancelReason('Patient requested reschedule');
       setCancellingId(id);
       return;
     }
     setError(null);
+    setSuccessMsg(null);
     try {
       await apiFetch(`/api/appointments/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ newStatus, cancellationReason: null })
       });
+      setSuccessMsg(t('appts.statusUpdatedSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Status update failed.');
+      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
     }
   };
 
-  const handleConfirmCancel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cancellingId || !cancelReason.trim() || submitting) return;
+  const handleConfirmCancel = async (reason: string) => {
+    if (!cancellingId || submitting) return;
     setError(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/appointments/${cancellingId}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ newStatus: 5, cancellationReason: cancelReason.trim() })
+        body: JSON.stringify({ newStatus: 5, cancellationReason: reason })
       });
       setCancellingId(null);
+      setSuccessMsg(t('appts.cancelledSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Cancellation failed.');
+      setError(err instanceof Error ? err.message : t('appts.cancelFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const hasFilters = Boolean(filterDoctorId || filterStatus || filterDate);
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Appointments & Schedule</h1>
-          <p className="text-sm text-slate-500">Concurrency-safe doctor and operatory scheduling with check-in & rescheduling.</p>
-        </div>
-        {canBook && (
-          <button
-            type="button"
-            onClick={() => setShowCreate(!showCreate)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold cursor-pointer"
-          >
-            <CalendarPlus className="w-4 h-4" />
-            Book Appointment
-          </button>
-        )}
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={t('appts.title')}
+        subtitle={t('appts.subtitle')}
+        actions={
+          canBook && (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<CalendarPlus className="w-4 h-4" />}
+              onClick={() => setShowCreate(true)}
+            >
+              {t('appts.bookButton')}
+            </Button>
+          )
+        }
+      />
 
       {error && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>
+        <Alert variant="danger" dismissible onDismiss={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+      {successMsg && (
+        <Alert variant="success" dismissible onDismiss={() => setSuccessMsg(null)}>
+          {successMsg}
+        </Alert>
       )}
 
-      {showCreate && (
-        <form onSubmit={handleBook} className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
-          <h2 className="text-sm font-bold text-slate-800">Schedule New Appointment</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select
-              required
-              value={form.patientId}
-              onChange={(e) => setForm({ ...form, patientId: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Select Patient...</option>
-              {patients.map((p) => (
-                <option key={p.id} value={p.id}>{p.patientCode} — {p.fullName}</option>
-              ))}
-            </select>
+      {/* Appointments Table with Toolbar Filters */}
+      <DataTableContainer
+        toolbar={
+          <>
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+              <Select
+                value={filterDoctorId}
+                onChange={(e) => {
+                  setFilterDoctorId(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-52"
+              >
+                <option value="">{t('appts.allDoctors')}</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName}
+                  </option>
+                ))}
+              </Select>
 
-            <select
-              required
-              value={form.doctorId}
-              onChange={(e) => {
-                setForm({ ...form, doctorId: e.target.value, time: form.time.includes('T') ? '10:00' : form.time });
-                setAvailableSlots([]);
-                setSlotsSearched(false);
-              }}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Select Doctor...</option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>{d.fullName} ({d.specialization})</option>
-              ))}
-            </select>
+              <Select
+                value={filterStatus}
+                onChange={(e) => {
+                  setFilterStatus(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-44"
+              >
+                <option value="">{t('appts.allStatuses')}</option>
+                {STATUS_KEYS.map((st) => (
+                  <option key={st.value} value={st.value}>
+                    {t(st.key)}
+                  </option>
+                ))}
+              </Select>
 
-            <select
-              value={form.operatoryId}
-              onChange={(e) => setForm({ ...form, operatoryId: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Operatory / Chair (Optional)</option>
-              {operatories.map((o) => (
-                <option key={o.id} value={o.id}>{o.roomCode} — {o.name}</option>
-              ))}
-            </select>
+              <Input
+                type="date"
+                value={filterDate}
+                onChange={(e) => {
+                  setFilterDate(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-44"
+              />
 
-            <input
-              type="date"
-              required
-              value={form.date}
-              onChange={(e) => {
-                setForm({ ...form, date: e.target.value, time: form.time.includes('T') ? '10:00' : form.time });
-                setAvailableSlots([]);
-                setSlotsSearched(false);
-              }}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              type="time"
-              required
-              value={form.time.includes('T') ? new Date(form.time).toTimeString().slice(0, 5) : form.time}
-              onChange={(e) => setForm({ ...form, time: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <select
-              value={form.durationMinutes}
-              onChange={(e) => {
-                setForm({ ...form, durationMinutes: Number(e.target.value), time: form.time.includes('T') ? '10:00' : form.time });
-                setAvailableSlots([]);
-                setSlotsSearched(false);
-              }}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              {[15, 30, 45, 60, 90].map((m) => (
-                <option key={m} value={m}>{m} minutes</option>
-              ))}
-            </select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFilterDate(new Date().toISOString().slice(0, 10));
+                  setPage(1);
+                }}
+              >
+                {t('appts.todayButton')}
+              </Button>
 
-            <input
-              required
-              placeholder="Visit Type (e.g. Consultation, Filling)"
-              value={form.visitType}
-              onChange={(e) => setForm({ ...form, visitType: e.target.value })}
-              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Scheduling notes (optional)"
-              value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              className="sm:col-span-2 border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
+              {hasFilters && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setFilterDoctorId('');
+                    setFilterStatus('');
+                    setFilterDate('');
+                    setPage(1);
+                  }}
+                >
+                  {t('common.clearFilters')}
+                </Button>
+              )}
+            </div>
+
+            <Badge variant="neutral" size="sm" className="dcms-tabular">
+              {t('common.recordsCount', { count: formatNumber(totalCount) })}
+            </Badge>
+          </>
+        }
+        footer={
+          <PaginationBar
+            pageNumber={page}
+            totalPages={totalPages}
+            totalCount={totalCount}
+            pageSize={20}
+            onPageChange={setPage}
+          />
+        }
+      >
+        <Table>
+          <TableHead>
+            <tr>
+              <TableHeaderCell>{t('appts.colDateTime')}</TableHeaderCell>
+              <TableHeaderCell>{t('appts.colPatient')}</TableHeaderCell>
+              <TableHeaderCell>{t('appts.colDoctorChair')}</TableHeaderCell>
+              <TableHeaderCell>{t('appts.colVisitType')}</TableHeaderCell>
+              <TableHeaderCell>{t('common.status')}</TableHeaderCell>
+              <TableHeaderCell align="end">{t('appts.colWorkflow')}</TableHeaderCell>
+            </tr>
+          </TableHead>
+          <TableBody>
+            {loading && appointments.length === 0 ? (
+              <TableLoadingRow colSpan={6} rows={5} />
+            ) : appointments.length === 0 ? (
+              <TableEmptyRow
+                colSpan={6}
+                message={t('appts.empty')}
+                action={
+                  hasFilters ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setFilterDoctorId('');
+                        setFilterStatus('');
+                        setFilterDate('');
+                        setPage(1);
+                      }}
+                    >
+                      {t('common.clearFilters')}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              appointments.map((a) => {
+                const startDt = parseUtc(a.startAtUtc);
+                const isActive = a.status <= 3;
+                return (
+                  <TableRow key={a.id}>
+                    <TableCell className="whitespace-nowrap">
+                      <div className="font-semibold text-ink-950 dcms-tabular">
+                        {formatDate(startDt)}
+                      </div>
+                      <div className="text-xs text-ink-500 dcms-tabular">
+                        {formatTime(startDt)} ·{' '}
+                        {t('common.minutesShort', { count: formatNumber(a.durationMinutes) })}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          to={`/patients/${a.patientId}`}
+                          className="font-semibold text-clinical-700 hover:underline"
+                        >
+                          {a.patientName}
+                        </Link>
+                        {canSeeAlerts && a.patientHasMedicalAlerts && (
+                          <Badge
+                            variant="danger"
+                            size="xs"
+                            icon={<ShieldAlert className="w-3 h-3" />}
+                          >
+                            {t('safety.medicalAlert')}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-ink-500">
+                        <CodePill code={a.patientCode} />
+                        <span dir="ltr" className="dcms-tabular">
+                          {a.patientPhone}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: a.doctorColorHex || '#0F766E' }}
+                        />
+                        <span className="font-medium text-ink-900">{a.doctorName}</span>
+                      </div>
+                      <div className="text-xs text-ink-500 mt-0.5">
+                        {a.operatoryName ?? t('appts.unassignedChair')}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-ink-700">{a.visitType}</TableCell>
+                    <TableCell>
+                      <AppointmentStatusBadge status={a.status} />
+                    </TableCell>
+                    <TableCell align="end">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {isActive && canBook && a.status <= 2 && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            leftIcon={<CalendarClock className="w-3 h-3" />}
+                            onClick={() => openReschedule(a)}
+                          >
+                            {t('appts.actionReschedule')}
+                          </Button>
+                        )}
+                        {isActive && canBook && a.status === 1 && (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => void changeStatus(a.id, 2)}
+                          >
+                            {t('appts.actionConfirm')}
+                          </Button>
+                        )}
+                        {isActive && canBook && (a.status === 1 || a.status === 2) && (
+                          <Button
+                            size="xs"
+                            variant="warning"
+                            onClick={() => void changeStatus(a.id, 3)}
+                          >
+                            {t('appts.actionCheckIn')}
+                          </Button>
+                        )}
+                        {a.status === 3 &&
+                          (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
+                            <Button
+                              size="xs"
+                              variant="success"
+                              leftIcon={<Check className="w-3 h-3" />}
+                              onClick={() => void changeStatus(a.id, 4)}
+                            >
+                              {t('appts.actionComplete')}
+                            </Button>
+                          )}
+                        {(a.status === 1 || a.status === 2) &&
+                          (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                            <Button
+                              size="xs"
+                              variant="danger"
+                              onClick={() => void changeStatus(a.id, 6)}
+                            >
+                              {t('appts.actionNoShow')}
+                            </Button>
+                          )}
+                        {isActive && canBook && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            leftIcon={<XCircle className="w-3 h-3" />}
+                            onClick={() => void changeStatus(a.id, 5)}
+                          >
+                            {t('appts.actionCancel')}
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })
+            )}
+          </TableBody>
+        </Table>
+      </DataTableContainer>
+
+      {/* ====================================================================
+          BOOK APPOINTMENT MODAL
+         ==================================================================== */}
+      <Modal
+        open={showCreate}
+        onClose={() => setShowCreate(false)}
+        title={t('appts.bookModalTitle')}
+        description={t('appts.bookModalDesc')}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowCreate(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="appts-book-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
+            >
+              {t('appts.btnConfirmBooking')}
+            </Button>
+          </>
+        }
+      >
+        <form id="appts-book-form" onSubmit={handleBook} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label={t('appts.fieldPatient')} htmlFor="bk-patient" required>
+              <Select
+                id="bk-patient"
+                required
+                value={form.patientId}
+                onChange={(e) => setForm({ ...form, patientId: e.target.value })}
+              >
+                <option value="">{t('appts.selectPatient')}</option>
+                {patients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.patientCode} — {p.fullName}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldDoctor')} htmlFor="bk-doctor" required>
+              <Select
+                id="bk-doctor"
+                required
+                value={form.doctorId}
+                onChange={(e) => {
+                  setForm({
+                    ...form,
+                    doctorId: e.target.value,
+                    time: form.time.includes('T') ? '10:00' : form.time
+                  });
+                  setAvailableSlots([]);
+                  setSlotsSearched(false);
+                }}
+              >
+                <option value="">{t('appts.selectDoctor')}</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName} ({d.specialization})
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldDate')} htmlFor="bk-date" required>
+              <Input
+                id="bk-date"
+                type="date"
+                required
+                value={form.date}
+                onChange={(e) => {
+                  setForm({
+                    ...form,
+                    date: e.target.value,
+                    time: form.time.includes('T') ? '10:00' : form.time
+                  });
+                  setAvailableSlots([]);
+                  setSlotsSearched(false);
+                }}
+              />
+            </FormField>
+
+            <FormField label={t('appts.fieldTime')} htmlFor="bk-time" required>
+              <Input
+                id="bk-time"
+                type="time"
+                required
+                value={form.time.includes('T') ? new Date(form.time).toTimeString().slice(0, 5) : form.time}
+                onChange={(e) => setForm({ ...form, time: e.target.value })}
+              />
+            </FormField>
+
+            <FormField label={t('appts.fieldDuration')} htmlFor="bk-dur" required>
+              <Select
+                id="bk-dur"
+                value={form.durationMinutes}
+                onChange={(e) => {
+                  setForm({
+                    ...form,
+                    durationMinutes: Number(e.target.value),
+                    time: form.time.includes('T') ? '10:00' : form.time
+                  });
+                  setAvailableSlots([]);
+                  setSlotsSearched(false);
+                }}
+              >
+                {[15, 30, 45, 60, 90].map((m) => (
+                  <option key={m} value={m}>
+                    {t('common.minutesFull', { count: formatNumber(m) })}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldChair')} htmlFor="bk-chair">
+              <Select
+                id="bk-chair"
+                value={form.operatoryId}
+                onChange={(e) => setForm({ ...form, operatoryId: e.target.value })}
+              >
+                <option value="">{t('appts.chairOptional')}</option>
+                {operatories.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.roomCode} — {o.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldVisitType')} htmlFor="bk-type" required>
+              <Input
+                id="bk-type"
+                required
+                placeholder={t('appts.visitTypePlaceholder')}
+                value={form.visitType}
+                onChange={(e) => setForm({ ...form, visitType: e.target.value })}
+              />
+            </FormField>
+
+            <FormField label={t('appts.fieldNotes')} htmlFor="bk-notes">
+              <Input
+                id="bk-notes"
+                placeholder={t('appts.notesPlaceholder')}
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
+            </FormField>
           </div>
 
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+          <div className="pt-3 border-t border-porcelain-200 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                variant="outline"
+                size="xs"
+                leftIcon={<Clock className="w-3.5 h-3.5" />}
                 onClick={loadSlots}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                disabled={!form.doctorId || !form.date}
               >
-                <Clock className="w-3.5 h-3.5" />
-                Find Open Doctor Slots
-              </button>
+                {t('appts.findOpenSlots')}
+              </Button>
               {slotsSearched && availableSlots.length === 0 && (
-                <span className="text-xs text-amber-700 font-medium">
-                  No open slots on this date (doctor off-duty or fully booked).
+                <span className="text-xs font-medium text-caution-700">
+                  {t('appts.noOpenSlots')}
                 </span>
               )}
             </div>
             {availableSlots.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1">
+              <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1">
                 {availableSlots.map((slot) => (
-                  <button
+                  <Button
                     key={slot.startAtUtc}
-                    type="button"
+                    size="xs"
+                    variant={form.time === slot.startAtUtc ? 'primary' : 'outline'}
                     onClick={() =>
                       setForm({
                         ...form,
                         time: slot.startAtUtc,
-                        operatoryId: slot.suggestedOperatoryId ? String(slot.suggestedOperatoryId) : form.operatoryId
+                        operatoryId: slot.suggestedOperatoryId
+                          ? String(slot.suggestedOperatoryId)
+                          : form.operatoryId
                       })
                     }
-                    className={`px-2.5 py-1 rounded text-xs font-medium border cursor-pointer ${
-                      form.time === slot.startAtUtc
-                        ? 'bg-teal-600 text-white border-teal-600'
-                        : 'bg-white text-slate-700 border-slate-300 hover:border-teal-400'
-                    }`}
                   >
-                    {parseUtc(slot.startAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </button>
+                    {formatTime(parseUtc(slot.startAtUtc))}
+                  </Button>
                 ))}
               </div>
             )}
           </div>
-
-          <div className="flex gap-2">
-            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
-              {submitting ? 'Booking...' : 'Confirm Booking'}
-            </button>
-            <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 text-sm font-semibold cursor-pointer">
-              Cancel
-            </button>
-          </div>
         </form>
-      )}
+      </Modal>
 
-      {rescheduling && (
-        <form onSubmit={handleReschedule} className="bg-indigo-50 p-5 rounded-xl border border-indigo-300 space-y-3">
-          <div className="flex justify-between items-center">
-            <h2 className="text-sm font-bold text-slate-900">Reschedule Appointment — {rescheduling.patientName}</h2>
-            <button type="button" onClick={() => setRescheduling(null)} className="text-xs underline cursor-pointer">Cancel</button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Doctor</label>
-              <select required value={rescheduleForm.doctorId} onChange={(e) => setRescheduleForm({ ...rescheduleForm, doctorId: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
-                {doctors.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Chair / Operatory</label>
-              <select value={rescheduleForm.operatoryId} onChange={(e) => setRescheduleForm({ ...rescheduleForm, operatoryId: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
-                <option value="">Any Chair</option>
-                {operatories.map((o) => <option key={o.id} value={o.id}>{o.roomCode}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Duration</label>
-              <select value={rescheduleForm.durationMinutes} onChange={(e) => setRescheduleForm({ ...rescheduleForm, durationMinutes: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
-                {[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} minutes</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Date</label>
-              <input type="date" required value={rescheduleForm.date} onChange={(e) => setRescheduleForm({ ...rescheduleForm, date: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Time</label>
-              <input type="time" required value={rescheduleForm.time} onChange={(e) => setRescheduleForm({ ...rescheduleForm, time: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Visit Type</label>
-              <input required value={rescheduleForm.visitType} onChange={(e) => setRescheduleForm({ ...rescheduleForm, visitType: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white" />
-            </div>
-          </div>
-          <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-indigo-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
-            {submitting ? 'Saving...' : 'Save New Time'}
-          </button>
-        </form>
-      )}
-
-      {/* Filters */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
-        <select
-          value={filterDoctorId}
-          onChange={(e) => {
-            setFilterDoctorId(e.target.value);
-            setPage(1);
-          }}
-          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
-        >
-          <option value="">All Doctors</option>
-          {doctors.map((d) => (
-            <option key={d.id} value={d.id}>{d.fullName}</option>
-          ))}
-        </select>
-
-        <select
-          value={filterStatus}
-          onChange={(e) => {
-            setFilterStatus(e.target.value);
-            setPage(1);
-          }}
-          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
-        >
-          <option value="">All Statuses</option>
-          {Object.entries(APPOINTMENT_STATUS).map(([k, v]) => (
-            <option key={k} value={k}>{v.label}</option>
-          ))}
-        </select>
-
-        <input
-          type="date"
-          value={filterDate}
-          onChange={(e) => {
-            setFilterDate(e.target.value);
-            setPage(1);
-          }}
-          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-        />
-        <button
-          type="button"
-          onClick={() => {
-            setFilterDate(new Date().toISOString().slice(0, 10));
-            setPage(1);
-          }}
-          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer"
-        >
-          Today
-        </button>
-        {filterDate && (
-          <button
-            type="button"
-            onClick={() => {
-              setFilterDate('');
-              setPage(1);
-            }}
-            className="text-xs text-teal-700 font-semibold hover:underline cursor-pointer"
-          >
-            All Dates
-          </button>
-        )}
-        <span className="text-xs text-slate-500 ml-auto">{totalCount} total</span>
-      </div>
-
-      {/* Appointments Table */}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
-            <tr>
-              <th className="px-4 py-3">Date & Time</th>
-              <th className="px-4 py-3">Patient</th>
-              <th className="px-4 py-3">Doctor / Chair</th>
-              <th className="px-4 py-3">Visit Type</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Workflow Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {appointments.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                  No appointments match the current filter.
-                </td>
-              </tr>
-            ) : (
-              appointments.map((a) => {
-                const st = APPOINTMENT_STATUS[a.status];
-                const isActive = a.status <= 3;
-                return (
-                  <tr key={a.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">
-                        {parseUtc(a.startAtUtc).toLocaleDateString()}
-                      </div>
-                      <div className="text-xs text-slate-500">
-                        {parseUtc(a.startAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({a.durationMinutes}m)
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Link to={`/patients/${a.patientId}`} className="font-semibold text-teal-700 hover:underline">
-                        {a.patientName}
-                      </Link>
-                      <div className="text-xs text-slate-500">{a.patientCode} · {a.patientPhone}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-slate-800">{a.doctorName}</div>
-                      <div className="text-xs text-slate-500">{a.operatoryName ?? 'Unassigned Chair'}</div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{a.visitType}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold border ${st?.color}`}>
-                        {st?.label}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                      {isActive && canBook && a.status <= 2 && (
-                        <button
-                          onClick={() => openReschedule(a)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                        >
-                          <CalendarClock className="w-3 h-3" /> Reschedule
-                        </button>
-                      )}
-                      {isActive && canBook && a.status === 1 && (
-                        <button
-                          onClick={() => changeStatus(a.id, 2)}
-                          className="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
-                        >
-                          Confirm
-                        </button>
-                      )}
-                      {isActive && canBook && (a.status === 1 || a.status === 2) && (
-                        <button
-                          onClick={() => changeStatus(a.id, 3)}
-                          className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer"
-                        >
-                          Check In
-                        </button>
-                      )}
-                      {a.status === 3 && (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
-                        <button
-                          onClick={() => changeStatus(a.id, 4)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer"
-                        >
-                          <Check className="w-3 h-3" /> Complete
-                        </button>
-                      )}
-                      {(a.status === 1 || a.status === 2) && (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
-                        <button
-                          onClick={() => changeStatus(a.id, 6)}
-                          className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
-                        >
-                          No-Show
-                        </button>
-                      )}
-                      {isActive && canBook && (
-                        <button
-                          onClick={() => changeStatus(a.id, 5)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                        >
-                          <XCircle className="w-3 h-3" /> Cancel
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-
-        {totalPages > 1 && (
-          <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-              className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer"
+      {/* ====================================================================
+          RESCHEDULE APPOINTMENT MODAL
+         ==================================================================== */}
+      <Modal
+        open={Boolean(rescheduling)}
+        onClose={() => setRescheduling(null)}
+        title={
+          rescheduling
+            ? t('appts.rescheduleModalTitle', { patient: rescheduling.patientName })
+            : ''
+        }
+        description={t('appts.rescheduleModalDesc')}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setRescheduling(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="appts-reschedule-form"
+              variant="primary"
+              size="sm"
+              loading={submitting}
             >
-              Previous
-            </button>
-            <span>Page {page} of {totalPages}</span>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="px-3 py-1 rounded border border-slate-300 disabled:opacity-40 cursor-pointer"
-            >
-              Next
-            </button>
-          </div>
-        )}
-      </div>
-
-      {cancellingId !== null && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setCancellingId(null)}>
-          <form onSubmit={handleConfirmCancel} onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl border border-slate-200 p-6 w-full max-w-sm space-y-3 shadow-xl">
-            <h2 className="text-base font-bold text-slate-900">Cancel Appointment</h2>
-            <p className="text-xs text-slate-500">Provide a reason for cancelling this appointment. The slot will be freed immediately.</p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Cancellation Reason</label>
-              <input
+              {t('appts.btnSaveReschedule')}
+            </Button>
+          </>
+        }
+      >
+        <form id="appts-reschedule-form" onSubmit={handleReschedule} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label={t('appts.fieldDoctor')} htmlFor="rs-doc" required>
+              <Select
+                id="rs-doc"
                 required
-                maxLength={300}
-                value={cancelReason}
-                onChange={(e) => setCancelReason(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                placeholder="e.g., Patient requested reschedule"
+                value={rescheduleForm.doctorId}
+                onChange={(e) => {
+                  setRescheduleForm({ ...rescheduleForm, doctorId: e.target.value });
+                  setRescheduleSlots([]);
+                  setRescheduleSlotsSearched(false);
+                }}
+              >
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldChair')} htmlFor="rs-chair">
+              <Select
+                id="rs-chair"
+                value={rescheduleForm.operatoryId}
+                onChange={(e) =>
+                  setRescheduleForm({ ...rescheduleForm, operatoryId: e.target.value })
+                }
+              >
+                <option value="">{t('doctors.anyChair')}</option>
+                {operatories.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.roomCode} — {o.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldDate')} htmlFor="rs-date" required>
+              <Input
+                id="rs-date"
+                type="date"
+                required
+                value={rescheduleForm.date}
+                onChange={(e) => {
+                  setRescheduleForm({
+                    ...rescheduleForm,
+                    date: e.target.value,
+                    time: rescheduleForm.time.includes('T') ? '10:00' : rescheduleForm.time
+                  });
+                  setRescheduleSlots([]);
+                  setRescheduleSlotsSearched(false);
+                }}
               />
+            </FormField>
+
+            <FormField label={t('appts.fieldTime')} htmlFor="rs-time" required>
+              <Input
+                id="rs-time"
+                type="time"
+                required
+                value={
+                  rescheduleForm.time.includes('T')
+                    ? new Date(rescheduleForm.time).toTimeString().slice(0, 5)
+                    : rescheduleForm.time
+                }
+                onChange={(e) => setRescheduleForm({ ...rescheduleForm, time: e.target.value })}
+              />
+            </FormField>
+
+            <FormField label={t('appts.fieldDuration')} htmlFor="rs-dur" required>
+              <Select
+                id="rs-dur"
+                value={rescheduleForm.durationMinutes}
+                onChange={(e) =>
+                  setRescheduleForm({
+                    ...rescheduleForm,
+                    durationMinutes: Number(e.target.value)
+                  })
+                }
+              >
+                {[15, 30, 45, 60, 90].map((m) => (
+                  <option key={m} value={m}>
+                    {t('common.minutesFull', { count: formatNumber(m) })}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <FormField label={t('appts.fieldVisitType')} htmlFor="rs-type" required>
+              <Input
+                id="rs-type"
+                required
+                value={rescheduleForm.visitType}
+                onChange={(e) =>
+                  setRescheduleForm({ ...rescheduleForm, visitType: e.target.value })
+                }
+              />
+            </FormField>
+          </div>
+
+          <div className="pt-3 border-t border-porcelain-200 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                variant="outline"
+                size="xs"
+                leftIcon={<Clock className="w-3.5 h-3.5" />}
+                onClick={loadRescheduleSlots}
+                disabled={!rescheduleForm.doctorId || !rescheduleForm.date}
+              >
+                {t('appts.findOpenSlots')}
+              </Button>
+              {rescheduleSlotsSearched && rescheduleSlots.length === 0 && (
+                <span className="text-xs font-medium text-caution-700">
+                  {t('appts.noOpenSlots')}
+                </span>
+              )}
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCancellingId(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold cursor-pointer">
-                Keep Appointment
-              </button>
-              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-rose-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
-                {submitting ? 'Cancelling...' : 'Confirm Cancel'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            {rescheduleSlots.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1">
+                {rescheduleSlots.map((slot) => (
+                  <Button
+                    key={slot.startAtUtc}
+                    size="xs"
+                    variant={rescheduleForm.time === slot.startAtUtc ? 'primary' : 'outline'}
+                    onClick={() =>
+                      setRescheduleForm({
+                        ...rescheduleForm,
+                        time: slot.startAtUtc,
+                        operatoryId: slot.suggestedOperatoryId
+                          ? String(slot.suggestedOperatoryId)
+                          : rescheduleForm.operatoryId
+                      })
+                    }
+                  >
+                    {formatTime(parseUtc(slot.startAtUtc))}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+        </form>
+      </Modal>
+
+      {/* ====================================================================
+          AUDITED CANCEL APPOINTMENT MODAL
+         ==================================================================== */}
+      <ConfirmReasonModal
+        open={cancellingId !== null}
+        onClose={() => setCancellingId(null)}
+        onConfirm={handleConfirmCancel}
+        title={t('appts.cancelModalTitle')}
+        description={t('appts.cancelModalDesc')}
+        reasonLabel={t('appts.cancelReasonLabel')}
+        reasonPlaceholder={t('appts.cancelReasonPlaceholder')}
+        confirmLabel={t('appts.cancelConfirmBtn')}
+        cancelLabel={t('appts.cancelKeepBtn')}
+        submitting={submitting}
+      />
     </div>
   );
 }

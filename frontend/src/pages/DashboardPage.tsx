@@ -1,46 +1,96 @@
 import { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, CreditCard, Users, AlertTriangle } from 'lucide-react';
-import { apiFetch } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { Link } from 'react-router-dom';
 import {
-  PAYMENT_METHODS,
-  type DashboardSummary,
-  type DoctorPerformance,
-  type RevenueReport
+  AlertTriangle,
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  CreditCard,
+  ShieldCheck,
+  Stethoscope,
+  TrendingUp,
+  Users
+} from 'lucide-react';
+import { apiFetch } from '../api/client';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  CodePill,
+  DataTableContainer,
+  EmptyState,
+  LoadingState,
+  PageHeader,
+  StatCard,
+  Table,
+  TableBody,
+  TableCell,
+  TableEmptyRow,
+  TableHead,
+  TableHeaderCell,
+  TableRow
+} from '../components/ui';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage, type TranslationKey } from '../i18n';
+import type {
+  DashboardSummary,
+  DoctorPerformance,
+  RevenueReport
 } from '../types/api';
+
+const PAYMENT_METHOD_KEYS: Record<number, TranslationKey> = {
+  1: 'status.paymentMethod.1',
+  2: 'status.paymentMethod.2',
+  3: 'status.paymentMethod.3',
+  4: 'status.paymentMethod.4',
+  5: 'status.paymentMethod.5',
+  6: 'status.paymentMethod.6'
+};
 
 export function DashboardPage() {
   const { user, hasRole } = useAuth();
+  const { t, formatCurrency, formatNumber, formatPercent } = useLanguage();
+
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [revenue, setRevenue] = useState<RevenueReport | null>(null);
   const [groupBy, setGroupBy] = useState<'month' | 'year'>('month');
   const [docPerf, setDocPerf] = useState<DoctorPerformance[]>([]);
+  const [loadingDocPerf, setLoadingDocPerf] = useState(false);
   const [currency, setCurrency] = useState('EGP');
   const [error, setError] = useState<string | null>(null);
+
+  const canSeeRevenue = hasRole('Admin', 'Accountant');
+  const canSeeDocPerf = hasRole('Admin', 'Doctor');
+  const isAdmin = hasRole('Admin');
 
   useEffect(() => {
     let active = true;
     apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
       .then((s) => active && s.currencyCode && setCurrency(s.currencyCode))
       .catch(() => {});
+
     apiFetch<DashboardSummary>('/api/reports/dashboard')
       .then((d) => active && setSummary(d))
       .catch((e) => active && setError(e.message));
 
-    if (hasRole('Admin', 'Doctor')) {
+    if (canSeeDocPerf) {
+      setLoadingDocPerf(true);
       apiFetch<DoctorPerformance[]>('/api/reports/doctors')
         .then((dp) => active && setDocPerf(dp))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => active && setLoadingDocPerf(false));
     }
 
     return () => {
       active = false;
     };
-  }, [hasRole]);
+  }, [canSeeDocPerf]);
 
   useEffect(() => {
     let active = true;
-    if (hasRole('Admin', 'Accountant')) {
+    if (canSeeRevenue) {
       apiFetch<RevenueReport>(`/api/reports/revenue?groupBy=${groupBy}`)
         .then((r) => active && setRevenue(r))
         .catch(() => {});
@@ -48,222 +98,419 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [hasRole, groupBy]);
+  }, [canSeeRevenue, groupBy]);
+
+  const collectionRate =
+    revenue && revenue.totalBilled > 0
+      ? (revenue.totalCollected / revenue.totalBilled) * 100
+      : null;
+
+  const breakdownItems = summary
+    ? [
+        {
+          status: 1,
+          label: t('status.appointment.1'),
+          val: summary.todayScheduledCount,
+          cls: 'bg-enamel-50 border-enamel-200 text-enamel-700 hover:border-blue-400'
+        },
+        {
+          status: 2,
+          label: t('status.appointment.2'),
+          val: summary.todayConfirmedCount,
+          cls: 'bg-endo-50 border-endo-200 text-endo-700 hover:border-violet-400'
+        },
+        {
+          status: 3,
+          label: t('status.appointment.3'),
+          val: summary.todayCheckedInCount,
+          cls: 'bg-caution-50 border-caution-200 text-caution-700 hover:border-amber-400'
+        },
+        {
+          status: 4,
+          label: t('status.appointment.4'),
+          val: summary.todayCompletedCount,
+          cls: 'bg-healthy-50 border-healthy-200 text-healthy-700 hover:border-emerald-400'
+        },
+        {
+          status: 5,
+          label: t('status.appointment.5'),
+          val: summary.todayCancelledCount,
+          cls: 'bg-porcelain-100 border-porcelain-200 text-ink-700 hover:border-ink-400'
+        },
+        {
+          status: 6,
+          label: t('status.appointment.6'),
+          val: summary.todayNoShowCount,
+          cls: 'bg-alert-50 border-alert-200 text-alert-700 hover:border-rose-400'
+        }
+      ]
+    : [];
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Clinic Dashboard</h1>
-        <p className="text-sm text-slate-500">
-          Welcome back, {user?.fullName}. Showing metrics authorized for your role.
-        </p>
-      </div>
+      <PageHeader
+        title={t('dash.title')}
+        subtitle={t('dash.subtitle', { name: user?.fullName ?? '' })}
+        actions={
+          <>
+            <Link to="/appointments">
+              <Button variant="primary" size="sm" leftIcon={<Calendar className="w-4 h-4" />}>
+                {t('dash.viewSchedule')}
+              </Button>
+            </Link>
+            <Link to="/patients">
+              <Button variant="outline" size="sm" leftIcon={<Users className="w-4 h-4" />}>
+                {t('dash.quickManagePatients')}
+              </Button>
+            </Link>
+            {isAdmin && (
+              <Link to="/admin">
+                <Button variant="secondary" size="sm" leftIcon={<ShieldCheck className="w-4 h-4" />}>
+                  {t('dash.quickManageUsers')}
+                </Button>
+              </Link>
+            )}
+          </>
+        }
+      />
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">{error}</div>
+        <Alert variant="danger" dismissible onDismiss={() => setError(null)}>
+          {error}
+        </Alert>
       )}
 
       {!summary && !error && (
-        <div className="p-6 rounded-xl bg-white border border-slate-200 text-sm text-slate-500">
-          Loading dashboard metrics...
-        </div>
+        <Card>
+          <LoadingState label={t('dash.loading')} />
+        </Card>
       )}
 
       {summary && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             {summary.totalPatients !== null && (
-              <KpiCard
-                title="Active Patients"
-                value={summary.totalPatients.toString()}
-                subtitle={`+${summary.newPatientsThisMonth ?? 0} new this month`}
-                icon={<Users className="w-5 h-5 text-teal-600" />}
+              <StatCard
+                label={t('dash.kpiPatients')}
+                value={formatNumber(summary.totalPatients)}
+                helper={t('dash.kpiPatientsHelper', {
+                  count: formatNumber(summary.newPatientsThisMonth ?? 0)
+                })}
+                tone="clinical"
+                icon={<Users className="w-5 h-5" />}
               />
             )}
-            <KpiCard
-              title="Today's Appointments"
-              value={summary.todayTotalAppointments.toString()}
-              subtitle={`${summary.todayCheckedInCount} checked in · ${summary.todayCompletedCount} completed`}
-              icon={<Calendar className="w-5 h-5 text-blue-600" />}
+            <StatCard
+              label={t('dash.kpiTodayAppointments')}
+              value={formatNumber(summary.todayTotalAppointments)}
+              helper={t('dash.kpiTodayHelper', {
+                checkedIn: formatNumber(summary.todayCheckedInCount),
+                completed: formatNumber(summary.todayCompletedCount)
+              })}
+              tone="info"
+              icon={<Calendar className="w-5 h-5" />}
             />
             {summary.monthlyCollectedRevenue !== null && (
-              <KpiCard
-                title="Monthly Collected"
-                value={`${summary.monthlyCollectedRevenue.toLocaleString()} ${currency}`}
-                subtitle={`Billed: ${(summary.monthlyBilledRevenue ?? 0).toLocaleString()} ${currency}`}
-                icon={<CreditCard className="w-5 h-5 text-emerald-600" />}
+              <StatCard
+                label={t('dash.kpiMonthlyCollected')}
+                value={formatCurrency(summary.monthlyCollectedRevenue, currency)}
+                helper={t('dash.kpiMonthlyBilled', {
+                  amount: formatCurrency(summary.monthlyBilledRevenue ?? 0, currency)
+                })}
+                tone="healthy"
+                icon={<CreditCard className="w-5 h-5" />}
               />
             )}
             {summary.totalOutstandingBalance !== null && (
-              <KpiCard
-                title="Outstanding Receivables"
-                value={`${summary.totalOutstandingBalance.toLocaleString()} ${currency}`}
-                subtitle="Unpaid issued & partial invoices"
-                icon={<AlertTriangle className="w-5 h-5 text-amber-600" />}
+              <StatCard
+                label={t('dash.kpiOutstanding')}
+                value={formatCurrency(summary.totalOutstandingBalance, currency)}
+                helper={t('dash.kpiOutstandingHelper')}
+                tone="warning"
+                icon={<AlertTriangle className="w-5 h-5" />}
               />
             )}
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <h2 className="text-sm font-semibold text-slate-800 mb-3 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-teal-600" />
-              Today&apos;s Appointment Breakdown
-            </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-              {[
-                { label: 'Scheduled', val: summary.todayScheduledCount, cls: 'bg-sky-50 text-sky-700' },
-                { label: 'Confirmed', val: summary.todayConfirmedCount, cls: 'bg-indigo-50 text-indigo-700' },
-                { label: 'Checked In', val: summary.todayCheckedInCount, cls: 'bg-amber-50 text-amber-700' },
-                { label: 'Completed', val: summary.todayCompletedCount, cls: 'bg-emerald-50 text-emerald-700' },
-                { label: 'Cancelled', val: summary.todayCancelledCount, cls: 'bg-slate-100 text-slate-600' },
-                { label: 'No Show', val: summary.todayNoShowCount, cls: 'bg-rose-50 text-rose-700' }
-              ].map((s) => (
-                <div key={s.label} className={`rounded-lg p-3 text-center ${s.cls}`}>
-                  <div className="text-xl font-bold">{s.val}</div>
-                  <div className="text-xs font-medium">{s.label}</div>
-                </div>
+          <Card>
+            <CardHeader
+              title={t('dash.breakdownTitle')}
+              subtitle={t('dash.breakdownSubtitle')}
+              action={
+                <Link
+                  to="/appointments"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-clinical-700 hover:text-clinical-800"
+                >
+                  <span>{t('dash.viewSchedule')}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              }
+            />
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {breakdownItems.map((item) => (
+                <Link
+                  key={item.status}
+                  to={`/appointments?status=${item.status}`}
+                  className={`rounded-[11px] border p-3.5 text-center transition-colors ${item.cls}`}
+                >
+                  <div className="text-2xl font-bold dcms-tabular leading-tight">
+                    {formatNumber(item.val)}
+                  </div>
+                  <div className="text-xs font-semibold mt-1 truncate">{item.label}</div>
+                </Link>
               ))}
             </div>
-          </div>
+          </Card>
         </>
       )}
 
       {revenue && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-slate-800">Revenue vs. Collections ({groupBy === 'month' ? 'Monthly' : 'Yearly'})</h2>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={() => setGroupBy('month')}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${groupBy === 'month' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}
-                >
-                  Monthly
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGroupBy('year')}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${groupBy === 'year' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}
-                >
-                  Yearly
-                </button>
-              </div>
-            </div>
+          <Card>
+            <CardHeader
+              title={t('dash.revenueTitle')}
+              subtitle={
+                groupBy === 'month'
+                  ? t('dash.revenueSubtitleMonthly')
+                  : t('dash.revenueSubtitleYearly')
+              }
+              action={
+                <div className="flex items-center gap-1.5">
+                  {collectionRate !== null && (
+                    <Badge variant="success" size="xs" icon={<TrendingUp className="w-3 h-3" />}>
+                      {t('dash.collectionRate')}: {formatPercent(collectionRate)}
+                    </Badge>
+                  )}
+                  <div className="inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200">
+                    <button
+                      type="button"
+                      onClick={() => setGroupBy('month')}
+                      className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
+                        groupBy === 'month'
+                          ? 'bg-cypress-900 text-white shadow-xs'
+                          : 'text-ink-700 hover:text-ink-950'
+                      }`}
+                    >
+                      {t('dash.groupMonthly')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGroupBy('year')}
+                      className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
+                        groupBy === 'year'
+                          ? 'bg-cypress-900 text-white shadow-xs'
+                          : 'text-ink-700 hover:text-ink-950'
+                      }`}
+                    >
+                      {t('dash.groupYearly')}
+                    </button>
+                  </div>
+                </div>
+              }
+            />
+
             {revenue.series.length === 0 ? (
-              <p className="text-sm text-slate-500">No issued invoices or payments recorded yet in this period.</p>
+              <EmptyState
+                icon={<CreditCard className="w-5 h-5" />}
+                title={t('dash.revenueEmptyTitle')}
+                description={t('dash.revenueEmptyDesc')}
+              />
             ) : (
-              <div className="space-y-3">
-                {revenue.series.map((pt) => {
-                  const maxVal = Math.max(...revenue.series.map((s) => Math.max(s.billedAmount, s.collectedAmount)), 1);
-                  return (
-                    <div key={pt.period} className="space-y-1">
-                      <div className="flex justify-between text-xs font-medium text-slate-700">
-                        <span>{pt.period}</span>
-                        <span>
-                          Billed: {pt.billedAmount.toLocaleString()} · Collected: {pt.collectedAmount.toLocaleString()} {currency}
-                        </span>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-ink-500">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+                    {t('dash.billedLabel')}:{' '}
+                    <strong className="text-ink-900 dcms-tabular">
+                      {formatCurrency(revenue.totalBilled, currency)}
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-clinical-600" />
+                    {t('dash.collectedLabel')}:{' '}
+                    <strong className="text-clinical-700 dcms-tabular">
+                      {formatCurrency(revenue.totalCollected, currency)}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {revenue.series.map((pt) => {
+                    const maxVal = Math.max(
+                      ...revenue.series.map((s) => Math.max(s.billedAmount, s.collectedAmount)),
+                      1
+                    );
+                    return (
+                      <div key={pt.period} className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span dir="ltr" className="font-mono font-semibold text-ink-900">
+                            {pt.period}
+                          </span>
+                          <span className="text-ink-500 dcms-tabular">
+                            {t('dash.billedLabel')}:{' '}
+                            <strong className="text-ink-900">
+                              {formatCurrency(pt.billedAmount, currency)}
+                            </strong>{' '}
+                            · {t('dash.collectedLabel')}:{' '}
+                            <strong className="text-clinical-700">
+                              {formatCurrency(pt.collectedAmount, currency)}
+                            </strong>
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-2 bg-porcelain-100 rounded-full overflow-hidden">
+                            <div
+                              className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                              style={{ width: `${Math.min(100, (pt.billedAmount / maxVal) * 100)}%` }}
+                            />
+                          </div>
+                          <div className="h-2 bg-porcelain-100 rounded-full overflow-hidden">
+                            <div
+                              className="bg-clinical-600 h-full rounded-full transition-all duration-300"
+                              style={{ width: `${Math.min(100, (pt.collectedAmount / maxVal) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className="bg-blue-500 h-full rounded-full"
-                            style={{ width: `${Math.min(100, (pt.billedAmount / maxVal) * 100)}%` }}
-                            title={`Billed: ${pt.billedAmount}`}
-                          />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader
+              title={t('dash.methodsTitle')}
+              subtitle={t('dash.methodsSubtitle')}
+            />
+            {revenue.byPaymentMethod.length === 0 ? (
+              <EmptyState
+                icon={<CheckCircle2 className="w-5 h-5" />}
+                title={t('dash.methodsEmptyTitle')}
+                description={t('dash.methodsEmptyDesc')}
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {revenue.byPaymentMethod.map((m) => {
+                  const share =
+                    revenue.totalCollected > 0
+                      ? (m.totalAmount / revenue.totalCollected) * 100
+                      : 0;
+                  const methodKey = PAYMENT_METHOD_KEYS[m.method];
+                  return (
+                    <div
+                      key={m.method}
+                      className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200/80 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-ink-950 truncate">
+                            {methodKey ? t(methodKey) : `#${m.method}`}
+                          </div>
+                          <div className="text-xs text-ink-500">
+                            {t('dash.transactionsCount', { count: formatNumber(m.transactionCount) })}
+                            {revenue.totalCollected > 0 && ` · ${formatPercent(share)}`}
+                          </div>
                         </div>
-                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className="bg-emerald-500 h-full rounded-full"
-                            style={{ width: `${Math.min(100, (pt.collectedAmount / maxVal) * 100)}%` }}
-                            title={`Collected: ${pt.collectedAmount}`}
-                          />
+                        <div className="text-sm font-bold text-clinical-700 dcms-tabular shrink-0">
+                          {formatCurrency(m.totalAmount, currency)}
                         </div>
+                      </div>
+                      <div className="h-1.5 bg-porcelain-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-clinical-600 rounded-full"
+                          style={{ width: `${Math.min(100, share)}%` }}
+                        />
                       </div>
                     </div>
                   );
                 })}
               </div>
             )}
-          </div>
+          </Card>
+        </div>
+      )}
 
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <h2 className="text-sm font-semibold text-slate-800 mb-4">Collections by Payment Method</h2>
-            {revenue.byPaymentMethod.length === 0 ? (
-              <p className="text-sm text-slate-500">No payments recorded yet.</p>
-            ) : (
-              <div className="space-y-2.5">
-                {revenue.byPaymentMethod.map((m) => (
-                  <div key={m.method} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50">
-                    <div>
-                      <div className="text-sm font-semibold text-slate-800">
-                        {PAYMENT_METHODS[m.method] ?? `Method ${m.method}`}
-                      </div>
-                      <div className="text-xs text-slate-500">{m.transactionCount} transaction(s)</div>
-                    </div>
-                    <div className="text-sm font-bold text-teal-700">{m.totalAmount.toLocaleString()} {currency}</div>
-                  </div>
-                ))}
+      {canSeeDocPerf && (
+        <DataTableContainer
+          toolbar={
+            <>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-ink-950 flex items-center gap-2">
+                  <Stethoscope className="w-4 h-4 text-clinical-600 shrink-0" />
+                  <span>{t('dash.doctorPerfTitle')}</span>
+                </h2>
+                <p className="text-xs text-ink-500 mt-0.5">{t('dash.doctorPerfSubtitle')}</p>
               </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {docPerf.length > 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 p-5 overflow-x-auto">
-          <h2 className="text-sm font-semibold text-slate-800 mb-4">Doctor Productivity Summary (Current Month)</h2>
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs uppercase text-slate-500 border-b border-slate-200">
+              <Link to="/doctors">
+                <Button variant="outline" size="xs">
+                  {t('dash.quickManageDoctors')}
+                </Button>
+              </Link>
+            </>
+          }
+        >
+          <Table>
+            <TableHead>
               <tr>
-                <th className="py-2 pr-4">Doctor</th>
-                <th className="py-2 pr-4">Specialization</th>
-                <th className="py-2 pr-4">Appointments</th>
-                <th className="py-2 pr-4">Completed</th>
-                <th className="py-2 pr-4">No-Show %</th>
-                <th className="py-2 pr-4">Procedures Done</th>
-                <th className="py-2 text-right">Treatment Value</th>
+                <TableHeaderCell>{t('dash.colDoctor')}</TableHeaderCell>
+                <TableHeaderCell>{t('dash.colSpecialization')}</TableHeaderCell>
+                <TableHeaderCell align="center">{t('dash.colAppointments')}</TableHeaderCell>
+                <TableHeaderCell align="center">{t('dash.colCompleted')}</TableHeaderCell>
+                <TableHeaderCell align="center">{t('dash.colNoShowRate')}</TableHeaderCell>
+                <TableHeaderCell align="center">{t('dash.colProceduresDone')}</TableHeaderCell>
+                <TableHeaderCell align="end">{t('dash.colTreatmentValue')}</TableHeaderCell>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {docPerf.map((d) => (
-                <tr key={d.doctorId}>
-                  <td className="py-2.5 pr-4 font-semibold text-slate-900">{d.doctorName}</td>
-                  <td className="py-2.5 pr-4 text-slate-600">{d.specialization}</td>
-                  <td className="py-2.5 pr-4">{d.totalAppointments}</td>
-                  <td className="py-2.5 pr-4 text-emerald-700 font-medium">{d.completedAppointments}</td>
-                  <td className="py-2.5 pr-4">{d.noShowRatePercent}%</td>
-                  <td className="py-2.5 pr-4">{d.completedProcedures}</td>
-                  <td className="py-2.5 text-right font-semibold">{d.completedTreatmentValue.toLocaleString()} {currency}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            </TableHead>
+            <TableBody>
+              {loadingDocPerf ? (
+                <TableRow interactive={false}>
+                  <TableCell colSpan={7}>
+                    <LoadingState label={t('dash.loading')} />
+                  </TableCell>
+                </TableRow>
+              ) : docPerf.length === 0 ? (
+                <TableEmptyRow colSpan={7} message={t('dash.doctorPerfEmpty')} />
+              ) : (
+                docPerf.map((d) => (
+                  <TableRow key={d.doctorId}>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <CodePill code={d.doctorCode} />
+                        <span className="font-semibold text-ink-950">{d.doctorName}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell muted>{d.specialization}</TableCell>
+                    <TableCell align="center" numeric>
+                      {formatNumber(d.totalAppointments)}
+                    </TableCell>
+                    <TableCell align="center" numeric>
+                      <span className="text-healthy-700 font-semibold">
+                        {formatNumber(d.completedAppointments)}
+                      </span>
+                    </TableCell>
+                    <TableCell align="center" numeric>
+                      <Badge
+                        variant={d.noShowRatePercent >= 15 ? 'danger' : 'neutral'}
+                        size="xs"
+                      >
+                        {formatPercent(d.noShowRatePercent)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell align="center" numeric>
+                      {formatNumber(d.completedProcedures)}
+                    </TableCell>
+                    <TableCell align="end" numeric className="text-ink-950 font-semibold">
+                      {formatCurrency(d.completedTreatmentValue, currency)}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </DataTableContainer>
       )}
-    </div>
-  );
-}
-
-function KpiCard({
-  title,
-  value,
-  subtitle,
-  icon
-}: {
-  title: string;
-  value: string;
-  subtitle: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</span>
-        <div className="p-2 rounded-lg bg-slate-50">{icon}</div>
-      </div>
-      <div className="text-2xl font-bold text-slate-900">{value}</div>
-      <div className="text-xs text-slate-500 mt-1">{subtitle}</div>
     </div>
   );
 }
