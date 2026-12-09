@@ -746,6 +746,17 @@ export function PatientProfilePage() {
                     {t('p360.editProfile')}
                   </Button>
                 )}
+                {hasRole('Admin', 'Receptionist') && (
+                  <Link to={`/appointments?bookPatientId=${patient.id}`}>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      leftIcon={<Calendar className="w-3 h-3" />}
+                    >
+                      {t('p360.bookAppt')}
+                    </Button>
+                  </Link>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-ink-500">

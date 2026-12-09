@@ -70,6 +70,7 @@ export function DoctorsPage() {
 
   const isAdmin = hasRole('Admin');
   const isDoctor = hasRole('Doctor');
+  const canBook = hasRole('Admin', 'Receptionist');
   const canViewTimeOff = hasRole('Admin', 'Doctor', 'Receptionist');
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -383,7 +384,11 @@ export function DoctorsPage() {
       />
 
       {/* Real Doctor & Specialization Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div
+        className={`grid grid-cols-1 ${
+          isAdmin ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-3'
+        } gap-4`}
+      >
         <StatCard
           label={t('doctors.kpiTotal')}
           value={formatNumber(doctors.length)}
@@ -1097,20 +1102,52 @@ export function DoctorsPage() {
               <EmptyState icon={<Clock className="w-5 h-5" />} title={t('doctors.availNoSlots')} />
             ) : (
               <div className="space-y-2.5">
-                <Badge variant="success" size="sm" dot>
-                  {t('doctors.availSlotsFound', { count: formatNumber(availSlots.length) })}
-                </Badge>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Badge variant="success" size="sm" dot>
+                    {t('doctors.availSlotsFound', { count: formatNumber(availSlots.length) })}
+                  </Badge>
+                </div>
+                {canBook && (
+                  <p className="text-xs text-ink-500">{t('doctors.availBookSlotHint')}</p>
+                )}
                 <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto p-1">
-                  {availSlots.map((slot) => (
-                    <Badge
-                      key={slot.startAtUtc}
-                      variant="primary"
-                      size="sm"
-                      className="dcms-tabular"
-                    >
-                      {formatTime(parseUtc(slot.startAtUtc))} – {formatTime(parseUtc(slot.endAtUtc))}
-                    </Badge>
-                  ))}
+                  {availSlots.map((slot) => {
+                    const label = `${formatTime(parseUtc(slot.startAtUtc))} – ${formatTime(
+                      parseUtc(slot.endAtUtc)
+                    )}`;
+                    if (canBook) {
+                      const bookQs = new URLSearchParams({
+                        bookDoctorId: String(availDoc.id),
+                        bookDate: availDate,
+                        bookSlot: slot.startAtUtc,
+                        bookDuration: String(availDuration)
+                      });
+                      if (slot.suggestedOperatoryId) {
+                        bookQs.set('bookChair', String(slot.suggestedOperatoryId));
+                      }
+                      return (
+                        <Link
+                          key={slot.startAtUtc}
+                          to={`/appointments?${bookQs.toString()}`}
+                          onClick={() => setAvailDoc(null)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold dcms-tabular bg-clinical-50 text-clinical-800 border border-clinical-200 hover:bg-clinical-600 hover:text-white hover:border-clinical-600 transition-colors"
+                        >
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>{label}</span>
+                        </Link>
+                      );
+                    }
+                    return (
+                      <Badge
+                        key={slot.startAtUtc}
+                        variant="primary"
+                        size="sm"
+                        className="dcms-tabular"
+                      >
+                        {label}
+                      </Badge>
+                    );
+                  })}
                 </div>
               </div>
             )}

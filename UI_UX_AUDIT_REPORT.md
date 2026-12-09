@@ -276,3 +276,35 @@
 - **بناء الإنتاج (`npm run build` / `tsc -b && vite build`):** ناجح (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
 - **فحص Chrome الحقيقي لواجهات الطبيب (`verify-doctor-redesign.mjs` بحساب `dr.salma@dentalclinic.local`):** **17 / 17 Passed** باللغتين EN (LTR) وAR (RTL) على Desktop (`1366×768`) وSmall Mobile (`360×800`)، مع التحقق البرمجي والبصري من **`0px` overflow**، و**`0px` tab clip**، و**`0px` arch clip**، وعزل صلاحيات الطبيب، و**0 أخطاء Console/Page/API**.
 - **فحص الـ Regression لواجهات المدير (`verify-admin-redesign.mjs`):** **14 / 14 Passed** بعد تعديلات الطبيب (صفر تراجع في لوحة وصفحات المدير).
+
+---
+
+## 14. تحديث مرحلة إعادة تصميم الواجهات العامة والمصادقة ورحلة المريض (Patient & Public Interface Redesign — Milestone 6)
+
+تم فحص جميع المسارات والصفحات العامة وصفحات المصادقة والأخطاء وتدفق رحلة المريض بالكامل في **MediCare DCMS**، ثم إعادة تصميمها وتوطينها بالكامل بهوية **Ceramic & Deep Cypress** باللغتين (**العربية RTL والإنجليزية LTR**) بدون أي بيانات وهمية أو تقييمات مختلقة أو تجاوز لصلاحيات الوصول، مع التوثيق المعماري الشفاف بأن النظام منصة عيادة داخلية (الأدوار الأربعة: `Admin`, `Receptionist`, `Doctor`, `Accountant`) ولا يحتوي على تسجيل ذاتي مفتوح للمرضى أو بريد إلكتروني عام لاستعادة كلمة المرور.
+
+### الصفحات والمكوّنات المُعاد تصميمها والمُضافة:
+1. **[LoginPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/LoginPage.tsx) (بوابة الترحيب العامة وتسجيل الدخول الآمن):**
+   - تصميم ثنائي الأعمدة بهوية طب الأسنان الاحترافية: لوحة ترحيب **Deep Cypress** تعرض القدرات الحقيقية للنظام (المخطط السني ISO 3950، توافر الأطباء الفوري، السجلات السريرية والروشتات، الخصوصية الصارمة حسب الدور) بجانب بطاقة تسجيل دخول **Ceramic Porcelain** أنيقة وسريعة الاستجابة على الموبايل (`360px`).
+   - أداة تبديل اللغة **`LanguageSwitcher`** متاحة مباشرةً قبل تسجيل الدخول (تُحدّث `localStorage` و`<html dir/lang>` وملف تعريف الارتباط `.AspNetCore.Culture`).
+   - تحقق فوري على الحقول (Client Validation) مع إظهار/إخفاء كلمة المرور (`Eye`/`EyeOff`)، ورسائل خطأ خادم مترجمة داخل `Alert` (`role="alert"`)، وتوجيه تلقائي للمستخدم المسجّل بالفعل من `/login` إلى `/`.
+   - قسم إرشادي صادق قابل للفتح (**«هل تحتاج إلى حساب جديد أو استعادة كلمة المرور؟»**) يوضح آلية إنشاء الحسابات وإعادة تعيين كلمات المرور الآمنة عبر مدير العيادة دون أي نماذج وهمية، مع حصر أزرار التعبئة السريعة للتطوير بـ `SHOW_DEMO_QUICK_FILL` (محذوفة تماماً من حزمة الإنتاج).
+2. **[AccessDeniedPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AccessDeniedPage.tsx) (صفحة منع الوصول `HTTP 403`):**
+   - صفحة مخصصة ثنائية اللغة تُعرض داخل `RoleRoute` (والمسار `/access-denied`) عند محاولة أي دور الوصول لوحدة غير مصرح بها (مثل محاولة `Receptionist` أو `Doctor` فتح `/admin`) مع عرض اسم المستخدم ودوره النشط وزر العودة لمساحة العمل والرجوع للخلف، بدلاً من التحويل الصامت المربك.
+3. **[NotFoundPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/NotFoundPage.tsx) و[ErrorBoundary.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/ErrorBoundary.tsx) و[App.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/App.tsx) (صفحات الأخطاء `404` وRuntime Error):**
+   - صفحة **`HTTP 404`** ثنائية اللغة (للزوار والمستخدمين المسجلين مع شريط تبديل اللغة وزر العودة للوحة التحكم أو تسجيل الدخول)، مع بقاء جميع المسارات المحمية (`/patients/:id`, `/admin`, `/appointments`, `/doctors`, `/billing`) محمية بالكامل بـ `ProtectedRoute` وتحوّل الزائر غير المسجّل إلى `/login` فوراً.
+   - تحديث `ErrorBoundary.tsx` ليعرض شاشة استرداد بهوية MediCare DCMS الكاملة في اللغتين مع زري إعادة التحميل والعودة للوحة التحكم.
+4. **ربط رحلة المريض الكاملة من الاستقبال وحتى الحجز والمتابعة:**
+   - **[DashboardPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DashboardPage.tsx) (مساحة عمل الاستقبال ورعاية المرضى):** لوحة مخصصة لدور `Receptionist` بـ 4 بطاقات KPI متماثلة حقيقية (المرضى النشطون، مواعيد اليوم، مجدول ومؤكد اليوم، تم تسجيل وصولهم الآن) + قائمة وصولات المرضى والزيارات القادمة بإجراءات بنقرة واحدة (`تأكيد`، `تسجيل وصول`، `ملف المريض`) + اختصارات رحلة المريض.
+   - **[DoctorsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DoctorsPage.tsx) و[AppointmentsPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/AppointmentsPage.tsx):** ضبط شبكة KPI للأدوار غير الإدارية إلى 3 أعمدة متماثلة، وتحويل الخانات الزمنية الشاغرة داخل نافذة **الأوقات المتاحة الحية** إلى أزرار قابلة للنقر تنتقل مباشرةً إلى `/appointments?bookDoctorId=...&bookDate=...&bookSlot=...` وتفتح نافذة الحجز مُعبّأة مسبقاً بالطبيب والتاريخ والوقت والكرسي المقترح!
+   - **[PatientProfilePage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientProfilePage.tsx):** إضافة زر **`حجز موعد` (`Book Appointment`)** في رأس ملف المريض (للمدير والاستقبال) ينتقل إلى `/appointments?bookPatientId={id}` ويختار المريض تلقائياً في نافذة الحجز.
+
+### عيوب بصرية اكتُشفت وأُصلحت أثناء فحص لقطات الشاشة:
+1. **[LoginPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/LoginPage.tsx):** عدم تطابق موضع أيقونتي البريد والقفل مع نص البريد الإنجليزي (`dir="ltr"`) داخل الوضع العربي RTL — أُصلح بوضع `dir="ltr"` على الحاوية `relative` المحيطة بالحقل وأيقوناته، فاصطفّت الأيقونات والنص بدقة تامة في اللغتين.
+
+### نتائج التحقق الشاملة (Public & Patient Journey + Database + Full Regression):
+- **فحص الكلاسات الفيزيائية الاتجاهية (`ml-*`, `mr-*`, `pl-*`, `pr-*`, `text-left`, `text-right`):** **`0`** في جميع الصفحات المعدّلة والمضافة.
+- **بناء الإنتاج (`npm run build` / `tsc -b && vite build`):** ناجح (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
+- **فحص Chrome الحقيقي للبوابة العامة و403/404 ورحلة المريض (`verify-public-patient-redesign.mjs`):** **13 / 13 Passed** (حماية الزوار من `/patients/1` و`/admin`، صفحة `404`، صفحة الدخول باللغتين على `1366×768` و`360×800`، تحقق الإدخال وإظهار كلمة المرور ورسالة خطأ الخادم ودليل استعادة الحساب، مساحة عمل الاستقبال، صفحة `403`، الرحلة الكاملة من اختيار خانة طبيب متاحة وحتى الحفظ في SQL Server ثم الإلغاء، ورابط الحجز من ملف المريض 360°، مع **`0px` overflow** و**0 أخطاء Console/Page/API**).
+- **التحقق المباشر من قاعدة البيانات SQL Server (`sqlcmd`):** تأكيد حفظ الموعد الاختباري (`QA Slot Journey`) فعلياً في `dbo.Appointments` ثم تحرير الخانة عبر الإلغاء الموثّق (`Status = 5`, `CancellationReason = 'QA verification cleanup'`).
+- **اختبارات الـ Regression الكاملة بعد التعديلات:** `verify-doctor-redesign.mjs` (**17 / 17 Passed**) + `verify-admin-redesign.mjs` (**14 / 14 Passed**) — الإجمالي **44 / 44 Passed** بدون أي تراجع.

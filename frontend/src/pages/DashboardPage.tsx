@@ -89,8 +89,9 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Doctor Daily Command Center state
+  // Doctor Daily Command Center & Receptionist Front-Desk Patient Care state
   const isDoctorWorkspace = hasRole('Doctor') && !hasRole('Admin') && Boolean(user?.doctorId);
+  const isReceptionWorkspace = hasRole('Receptionist') && !hasRole('Admin') && !hasRole('Doctor');
   const [queueMode, setQueueMode] = useState<'today' | 'upcoming'>('today');
   const [todayQueue, setTodayQueue] = useState<Appointment[]>([]);
   const [upcomingQueue, setUpcomingQueue] = useState<Appointment[]>([]);
@@ -102,8 +103,8 @@ export function DashboardPage() {
   const canSeeDocPerf = hasRole('Admin', 'Doctor');
   const isAdmin = hasRole('Admin');
 
-  const loadDoctorDailyData = useCallback(() => {
-    if (!isDoctorWorkspace || !user?.doctorId) return;
+  const loadRoleQueueData = useCallback(() => {
+    if (!isDoctorWorkspace && !isReceptionWorkspace) return;
     setLoadingQueue(true);
 
     const now = new Date();
@@ -113,34 +114,59 @@ export function DashboardPage() {
     const todayStartIso = new Date(`${localDate}T00:00:00`).toISOString();
     const todayEndIso = new Date(`${localDate}T23:59:59`).toISOString();
 
-    Promise.all([
-      apiFetch<PagedResult<Appointment>>(
-        `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
-          todayStartIso
-        )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=50`
-      ),
-      apiFetch<PagedResult<Appointment>>(
-        `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
-          todayStartIso
-        )}&pageSize=20`
-      ),
-      apiFetch<Doctor>(`/api/doctors/${user.doctorId}`),
-      apiFetch<OpenSlot[]>(
-        `/api/doctors/${user.doctorId}/availability?date=${localDate}&durationMinutes=30`
-      )
-    ])
-      .then(([todayRes, upRes, docProfile, slots]) => {
-        setTodayQueue(todayRes.items);
-        setUpcomingQueue(upRes.items);
-        setMyDoctor(docProfile);
-        setTodaySlots(slots);
-        if (todayRes.items.length === 0 && upRes.items.length > 0) {
-          setQueueMode('upcoming');
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoadingQueue(false));
-  }, [isDoctorWorkspace, user?.doctorId]);
+    if (isDoctorWorkspace && user?.doctorId) {
+      Promise.all([
+        apiFetch<PagedResult<Appointment>>(
+          `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
+            todayStartIso
+          )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=50`
+        ),
+        apiFetch<PagedResult<Appointment>>(
+          `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
+            todayStartIso
+          )}&pageSize=20`
+        ),
+        apiFetch<Doctor>(`/api/doctors/${user.doctorId}`),
+        apiFetch<OpenSlot[]>(
+          `/api/doctors/${user.doctorId}/availability?date=${localDate}&durationMinutes=30`
+        )
+      ])
+        .then(([todayRes, upRes, docProfile, slots]) => {
+          setTodayQueue(todayRes.items);
+          setUpcomingQueue(upRes.items);
+          setMyDoctor(docProfile);
+          setTodaySlots(slots);
+          if (todayRes.items.length === 0 && upRes.items.length > 0) {
+            setQueueMode('upcoming');
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoadingQueue(false));
+      return;
+    }
+
+    if (isReceptionWorkspace) {
+      Promise.all([
+        apiFetch<PagedResult<Appointment>>(
+          `/api/appointments?fromUtc=${encodeURIComponent(
+            todayStartIso
+          )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=50`
+        ),
+        apiFetch<PagedResult<Appointment>>(
+          `/api/appointments?fromUtc=${encodeURIComponent(todayStartIso)}&pageSize=20`
+        )
+      ])
+        .then(([todayRes, upRes]) => {
+          setTodayQueue(todayRes.items);
+          setUpcomingQueue(upRes.items);
+          if (todayRes.items.length === 0 && upRes.items.length > 0) {
+            setQueueMode('upcoming');
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoadingQueue(false));
+    }
+  }, [isDoctorWorkspace, isReceptionWorkspace, user?.doctorId]);
 
   useEffect(() => {
     let active = true;
@@ -166,8 +192,8 @@ export function DashboardPage() {
   }, [canSeeDocPerf]);
 
   useEffect(() => {
-    loadDoctorDailyData();
-  }, [loadDoctorDailyData]);
+    loadRoleQueueData();
+  }, [loadRoleQueueData]);
 
   useEffect(() => {
     let active = true;
@@ -190,7 +216,7 @@ export function DashboardPage() {
         body: JSON.stringify({ newStatus, cancellationReason: null })
       });
       setSuccessMsg(t('appts.statusUpdatedSuccess'));
-      loadDoctorDailyData();
+      loadRoleQueueData();
       apiFetch<DashboardSummary>('/api/reports/dashboard').then(setSummary).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : t('appts.statusFailed'));
@@ -248,22 +274,50 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={isDoctorWorkspace ? t('docDash.title') : t('dash.title')}
-        subtitle={t(isDoctorWorkspace ? 'docDash.subtitle' : 'dash.subtitle', {
-          name: user?.fullName ?? ''
-        })}
+        title={
+          isDoctorWorkspace
+            ? t('docDash.title')
+            : isReceptionWorkspace
+            ? t('desk.title')
+            : t('dash.title')
+        }
+        subtitle={t(
+          isDoctorWorkspace
+            ? 'docDash.subtitle'
+            : isReceptionWorkspace
+            ? 'desk.subtitle'
+            : 'dash.subtitle',
+          {
+            name: user?.fullName ?? ''
+          }
+        )}
         actions={
           <>
-            <Link to="/appointments">
-              <Button variant="primary" size="sm" leftIcon={<Calendar className="w-4 h-4" />}>
-                {isDoctorWorkspace ? t('docDash.viewFullSchedule') : t('dash.viewSchedule')}
-              </Button>
-            </Link>
+            {isReceptionWorkspace ? (
+              <Link to="/appointments?book=1">
+                <Button variant="primary" size="sm" leftIcon={<Calendar className="w-4 h-4" />}>
+                  {t('desk.actionBookAppt')}
+                </Button>
+              </Link>
+            ) : (
+              <Link to="/appointments">
+                <Button variant="primary" size="sm" leftIcon={<Calendar className="w-4 h-4" />}>
+                  {isDoctorWorkspace ? t('docDash.viewFullSchedule') : t('dash.viewSchedule')}
+                </Button>
+              </Link>
+            )}
             <Link to="/patients">
               <Button variant="outline" size="sm" leftIcon={<Users className="w-4 h-4" />}>
                 {t('dash.quickManagePatients')}
               </Button>
             </Link>
+            {isReceptionWorkspace && (
+              <Link to="/doctors">
+                <Button variant="secondary" size="sm" leftIcon={<Stethoscope className="w-4 h-4" />}>
+                  {t('desk.actionFindDoctor')}
+                </Button>
+              </Link>
+            )}
             {isDoctorWorkspace && (
               <Link to="/doctors">
                 <Button variant="secondary" size="sm" leftIcon={<Stethoscope className="w-4 h-4" />}>
@@ -361,7 +415,209 @@ export function DashboardPage() {
                 icon={<Clock className="w-5 h-5" />}
               />
             )}
+            {isReceptionWorkspace && summary.monthlyCollectedRevenue === null && (
+              <StatCard
+                label={t('desk.kpiWaiting')}
+                value={formatNumber(summary.todayScheduledCount + summary.todayConfirmedCount)}
+                helper={t('desk.kpiWaitingHelper')}
+                tone="healthy"
+                icon={<Clock className="w-5 h-5" />}
+              />
+            )}
+            {isReceptionWorkspace && summary.totalOutstandingBalance === null && (
+              <StatCard
+                label={t('desk.kpiCheckedIn')}
+                value={formatNumber(summary.todayCheckedInCount)}
+                helper={t('desk.kpiCheckedInHelper')}
+                tone="warning"
+                icon={<CheckCircle2 className="w-5 h-5" />}
+              />
+            )}
           </div>
+
+          {/* Front-Desk Receptionist Patient Arrivals & Patient Journey Shortcuts */}
+          {isReceptionWorkspace && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <Card className="lg:col-span-8">
+                <CardHeader
+                  title={t('desk.queueTitle')}
+                  subtitle={
+                    queueMode === 'today'
+                      ? t('desk.queueSubtitleToday')
+                      : t('desk.queueSubtitleUpcoming')
+                  }
+                  action={
+                    <div className="inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200">
+                      <button
+                        type="button"
+                        onClick={() => setQueueMode('today')}
+                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
+                          queueMode === 'today'
+                            ? 'bg-cypress-900 text-white shadow-xs'
+                            : 'text-ink-700 hover:text-ink-950'
+                        }`}
+                      >
+                        {t('docDash.todayMode')} ({formatNumber(todayQueue.length)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQueueMode('upcoming')}
+                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
+                          queueMode === 'upcoming'
+                            ? 'bg-cypress-900 text-white shadow-xs'
+                            : 'text-ink-700 hover:text-ink-950'
+                        }`}
+                      >
+                        {t('docDash.upcomingMode')} ({formatNumber(upcomingQueue.length)})
+                      </button>
+                    </div>
+                  }
+                />
+
+                {loadingQueue ? (
+                  <LoadingState />
+                ) : activeQueue.length === 0 ? (
+                  <EmptyState
+                    icon={<Calendar className="w-5 h-5" />}
+                    title={t('desk.queueEmptyTitle')}
+                    description={t('desk.queueEmptyDesc')}
+                    action={
+                      <Link to="/appointments?book=1">
+                        <Button size="sm" variant="primary">
+                          {t('desk.actionBookAppt')}
+                        </Button>
+                      </Link>
+                    }
+                  />
+                ) : (
+                  <div className="divide-y divide-porcelain-200">
+                    {activeQueue.map((appt) => {
+                      const startDt = parseUtc(appt.startAtUtc);
+                      return (
+                        <div
+                          key={appt.id}
+                          className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="px-2.5 py-1.5 rounded-[9px] bg-porcelain-50 border border-porcelain-200 text-center shrink-0 min-w-[74px]">
+                              <div className="text-xs font-bold text-ink-950 dcms-tabular">
+                                {formatTime(startDt)}
+                              </div>
+                              <div className="text-[10px] text-ink-500 dcms-tabular">
+                                {queueMode === 'upcoming'
+                                  ? formatDate(startDt, { month: 'short', day: 'numeric' })
+                                  : t('common.minutesShort', {
+                                      count: formatNumber(appt.durationMinutes)
+                                    })}
+                              </div>
+                            </div>
+
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Link
+                                  to={`/patients/${appt.patientId}`}
+                                  className="font-bold text-sm text-clinical-700 hover:underline"
+                                >
+                                  {appt.patientName}
+                                </Link>
+                                <CodePill code={appt.patientCode} />
+                                {appt.patientHasMedicalAlerts && (
+                                  <Badge
+                                    variant="danger"
+                                    size="xs"
+                                    icon={<ShieldAlert className="w-3 h-3" />}
+                                  >
+                                    {t('safety.medicalAlert')}
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="text-xs text-ink-500 flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-ink-700">{appt.doctorName}</span>
+                                <span>·</span>
+                                <span>{appt.visitType}</span>
+                                <span>·</span>
+                                <span>{appt.operatoryName ?? t('appts.unassignedChair')}</span>
+                                <AppointmentStatusBadge status={appt.status} />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {appt.status === 1 && (
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                onClick={() => void handleDoctorQueueStatus(appt.id, 2)}
+                              >
+                                {t('appts.actionConfirm')}
+                              </Button>
+                            )}
+                            {(appt.status === 1 || appt.status === 2) && (
+                              <Button
+                                size="xs"
+                                variant="warning"
+                                onClick={() => void handleDoctorQueueStatus(appt.id, 3)}
+                              >
+                                {t('appts.actionCheckIn')}
+                              </Button>
+                            )}
+                            <Link to={`/patients/${appt.patientId}`}>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                rightIcon={<ArrowRight className="w-3 h-3 rtl:rotate-180" />}
+                              >
+                                {t('desk.openProfile')}
+                              </Button>
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+
+              <Card className="lg:col-span-4 space-y-4">
+                <CardHeader
+                  title={t('desk.quickActionsTitle')}
+                  subtitle={t('desk.quickActionsSubtitle')}
+                />
+                <div className="space-y-2.5">
+                  <Link to="/appointments?book=1" className="block">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      fullWidth
+                      leftIcon={<Calendar className="w-4 h-4" />}
+                    >
+                      {t('desk.actionBookAppt')}
+                    </Button>
+                  </Link>
+                  <Link to="/doctors" className="block">
+                    <Button
+                      variant="outline"
+                      size="md"
+                      fullWidth
+                      leftIcon={<Stethoscope className="w-4 h-4" />}
+                    >
+                      {t('desk.actionFindDoctor')}
+                    </Button>
+                  </Link>
+                  <Link to="/patients" className="block">
+                    <Button
+                      variant="outline"
+                      size="md"
+                      fullWidth
+                      leftIcon={<Users className="w-4 h-4" />}
+                    >
+                      {t('desk.actionRegisterPatient')}
+                    </Button>
+                  </Link>
+                </div>
+              </Card>
+            </div>
+          )}
 
           {/* Doctor Daily Clinical Command Center (Chair Queue + My Shift & Availability) */}
           {isDoctorWorkspace && (

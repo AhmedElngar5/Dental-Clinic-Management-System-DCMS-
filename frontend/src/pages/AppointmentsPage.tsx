@@ -82,6 +82,7 @@ export function AppointmentsPage() {
   const [filterDate, setFilterDate] = useState<string>('');
 
   const [showCreate, setShowCreate] = useState(false);
+  const [prefilledFromSlot, setPrefilledFromSlot] = useState(false);
   const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
@@ -145,6 +146,31 @@ export function AppointmentsPage() {
   }, [page, loadAppointments]);
 
   useEffect(() => {
+    if (!canBook) return;
+    const bookFlag = searchParams.get('book');
+    const bookPatientId = searchParams.get('bookPatientId');
+    const bookDoctorId = searchParams.get('bookDoctorId');
+    const bookDate = searchParams.get('bookDate');
+    const bookSlot = searchParams.get('bookSlot');
+    const bookDuration = searchParams.get('bookDuration');
+    const bookChair = searchParams.get('bookChair');
+
+    if (bookFlag || bookPatientId || bookDoctorId || bookSlot) {
+      setForm((prev) => ({
+        ...prev,
+        patientId: bookPatientId ?? prev.patientId,
+        doctorId: bookDoctorId ?? prev.doctorId,
+        date: bookDate ?? prev.date,
+        time: bookSlot ?? prev.time,
+        durationMinutes: bookDuration ? Number(bookDuration) || prev.durationMinutes : prev.durationMinutes,
+        operatoryId: bookChair ?? prev.operatoryId
+      }));
+      setPrefilledFromSlot(Boolean(bookSlot));
+      setShowCreate(true);
+    }
+  }, [canBook, searchParams]);
+
+  useEffect(() => {
     apiFetch<Doctor[]>('/api/doctors?isActive=true').then(setDoctors).catch(() => {});
     apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true')
       .then(setOperatories)
@@ -199,6 +225,7 @@ export function AppointmentsPage() {
         })
       });
       setShowCreate(false);
+      setPrefilledFromSlot(false);
       setAvailableSlots([]);
       setSlotsSearched(false);
       setSuccessMsg(t('appts.bookedSuccess'));
@@ -636,6 +663,9 @@ export function AppointmentsPage() {
         }
       >
         <form id="appts-book-form" onSubmit={handleBook} className="space-y-4">
+          {prefilledFromSlot && (
+            <Alert variant="info">{t('appts.prefilledSlotBanner')}</Alert>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <FormField label={t('appts.fieldPatient')} htmlFor="bk-patient" required>
               <Select
@@ -700,7 +730,7 @@ export function AppointmentsPage() {
                 id="bk-time"
                 type="time"
                 required
-                value={form.time.includes('T') ? new Date(form.time).toTimeString().slice(0, 5) : form.time}
+                value={form.time.includes('T') ? parseUtc(form.time).toTimeString().slice(0, 5) : form.time}
                 onChange={(e) => setForm({ ...form, time: e.target.value })}
               />
             </FormField>
