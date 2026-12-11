@@ -80,7 +80,7 @@ export function TableHeaderCell({
     <th
       scope="col"
       className={cn(
-        'px-4 py-3 font-semibold whitespace-nowrap',
+        'px-3 lg:px-4 py-3 font-semibold whitespace-nowrap',
         align === 'start' && 'text-start',
         align === 'center' && 'text-center',
         align === 'end' && 'text-end',
@@ -139,7 +139,7 @@ export function TableCell({
   return (
     <td
       className={cn(
-        'px-4 py-3 align-middle',
+        'px-3 lg:px-4 py-3 align-middle',
         align === 'start' && 'text-start',
         align === 'center' && 'text-center',
         align === 'end' && 'text-end',

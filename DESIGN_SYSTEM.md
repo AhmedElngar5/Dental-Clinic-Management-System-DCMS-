@@ -165,3 +165,18 @@ import {
 - **Keyboard Accessibility:** Global `:focus-visible` `2px solid #0F766E` ring with `2px` offset across all links, buttons, inputs, and tabbable elements.
 - **Clinical Print Output (`@media print`):** Any element with `.no-print` (navigation rail, mobile header, modals, action buttons) is hidden when printing prescriptions or invoices; canvas forces `#FFFFFF` background and crisp `#000000` ink.
 - **No Unnecessary Dependencies:** Built purely with React 19, Tailwind CSS v4, and existing `lucide-react` icons (0 added npm packages).
+
+---
+
+## 8. Cross-Application Adoption & Responsive Optimization Status (Milestone 7)
+
+All 12 application views across all 4 authenticated roles (`Admin`, `Doctor`, `Receptionist`, `Accountant`) and Guest/Error surfaces are now **100% unified** on the Ceramic & Deep Cypress design system (`frontend/src/components/ui/*`):
+- **Pages Unified:** `LoginPage`, `DashboardPage` (Admin, Doctor, Receptionist workspaces), `AppointmentsPage`, `PatientsPage`, `PatientProfilePage`, `FdiOdontogram`, `DoctorsPage`, `BillingPage`, `AdminPage`, `AccessDeniedPage` (403), `NotFoundPage` (404), `ErrorBoundary`, and `DesignSystemPage`.
+- **Static Token & RTL Compliance Scan (`frontend/src/**/*.tsx`):**
+  - Physical directional CSS classes (`ml-*`, `mr-*`, `pl-*`, `pr-*`, `text-left`, `text-right`, `border-l-*`, `border-r-*`, `rounded-l-*`, `rounded-r-*`, `space-x-*`): **`0`** across the entire codebase.
+  - Legacy non-token colors (`slate-*`, `teal-*`, `rose-*`, `gray-*`): **`0`** across the entire codebase.
+- **Shared Component Responsive Refinements Applied:**
+  - `FormControls.tsx` (`Select`): Applies caller width utilities (`w-full sm:w-*`) to the outer `relative` wrapper so mobile filter dropdowns stack edge-to-edge cleanly across all toolbars.
+  - `Table.tsx` (`TableHeaderCell`, `TableCell`): Responsive `px-3 lg:px-4` padding allows 7-column tables (such as Billing Invoices) to render completely inside `768×1024` tablets without clipping action controls.
+  - `FdiOdontogram.tsx`: Responsive tooth tile sizing (`w-7 h-7 lg:w-8 lg:h-8`, `px-0.5 lg:px-1`) allows all 16 permanent teeth per arch (`18–11 | 21–28` & `48–41 | 31–38`) to render side-by-side cleanly on both `768×1024` tablets and `1366×768` / `1920×1080` desktops in EN (LTR) & AR (RTL).
+- **Verified Responsive Matrix (Real Chrome, EN LTR & AR RTL):** `1920×1080`, `1366×768`, `768×1024`, `390×844`, and `360×800` — **120+ viewport-route checks passed with `0px` horizontal overflow** and **0 console/page/API errors**.

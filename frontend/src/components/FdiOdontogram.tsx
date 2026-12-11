@@ -188,7 +188,7 @@ export function FdiOdontogram({ patientId, canEdit, currency = 'EGP' }: Props) {
   };
 
   const renderToothRow = (numbers: number[]) => (
-    <div className="flex gap-1.5 justify-center">
+    <div className="flex gap-1 lg:gap-1.5 justify-center">
       {numbers.map((num) => {
         const state = toothMap.get(num);
         const conditions = state?.activeConditions ?? [];
@@ -224,7 +224,7 @@ export function FdiOdontogram({ patientId, canEdit, currency = 'EGP' }: Props) {
         const hasCrown = hasCondition(4) || hasCondition(5);
 
         const rootSvg = (
-          <svg viewBox="0 0 36 18" className="w-8 h-4 shrink-0" aria-hidden="true">
+          <svg viewBox="0 0 36 18" className="w-7 h-3.5 lg:w-8 lg:h-4 shrink-0" aria-hidden="true">
             {upper ? (
               multiRoot ? (
                 <path
@@ -278,7 +278,7 @@ export function FdiOdontogram({ patientId, canEdit, currency = 'EGP' }: Props) {
         );
 
         const occlusalSvg = (
-          <svg viewBox="0 0 40 40" className="w-8 h-8 shrink-0" aria-hidden="true">
+          <svg viewBox="0 0 40 40" className="w-7 h-7 lg:w-8 lg:h-8 shrink-0" aria-hidden="true">
             <polygon points="4,4 36,4 28,12 12,12" fill={topFill} stroke="#475569" strokeWidth="1.2" />
             <polygon points="12,28 28,28 36,36 4,36" fill={bottomFill} stroke="#475569" strokeWidth="1.2" />
             <polygon points="4,4 12,12 12,28 4,36" fill={leftFill} stroke="#475569" strokeWidth="1.2" />
@@ -306,7 +306,7 @@ export function FdiOdontogram({ patientId, canEdit, currency = 'EGP' }: Props) {
             onClick={() => setSelectedTooth(num)}
             aria-pressed={isSelected}
             title={state?.tooth.name ?? `FDI #${num}`}
-            className={`flex flex-col items-center px-1 py-1.5 rounded-[10px] border transition-all cursor-pointer ${
+            className={`flex flex-col items-center px-0.5 lg:px-1 py-1 lg:py-1.5 rounded-[9px] lg:rounded-[10px] border transition-all cursor-pointer ${
               isSelected
                 ? 'border-clinical-600 ring-2 ring-clinical-600/25 bg-clinical-50/70 shadow-xs'
                 : hasPlanned
@@ -474,9 +474,9 @@ export function FdiOdontogram({ patientId, canEdit, currency = 'EGP' }: Props) {
                   <div className="text-[11px] font-bold uppercase tracking-wider text-clinical-700 text-center">
                     {t('odo.archUpper')} · 18–11 | 21–28
                   </div>
-                  <div className="flex items-center justify-center gap-3">
+                  <div className="flex items-center justify-center gap-2 lg:gap-3">
                     {renderToothRow(PERMANENT_QUADRANTS.q1)}
-                    <div className="w-0.5 h-16 bg-porcelain-300 rounded-full" />
+                    <div className="w-0.5 h-14 lg:h-16 bg-porcelain-300 rounded-full" />
                     {renderToothRow(PERMANENT_QUADRANTS.q2)}
                   </div>
                 </div>
@@ -503,9 +503,9 @@ export function FdiOdontogram({ patientId, canEdit, currency = 'EGP' }: Props) {
               {(dentitionView === 'permanent' || dentitionView === 'mixed') && (
                 <div className="space-y-2.5">
                   <div className="h-px bg-porcelain-200 mx-4" />
-                  <div className="flex items-center justify-center gap-3">
+                  <div className="flex items-center justify-center gap-2 lg:gap-3">
                     {renderToothRow(PERMANENT_QUADRANTS.q4)}
-                    <div className="w-0.5 h-16 bg-porcelain-300 rounded-full" />
+                    <div className="w-0.5 h-14 lg:h-16 bg-porcelain-300 rounded-full" />
                     {renderToothRow(PERMANENT_QUADRANTS.q3)}
                   </div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-clinical-700 text-center">

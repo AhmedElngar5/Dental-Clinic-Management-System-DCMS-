@@ -759,22 +759,23 @@ export function PatientProfilePage() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-ink-500">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-ink-500">
                 <span>
                   {formatDate(patient.dateOfBirth)}
                   {patientAge !== null && ` (${t('p360.ageYears', { age: formatNumber(patientAge) })})`}
                 </span>
-                <span>·</span>
-                <span>{patient.gender === 1 ? t('gender.1') : t('gender.2')}</span>
-                <span>·</span>
-                <span dir="ltr" className="dcms-tabular font-medium text-ink-700">
-                  {patient.phone}
+                <span className="inline-flex items-center gap-1.5 before:content-['·'] before:text-ink-300">
+                  {patient.gender === 1 ? t('gender.1') : t('gender.2')}
+                </span>
+                <span className="inline-flex items-center gap-1.5 before:content-['·'] before:text-ink-300">
+                  <span dir="ltr" className="dcms-tabular font-medium text-ink-700">
+                    {patient.phone}
+                  </span>
                 </span>
                 {patient.address && (
-                  <>
-                    <span>·</span>
-                    <span>{patient.address}</span>
-                  </>
+                  <span className="inline-flex items-center gap-1.5 before:content-['·'] before:text-ink-300">
+                    {patient.address}
+                  </span>
                 )}
               </div>
             </div>

@@ -308,3 +308,32 @@
 - **فحص Chrome الحقيقي للبوابة العامة و403/404 ورحلة المريض (`verify-public-patient-redesign.mjs`):** **13 / 13 Passed** (حماية الزوار من `/patients/1` و`/admin`، صفحة `404`، صفحة الدخول باللغتين على `1366×768` و`360×800`، تحقق الإدخال وإظهار كلمة المرور ورسالة خطأ الخادم ودليل استعادة الحساب، مساحة عمل الاستقبال، صفحة `403`، الرحلة الكاملة من اختيار خانة طبيب متاحة وحتى الحفظ في SQL Server ثم الإلغاء، ورابط الحجز من ملف المريض 360°، مع **`0px` overflow** و**0 أخطاء Console/Page/API**).
 - **التحقق المباشر من قاعدة البيانات SQL Server (`sqlcmd`):** تأكيد حفظ الموعد الاختباري (`QA Slot Journey`) فعلياً في `dbo.Appointments` ثم تحرير الخانة عبر الإلغاء الموثّق (`Status = 5`, `CancellationReason = 'QA verification cleanup'`).
 - **اختبارات الـ Regression الكاملة بعد التعديلات:** `verify-doctor-redesign.mjs` (**17 / 17 Passed**) + `verify-admin-redesign.mjs` (**14 / 14 Passed**) — الإجمالي **44 / 44 Passed** بدون أي تراجع.
+
+---
+
+## 15. تحديث مرحلة الصقل التصميمي الشامل وتحسين الاستجابة عبر كامل التطبيق (Cross-Application Design Polish & Responsive Optimization — Milestone 7)
+
+تمت مراجعة وتوحيد **كامل واجهات النظام (100%)** عبر جميع الأدوار (`Admin`, `Doctor`, `Receptionist`, `Accountant`, `Guest / Auth`) لتظهر وتعمل كمنتج SaaS تجاري متماسك واحد بهوية **Ceramic & Deep Cypress** على جميع مقاسات الشاشات الخمسة المطلوبة (**`1920×1080`، `1366×768`، `768×1024`، `390×844`، `360×800`**) باللغتين **العربية RTL والإنجليزية LTR**.
+
+### 1. توحيد آخر صفحة متبقية ومراجعة الرموز اللونية والاتجاهية:
+- **[BillingPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/BillingPage.tsx) (توحيد الفواتير والمدفوعات والتحصيل بالكامل):**
+  - تحويل الصفحة بالكامل من الكلاسات القديمة (`73` كلاس `slate/teal/rose` و`15` كلاس اتجاهي فيزيائي ونصوص إنجليزية ثابتة) إلى مكونات `ui/*` الموحدة (`PageHeader`, `TabBar`, `SearchInput`, `Select`, `DataTableContainer`, `Table`, `PaginationBar`, `InvoiceStatusBadge`, `CodePill`, `ToothBadge`, `Modal`, `ConfirmReasonModal`, `Alert`) مع **75+ مفتاح ترجمة EN/AR** في [translations.ts](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/i18n/translations.ts).
+  - توحيد نوافذ إنشاء الفاتورة، تسجيل الدفعة (مع قفل التزامن `invoiceRowVersion`)، الإلغاء الموثّق للفاتورة، عكس الدفعة، وورقة الطباعة الضريبية (`@media print` / `.no-print`) مع تنسيق عملات وتواريخ عبر `Intl` ورسائل نجاح/خطأ واضحة.
+- **[DashboardPage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/DashboardPage.tsx):** توحيد آخر كلاس لون قديم (`hover:border-rose-400` → `hover:border-alert-600`).
+- **نتيجة الفحص الساكن لكامل المشروع (`frontend/src/**/*.tsx`):** **`PhysicalDirectionalCssHits = 0`** و**`LegacyColorClassHits = 0`**.
+
+### 2. عيوب استجابة وتخطيط حقيقية اكتُشفت بصرياً وأُصلحت عبر المقاسات الخمسة:
+1. **[FormControls.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/ui/FormControls.tsx) (`Select` على الموبايل `390×844` و`360×800`):** القوائم المنسدلة داخل أشرطة الفلاتر (`AppointmentsPage`, `BillingPage`, `DoctorsPage`, `PatientsPage`, `AdminPage`) لم تكن تأخذ العرض الكامل على الموبايل لأن `className` كان يُطبّق على `<select>` الداخلي وليس على الحاوية `relative` — أُصلح بنقل `className` إلى `<div className={cn('relative w-full', className)}>`، فاصطفّت كل الفلاتر بانتظام على الموبايل في كامل التطبيق.
+2. **[Table.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/ui/Table.tsx) (الجداول ذات الـ 7 أعمدة على التابلت `768×1024`):** في `BillingPage` كانت أزرار الإجراءات (`تحصيل` / `طباعة`) تُقصّ جزئياً على التابلت `768px` بسبب حشوة `px-4` الثابتة — أُصلح بتطبيق `px-3 lg:px-4` لتظهر جميع الأعمدة الـ 7 كاملةً على التابلت بدون قصّ.
+3. **[FdiOdontogram.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/components/FdiOdontogram.tsx) (المخطط السني على التابلت `768×1024`):** كانت الأسنان `18–17` تُقصّ على عرض `768px` — أُصلح بإضافة تحجيم مستجيب `w-7 h-7 lg:w-8 lg:h-8` و`px-0.5 lg:px-1` و`gap-1 lg:gap-1.5`، فأصبحت جميع الـ 16 سناً العلوية والسفلية (`18–11 | 21–28`) مرئية بالكامل حتى على شاشة التابلت `768×1024` باللغتين!
+4. **[PatientProfilePage.tsx](file:///c:/Users/ahmed/Desktop/DEPI%20Project/frontend/src/pages/PatientProfilePage.tsx) (التفاف بيانات رأس المريض على `390×844`):** استبدال الفواصل النقطية المنفصلة (`<span>·</span>`) التي كانت تترك نقطة معلّقة بنهاية السطر بـ `before:content-['·']` على العناصر التابعة.
+
+### 3. نتائج التحقق النهائية عبر المقاسات الخمسة والأدوار الأربعة + الزائر:
+- **بناء الإنتاج (`npm run build` / `tsc -b && vite build`):** ناجح (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
+- **اختبارات الباك إند الآلية (`dotnet test DentalClinic.slnx --no-build`):** **37 / 37 Passed** (18 Unit + 19 SQL Server Integration).
+- **اختبار الاستجابة الشامل عبر المقاسات الخمسة (`verify-cross-app-polish.mjs`):** **10 / 10 Passed** (**120+** فحص لمجموعات الصفحات × المقاسات الخمسة `1920×1080`, `1366×768`, `768×1024`, `390×844`, `360×800` × اللغتين EN & AR، شاملةً `BillingPage` والطباعة وModal الموبايل، والدرج الجانبي على التابلت والموبايل RTL، والمخطط السني، وخصوصية المحاسب، و**`0px` overflow** و**0 أخطاء Console/Page/API**).
+- **اختبارات الـ Regression الكاملة لجميع الأدوار:**
+  - `verify-admin-redesign.mjs`: **14 / 14 Passed**
+  - `verify-doctor-redesign.mjs`: **17 / 17 Passed**
+  - `verify-public-patient-redesign.mjs`: **13 / 13 Passed**
+  - **الإجمالي الكلي لفحوص المتصفح الحقيقي:** **54 / 54 Passed (100%)**.

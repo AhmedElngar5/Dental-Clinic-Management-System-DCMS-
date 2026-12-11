@@ -89,3 +89,25 @@ Exact backlog for Milestone 4 (migrating each role page onto the Design System +
 - **Backend Automated xUnit Suite (`dotnet test DentalClinic.slnx`):** **37 / 37 PASSED** (18 unit + 19 SQL Server integration, including 3 new tests in `LocalizationIntegrationTests.cs` covering culture resolution, cookie persistence, unsupported culture 400, Arabic/English login errors, FluentValidation Arabic errors, ASP.NET Core Identity Arabic `PasswordMismatch`, and invariant DB role storage).
 - **Frontend Production Build (`npm run build` / `tsc -b && vite build`):** **PASSED** (0 errors; `HardcodedPasswordInProdBundle=False`).
 - **Real-Chrome Playwright Localization & RTL/LTR E2E (`verify-localization-m3.mjs`):** **16 / 16 PASSED** — tested EN/AR switching on Desktop & Mobile, `.AspNetCore.Culture` cookie + `localStorage` persistence across hard refresh, live Arabic/English ASP.NET Core Identity validation errors, culture-aware `Intl` date/time/number/currency formatting, all shared UI components, right-docked desktop & mobile RTL navigation drawers, and `0px` horizontal overflow across all 8 routes in both languages and both viewports (`1366×768` & `360×800`).
+
+---
+
+## 6. Post-Redesign Completion Status (Milestones 4–7 Complete)
+
+Every item from the Section 4 backlog has been completed and verified across all 5 viewports (`1920×1080`, `1366×768`, `768×1024`, `390×844`, `360×800`) in both English (LTR) and Arabic (RTL):
+
+| Page / Component | Physical Directional CSS Hits | Legacy Color Hits | Status |
+|---|---:|---:|---|
+| `BillingPage.tsx` | 0 | 0 | Fully localized (`billing.*`) + Ceramic & Deep Cypress `ui/*` + print invoice |
+| `DashboardPage.tsx` | 0 | 0 | Fully localized (Admin, Doctor & Receptionist workspaces) |
+| `AdminPage.tsx` | 0 | 0 | Fully localized (Users, Employees, Catalog, Settings, Audit Logs) |
+| `PatientProfilePage.tsx` | 0 | 0 | Fully localized (360° Workspace, Records, Plans, Rx Print, Files, Invoices) |
+| `PatientsPage.tsx` | 0 | 0 | Fully localized + Medical Safety Screening modal |
+| `LoginPage.tsx` | 0 | 0 | Fully localized + pre-login `LanguageSwitcher` + RTL-aligned `dir="ltr"` credential inputs |
+| `AppointmentsPage.tsx` | 0 | 0 | Fully localized + Details, Book, Reschedule & audited Cancel modals |
+| `DoctorsPage.tsx` | 0 | 0 | Fully localized + Live Open Availability modal + Schedule/Leave modals |
+| `FdiOdontogram.tsx` | 0 | 0 | Localized Arabic/English labels & legend with ISO 3950 `dir="ltr"` arch preservation |
+| `AccessDeniedPage.tsx` / `NotFoundPage.tsx` / `ErrorBoundary.tsx` | 0 | 0 | Dedicated bilingual 403, 404 & runtime recovery pages |
+
+- **Current Codebase Totals:** `PhysicalDirectionalCssHits = 0`, `LegacyColorClassHits = 0`, `HardcodedPasswordInProdBundle = False`.
+- **Cross-App Verification:** Backend xUnit **37 / 37 PASSED** + Chrome Playwright **54 / 54 PASSED** across 4 E2E suites (`verify-cross-app-polish`, `verify-admin-redesign`, `verify-doctor-redesign`, `verify-public-patient-redesign`) covering 120+ viewport-route-language checks.

@@ -264,7 +264,7 @@ export function DashboardPage() {
           status: 6,
           label: t('status.appointment.6'),
           val: summary.todayNoShowCount,
-          cls: 'bg-alert-50 border-alert-200 text-alert-700 hover:border-rose-400'
+          cls: 'bg-alert-50 border-alert-200 text-alert-700 hover:border-alert-600'
         }
       ]
     : [];

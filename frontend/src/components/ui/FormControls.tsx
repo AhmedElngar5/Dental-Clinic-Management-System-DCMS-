@@ -123,15 +123,14 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function 
   ref
 ) {
   return (
-    <div className="relative">
+    <div className={cn('relative w-full', className)}>
       <select
         ref={ref}
         aria-invalid={hasError || undefined}
         className={cn(
           BASE_CONTROL_STYLE,
           hasError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
-          'appearance-none min-h-9 ps-3 pe-9 py-2 cursor-pointer',
-          className
+          'appearance-none min-h-9 ps-3 pe-9 py-2 cursor-pointer'
         )}
         {...props}
       >
