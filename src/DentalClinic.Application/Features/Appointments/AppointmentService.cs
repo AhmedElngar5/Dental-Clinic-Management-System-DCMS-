@@ -18,6 +18,7 @@ public sealed record AppointmentDto(
     bool PatientHasMedicalAlerts,
     int DoctorId,
     string DoctorName,
+    string DoctorSpecialization,
     string DoctorColorHex,
     int? OperatoryId,
     string? OperatoryName,
@@ -137,6 +138,14 @@ public class AppointmentService : IAppointmentService
     {
         var q = _db.Appointments.AsNoTracking();
 
+        if (IsPatientOnly())
+        {
+            var ownPatientId = RequireOwnPatientId();
+            if (patientId.HasValue && patientId.Value != ownPatientId)
+                throw new ForbiddenException("Patients may only access their own appointments.");
+            patientId = ownPatientId;
+        }
+
         if (fromUtc.HasValue) q = q.Where(a => a.EndAtUtc >= fromUtc.Value);
         if (toUtc.HasValue) q = q.Where(a => a.StartAtUtc <= toUtc.Value);
         if (doctorId.HasValue) q = q.Where(a => a.DoctorId == doctorId.Value);
@@ -168,11 +177,12 @@ public class AppointmentService : IAppointmentService
                 a.Id,
                 a.PatientId,
                 a.Patient.PatientCode,
-                a.Patient.FirstName + " " + a.Patient.LastName,
+                a.Patient.LastName == "-" || a.Patient.LastName == "" ? a.Patient.FirstName : a.Patient.FirstName + " " + a.Patient.LastName,
                 a.Patient.Phone,
                 isClinicalOrFrontDesk && ((a.Patient.Allergies != null && a.Patient.Allergies != "") || (a.Patient.ChronicConditions != null && a.Patient.ChronicConditions != "")),
                 a.DoctorId,
                 a.Doctor.FullName,
+                a.Doctor.Specialization,
                 a.Doctor.ColorHex,
                 a.OperatoryId,
                 a.Operatory != null ? a.Operatory.Name : null,
@@ -198,17 +208,18 @@ public class AppointmentService : IAppointmentService
             _currentUser.IsInRole(ClinicRoles.Doctor) ||
             _currentUser.IsInRole(ClinicRoles.Receptionist);
 
-        return await _db.Appointments.AsNoTracking()
+        var dto = await _db.Appointments.AsNoTracking()
             .Where(a => a.Id == id)
             .Select(a => new AppointmentDto(
                 a.Id,
                 a.PatientId,
                 a.Patient.PatientCode,
-                a.Patient.FirstName + " " + a.Patient.LastName,
+                a.Patient.LastName == "-" || a.Patient.LastName == "" ? a.Patient.FirstName : a.Patient.FirstName + " " + a.Patient.LastName,
                 a.Patient.Phone,
                 isClinicalOrFrontDesk && ((a.Patient.Allergies != null && a.Patient.Allergies != "") || (a.Patient.ChronicConditions != null && a.Patient.ChronicConditions != "")),
                 a.DoctorId,
                 a.Doctor.FullName,
+                a.Doctor.Specialization,
                 a.Doctor.ColorHex,
                 a.OperatoryId,
                 a.Operatory != null ? a.Operatory.Name : null,
@@ -225,10 +236,23 @@ public class AppointmentService : IAppointmentService
                 a.RowVersion,
                 a.CreatedAtUtc))
             .FirstOrDefaultAsync(ct) ?? throw new NotFoundException(nameof(Appointment), id);
+
+        if (IsPatientOnly() && dto.PatientId != RequireOwnPatientId())
+            throw new ForbiddenException("Patients may only access their own appointments.");
+
+        return dto;
     }
 
     public async Task<AppointmentDto> CreateAsync(CreateAppointmentRequest request, CancellationToken ct = default)
     {
+        if (IsPatientOnly())
+        {
+            var ownPatientId = RequireOwnPatientId();
+            if (request.PatientId > 0 && request.PatientId != ownPatientId)
+                throw new ForbiddenException("Patients may only book appointments for themselves.");
+            request = request with { PatientId = ownPatientId, TreatmentItemId = null };
+        }
+
         await _createValidator.EnsureValidAsync(request, ct);
 
         var startUtc = NormalizeUtc(request.StartAtUtc);
@@ -300,6 +324,15 @@ public class AppointmentService : IAppointmentService
             if (existing.IsTerminal)
                 throw new ConflictException($"Appointment #{id} is in terminal status '{existing.Status}' and cannot be rescheduled.");
 
+            bool patientOnly = IsPatientOnly();
+            if (patientOnly)
+            {
+                if (existing.PatientId != RequireOwnPatientId())
+                    throw new ForbiddenException("Patients may only reschedule their own appointments.");
+                if (existing.Status is not (AppointmentStatus.Scheduled or AppointmentStatus.Confirmed))
+                    throw new ConflictException("Only scheduled or confirmed appointments can be rescheduled by a patient.");
+            }
+
             if (request.RowVersion is { Length: > 0 } && !existing.RowVersion.SequenceEqual(request.RowVersion))
                 throw new ConflictException("Appointment was modified by another user. Please refresh.");
 
@@ -314,6 +347,8 @@ public class AppointmentService : IAppointmentService
             existing.DurationMinutes = request.DurationMinutes;
             existing.VisitType = request.VisitType.Trim();
             existing.Notes = request.Notes?.Trim();
+            if (patientOnly && existing.Status == AppointmentStatus.Confirmed)
+                existing.Status = AppointmentStatus.Scheduled;
 
             try
             {
@@ -335,7 +370,18 @@ public class AppointmentService : IAppointmentService
         var appt = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == id, ct)
             ?? throw new NotFoundException(nameof(Appointment), id);
 
-        if (!_currentUser.IsInRole(ClinicRoles.Admin))
+        if (IsPatientOnly())
+        {
+            if (appt.PatientId != RequireOwnPatientId())
+                throw new ForbiddenException("Patients may only manage their own appointments.");
+
+            if (request.NewStatus != AppointmentStatus.Cancelled)
+                throw new ForbiddenException("Patients may only cancel their own appointments.");
+
+            if (appt.Status == AppointmentStatus.CheckedIn)
+                throw new ForbiddenException("Cannot cancel an appointment after check-in. Please contact the clinic reception.");
+        }
+        else if (!_currentUser.IsInRole(ClinicRoles.Admin))
         {
             bool isDoctor = _currentUser.IsInRole(ClinicRoles.Doctor);
             bool isReceptionist = _currentUser.IsInRole(ClinicRoles.Receptionist);
@@ -350,8 +396,8 @@ public class AppointmentService : IAppointmentService
                 if (!isActiveDoctor)
                     throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
 
-                if (request.NewStatus is not (AppointmentStatus.Completed or AppointmentStatus.NoShow))
-                    throw new ForbiddenException("Doctors may only transition assigned appointments to Completed or NoShow.");
+                if (request.NewStatus is not (AppointmentStatus.Confirmed or AppointmentStatus.Rejected or AppointmentStatus.CheckedIn or AppointmentStatus.Completed or AppointmentStatus.NoShow))
+                    throw new ForbiddenException("Doctors may only confirm, reject, check in, complete, or mark NoShow on their assigned appointments.");
             }
             else if (isReceptionist && !isDoctor)
             {
@@ -424,6 +470,7 @@ public class AppointmentService : IAppointmentService
             (!excludeAppointmentId.HasValue || a.Id != excludeAppointmentId.Value) &&
             a.Status != AppointmentStatus.Cancelled &&
             a.Status != AppointmentStatus.NoShow &&
+            a.Status != AppointmentStatus.Rejected &&
             a.StartAtUtc < endUtc &&
             a.EndAtUtc > startUtc, ct);
 
@@ -435,6 +482,7 @@ public class AppointmentService : IAppointmentService
             (!excludeAppointmentId.HasValue || a.Id != excludeAppointmentId.Value) &&
             a.Status != AppointmentStatus.Cancelled &&
             a.Status != AppointmentStatus.NoShow &&
+            a.Status != AppointmentStatus.Rejected &&
             a.StartAtUtc < endUtc &&
             a.EndAtUtc > startUtc, ct);
 
@@ -448,6 +496,7 @@ public class AppointmentService : IAppointmentService
                 (!excludeAppointmentId.HasValue || a.Id != excludeAppointmentId.Value) &&
                 a.Status != AppointmentStatus.Cancelled &&
                 a.Status != AppointmentStatus.NoShow &&
+                a.Status != AppointmentStatus.Rejected &&
                 a.StartAtUtc < endUtc &&
                 a.EndAtUtc > startUtc, ct);
 
@@ -455,6 +504,14 @@ public class AppointmentService : IAppointmentService
                 throw new ConflictException("The selected dental chair/operatory is already reserved during this time window.");
         }
     }
+
+    private bool IsPatientOnly() =>
+        _currentUser.IsInRole(ClinicRoles.Patient) &&
+        !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
+
+    private int RequireOwnPatientId() =>
+        _currentUser.PatientId
+        ?? throw new ForbiddenException("Your account is not linked to an active patient profile.");
 
     private static DateTime NormalizeUtc(DateTime value) =>
         value.Kind switch

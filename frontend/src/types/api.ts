@@ -1,4 +1,4 @@
-export type RoleName = 'Admin' | 'Receptionist' | 'Doctor' | 'Accountant';
+export type RoleName = 'Admin' | 'Receptionist' | 'Doctor' | 'Accountant' | 'Patient';
 
 export interface UserSummary {
   id: number;
@@ -7,6 +7,7 @@ export interface UserSummary {
   isActive: boolean;
   roles: RoleName[];
   doctorId: number | null;
+  patientId?: number | null;
   createdAtUtc: string;
 }
 
@@ -139,6 +140,7 @@ export interface Appointment {
   patientHasMedicalAlerts: boolean;
   doctorId: number;
   doctorName: string;
+  doctorSpecialization?: string;
   doctorColorHex: string;
   operatoryId: number | null;
   operatoryName: string | null;
@@ -460,8 +462,33 @@ export const APPOINTMENT_STATUS: Record<number, { label: string; color: string }
   3: { label: 'Checked In', color: 'bg-amber-100 text-amber-800 border-amber-200' },
   4: { label: 'Completed', color: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
   5: { label: 'Cancelled', color: 'bg-slate-200 text-slate-600 border-slate-300' },
-  6: { label: 'No Show', color: 'bg-rose-100 text-rose-800 border-rose-200' }
+  6: { label: 'No Show', color: 'bg-rose-100 text-rose-800 border-rose-200' },
+  7: { label: 'Rejected', color: 'bg-rose-100 text-rose-800 border-rose-200' }
 };
+
+export const DENTAL_SPECIALTIES = [
+  'General Dentistry',
+  'Orthodontics',
+  'Endodontics',
+  'Periodontics',
+  'Oral Surgery',
+  'Pediatric Dentistry',
+  'Prosthodontics',
+  'Cosmetic Dentistry'
+] as const;
+
+export const DENTAL_SERVICES = [
+  'Dental Examination',
+  'Teeth Cleaning',
+  'Tooth Filling',
+  'Root Canal Treatment',
+  'Tooth Extraction',
+  'Dental Crowns',
+  'Dental Bridges',
+  'Orthodontic Treatment',
+  'Dental Implants',
+  'Teeth Whitening'
+] as const;
 
 export const TOOTH_CONDITIONS: Record<number, { label: string; fill: string; badge: string }> = {
   1: { label: 'Healthy', fill: '#f8fafc', badge: 'bg-emerald-50 text-emerald-700' },

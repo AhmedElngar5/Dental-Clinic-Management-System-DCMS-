@@ -13,7 +13,8 @@ public enum AppointmentStatus : byte
     CheckedIn = 3,
     Completed = 4,
     Cancelled = 5,
-    NoShow = 6
+    NoShow = 6,
+    Rejected = 7
 }
 
 public enum MedicalRecordStatus : byte

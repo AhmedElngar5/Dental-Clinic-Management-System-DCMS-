@@ -10,7 +10,7 @@ namespace DentalClinic.API.Controllers;
 
 [ApiController]
 [Route("api/medical-records")]
-[Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor}")]
+[Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
 public class MedicalRecordsController : ControllerBase
 {
     private readonly IMedicalRecordService _service;
@@ -18,6 +18,7 @@ public class MedicalRecordsController : ControllerBase
     public MedicalRecordsController(IMedicalRecordService service) => _service = service;
 
     [HttpGet]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor}")]
     public async Task<ActionResult<PagedResult<MedicalRecordDto>>> List(
         [FromQuery] PagedQuery query,
         [FromQuery] int? patientId,
@@ -71,7 +72,7 @@ public class DentalChartController : ControllerBase
         Ok(await _service.GetCatalogAsync(ct));
 
     [HttpGet("patients/{patientId:int}/dental-chart")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
     public async Task<ActionResult<PatientDentalChartDto>> GetPatientChart(int patientId, [FromQuery] DateTime? asOfUtc, CancellationToken ct) =>
         Ok(await _service.GetPatientChartAsync(patientId, asOfUtc, ct));
 
@@ -81,14 +82,14 @@ public class DentalChartController : ControllerBase
         Ok(await _service.RecordConditionAsync(patientId, request, ct));
 
     [HttpGet("patients/{patientId:int}/dental-chart/teeth/{toothNumber:int}/history")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
     public async Task<ActionResult<ToothHistoryDto>> GetToothHistory(int patientId, byte toothNumber, CancellationToken ct) =>
         Ok(await _service.GetToothHistoryAsync(patientId, toothNumber, ct));
 }
 
 [ApiController]
 [Route("api/prescriptions")]
-[Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor}")]
+[Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
 public class PrescriptionsController : ControllerBase
 {
     private readonly IPrescriptionService _service;
@@ -96,6 +97,7 @@ public class PrescriptionsController : ControllerBase
     public PrescriptionsController(IPrescriptionService service) => _service = service;
 
     [HttpGet]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor}")]
     public async Task<ActionResult<PagedResult<PrescriptionDto>>> List([FromQuery] PagedQuery query, [FromQuery] int? patientId, CancellationToken ct) =>
         Ok(await _service.ListAsync(query, patientId, ct));
 

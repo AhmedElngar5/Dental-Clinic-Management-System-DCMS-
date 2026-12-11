@@ -81,6 +81,9 @@ public class IdentityService : IIdentityService
         var userIds = users.Select(u => u.Id).ToList();
         var doctorLookup = await _db.Doctors.AsNoTracking()
             .ToDictionaryAsync(d => d.UserId, d => (int?)d.Id, ct);
+        var patientLookup = await _db.Patients.AsNoTracking()
+            .Where(p => p.UserId != null)
+            .ToDictionaryAsync(p => p.UserId!.Value, p => (int?)p.Id, ct);
 
         var roleRows = await (
             from ur in _db.UserRoles.AsNoTracking()
@@ -101,6 +104,7 @@ public class IdentityService : IIdentityService
                 continue;
 
             doctorLookup.TryGetValue(user.Id, out var doctorId);
+            patientLookup.TryGetValue(user.Id, out var patientId);
             results.Add(new IdentityUserSummary(
                 user.Id,
                 user.Email ?? string.Empty,
@@ -109,7 +113,8 @@ public class IdentityService : IIdentityService
                 roles,
                 doctorId,
                 user.CreatedAtUtc,
-                user.SecurityStamp));
+                user.SecurityStamp,
+                patientId));
         }
 
         return results;
@@ -279,12 +284,25 @@ public class IdentityService : IIdentityService
         return usersInRole.Count(u => u.IsActive);
     }
 
+    public async Task DeleteUserAsync(int userId, CancellationToken ct = default)
+    {
+        var user = await _userManager.FindByIdAsync(userId.ToString());
+        if (user is not null)
+        {
+            await _userManager.DeleteAsync(user);
+        }
+    }
+
     private async Task<IdentityUserSummary> BuildSummaryAsync(ApplicationUser user, CancellationToken ct)
     {
         var roles = (await _userManager.GetRolesAsync(user)).ToList();
         var doctorId = await _db.Doctors.AsNoTracking()
             .Where(d => d.UserId == user.Id)
             .Select(d => (int?)d.Id)
+            .FirstOrDefaultAsync(ct);
+        var patientId = await _db.Patients.AsNoTracking()
+            .Where(p => p.UserId == user.Id)
+            .Select(p => (int?)p.Id)
             .FirstOrDefaultAsync(ct);
 
         return new IdentityUserSummary(
@@ -295,7 +313,8 @@ public class IdentityService : IIdentityService
             roles,
             doctorId,
             user.CreatedAtUtc,
-            user.SecurityStamp);
+            user.SecurityStamp,
+            patientId);
     }
 
     private static void EnsureIdentitySucceeded(IdentityResult result)

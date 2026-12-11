@@ -17,6 +17,7 @@ public class PatientsController : ControllerBase
     public PatientsController(IPatientService service) => _service = service;
 
     [HttpGet]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor},{ClinicRoles.Accountant}")]
     public async Task<ActionResult<PagedResult<PatientSummaryDto>>> Search(
         [FromQuery] PagedQuery query,
         [FromQuery] Gender? gender,
@@ -30,7 +31,7 @@ public class PatientsController : ControllerBase
         Ok(await _service.GetByIdAsync(id, ct));
 
     [HttpGet("{id:int}/overview")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
     public async Task<ActionResult<PatientOverviewDto>> GetOverview(int id, CancellationToken ct) =>
         Ok(await _service.GetOverviewAsync(id, ct));
 
@@ -43,7 +44,7 @@ public class PatientsController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
     public async Task<ActionResult<PatientDetailDto>> Update(int id, [FromBody] UpdatePatientRequest request, CancellationToken ct) =>
         Ok(await _service.UpdateAsync(id, request, ct));
 

@@ -49,6 +49,7 @@ public interface ICurrentUserService
     int UserIdRequired { get; }
     string? Email { get; }
     int? DoctorId { get; }
+    int? PatientId { get; }
     IReadOnlyCollection<string> Roles { get; }
     bool IsInRole(string role);
     string? IpAddress { get; }
@@ -80,7 +81,8 @@ public sealed record IdentityUserSummary(
     IReadOnlyList<string> Roles,
     int? DoctorId,
     DateTime CreatedAtUtc,
-    [property: System.Text.Json.Serialization.JsonIgnore] string? SecurityStamp = null);
+    [property: System.Text.Json.Serialization.JsonIgnore] string? SecurityStamp = null,
+    int? PatientId = null);
 
 public interface IIdentityService
 {
@@ -94,6 +96,7 @@ public interface IIdentityService
     Task AdminResetPasswordAsync(int userId, string newPassword, CancellationToken ct = default);
     Task<bool> UserExistsInRoleAsync(int userId, string role, CancellationToken ct = default);
     Task<int> CountActiveUsersInRoleAsync(string role, CancellationToken ct = default);
+    Task DeleteUserAsync(int userId, CancellationToken ct = default);
 }
 
 public interface IJwtTokenService

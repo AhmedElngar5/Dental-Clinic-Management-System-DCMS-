@@ -144,7 +144,8 @@ const APPOINTMENT_STATUS_MAP: Record<number, { key: TranslationKey; variant: Bad
   3: { key: 'status.appointment.3', variant: 'warning' },
   4: { key: 'status.appointment.4', variant: 'success' },
   5: { key: 'status.appointment.5', variant: 'neutral' },
-  6: { key: 'status.appointment.6', variant: 'danger' }
+  6: { key: 'status.appointment.6', variant: 'danger' },
+  7: { key: 'status.appointment.7', variant: 'danger' }
 };
 
 export function AppointmentStatusBadge({ status, className }: { status: number; className?: string }) {

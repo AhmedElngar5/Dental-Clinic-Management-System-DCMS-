@@ -1,5 +1,6 @@
 using DentalClinic.Application.Common;
 using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Entities;
 using DentalClinic.Domain.Exceptions;
 using FluentValidation;
@@ -117,6 +118,7 @@ public class PrescriptionService : IPrescriptionService
 
     public async Task<IReadOnlyList<PrescriptionDto>> GetByPatientAsync(int patientId, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(patientId);
         if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
             throw new NotFoundException(nameof(Patient), patientId);
 
@@ -140,7 +142,17 @@ public class PrescriptionService : IPrescriptionService
             .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException(nameof(Prescription), id);
 
+        EnsurePatientSelfAccess(p.PatientId);
         return MapDto(p);
+    }
+
+    private void EnsurePatientSelfAccess(int targetPatientId)
+    {
+        bool isPatientOnly =
+            _currentUser.IsInRole(ClinicRoles.Patient) &&
+            !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
+        if (isPatientOnly && _currentUser.PatientId != targetPatientId)
+            throw new ForbiddenException("Patients may only view their own prescriptions.");
     }
 
     public async Task<PrescriptionDto> CreateAsync(CreatePrescriptionRequest request, CancellationToken ct = default)

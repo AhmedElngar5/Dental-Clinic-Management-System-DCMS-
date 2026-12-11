@@ -36,12 +36,13 @@ import {
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, type TranslationKey } from '../i18n';
-import type {
-  Appointment,
-  Doctor,
-  Operatory,
-  PagedResult,
-  PatientSummary
+import {
+  DENTAL_SERVICES,
+  type Appointment,
+  type Doctor,
+  type Operatory,
+  type PagedResult,
+  type PatientSummary
 } from '../types/api';
 
 const STATUS_KEYS: Array<{ value: string; key: TranslationKey }> = [
@@ -50,7 +51,8 @@ const STATUS_KEYS: Array<{ value: string; key: TranslationKey }> = [
   { value: '3', key: 'status.appointment.3' },
   { value: '4', key: 'status.appointment.4' },
   { value: '5', key: 'status.appointment.5' },
-  { value: '6', key: 'status.appointment.6' }
+  { value: '6', key: 'status.appointment.6' },
+  { value: '7', key: 'status.appointment.7' }
 ];
 
 interface OpenSlot {
@@ -86,6 +88,7 @@ export function AppointmentsPage() {
   const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [rejectingId, setRejectingId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -97,7 +100,7 @@ export function AppointmentsPage() {
     date: new Date().toISOString().slice(0, 10),
     time: '10:00',
     durationMinutes: 30,
-    visitType: 'Consultation',
+    visitType: 'Dental Examination',
     notes: ''
   });
 
@@ -296,6 +299,10 @@ export function AppointmentsPage() {
       setCancellingId(id);
       return;
     }
+    if (newStatus === 7) {
+      setRejectingId(id);
+      return;
+    }
     setError(null);
     setSuccessMsg(null);
     try {
@@ -307,6 +314,26 @@ export function AppointmentsPage() {
       loadAppointments();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+    }
+  };
+
+  const handleConfirmReject = async (reason: string) => {
+    if (!rejectingId || submitting) return;
+    setError(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/appointments/${rejectingId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ newStatus: 7, cancellationReason: reason })
+      });
+      setRejectingId(null);
+      setSuccessMsg(t('appts.rejectedSuccess'));
+      loadAppointments();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -577,24 +604,28 @@ export function AppointmentsPage() {
                             {t('appts.actionReschedule')}
                           </Button>
                         )}
-                        {isActive && canBook && a.status === 1 && (
-                          <Button
-                            size="xs"
-                            variant="secondary"
-                            onClick={() => void changeStatus(a.id, 2)}
-                          >
-                            {t('appts.actionConfirm')}
-                          </Button>
-                        )}
-                        {isActive && canBook && (a.status === 1 || a.status === 2) && (
-                          <Button
-                            size="xs"
-                            variant="warning"
-                            onClick={() => void changeStatus(a.id, 3)}
-                          >
-                            {t('appts.actionCheckIn')}
-                          </Button>
-                        )}
+                        {isActive &&
+                          a.status === 1 &&
+                          (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              onClick={() => void changeStatus(a.id, 2)}
+                            >
+                              {t('appts.actionConfirm')}
+                            </Button>
+                          )}
+                        {isActive &&
+                          (a.status === 1 || a.status === 2) &&
+                          (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                            <Button
+                              size="xs"
+                              variant="warning"
+                              onClick={() => void changeStatus(a.id, 3)}
+                            >
+                              {t('appts.actionCheckIn')}
+                            </Button>
+                          )}
                         {a.status === 3 &&
                           (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
                             <Button
@@ -607,10 +638,21 @@ export function AppointmentsPage() {
                             </Button>
                           )}
                         {(a.status === 1 || a.status === 2) &&
-                          (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                          (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
                             <Button
                               size="xs"
                               variant="danger"
+                              leftIcon={<XCircle className="w-3 h-3" />}
+                              onClick={() => void changeStatus(a.id, 7)}
+                            >
+                              {t('appts.actionReject')}
+                            </Button>
+                          )}
+                        {(a.status === 1 || a.status === 2) &&
+                          (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                            <Button
+                              size="xs"
+                              variant="outline"
                               onClick={() => void changeStatus(a.id, 6)}
                             >
                               {t('appts.actionNoShow')}
@@ -775,11 +817,17 @@ export function AppointmentsPage() {
             <FormField label={t('appts.fieldVisitType')} htmlFor="bk-type" required>
               <Input
                 id="bk-type"
+                list="dental-services-datalist"
                 required
                 placeholder={t('appts.visitTypePlaceholder')}
                 value={form.visitType}
                 onChange={(e) => setForm({ ...form, visitType: e.target.value })}
               />
+              <datalist id="dental-services-datalist">
+                {DENTAL_SERVICES.map((svc) => (
+                  <option key={svc} value={svc} />
+                ))}
+              </datalist>
             </FormField>
 
             <FormField label={t('appts.fieldNotes')} htmlFor="bk-notes">
@@ -1090,7 +1138,14 @@ export function AppointmentsPage() {
             </div>
 
             {selectedAppt.cancellationReason && (
-              <Alert variant="warning" title={t('appts.detailsCancelReason')}>
+              <Alert
+                variant="warning"
+                title={
+                  selectedAppt.status === 7
+                    ? t('appts.detailsRejectReason')
+                    : t('appts.detailsCancelReason')
+                }
+              >
                 {selectedAppt.cancellationReason}
               </Alert>
             )}
@@ -1129,6 +1184,19 @@ export function AppointmentsPage() {
         reasonLabel={t('appts.cancelReasonLabel')}
         reasonPlaceholder={t('appts.cancelReasonPlaceholder')}
         confirmLabel={t('appts.cancelConfirmBtn')}
+        cancelLabel={t('appts.cancelKeepBtn')}
+        submitting={submitting}
+      />
+
+      <ConfirmReasonModal
+        open={rejectingId !== null}
+        onClose={() => setRejectingId(null)}
+        onConfirm={handleConfirmReject}
+        title={t('appts.rejectModalTitle')}
+        description={t('appts.rejectModalDesc')}
+        reasonLabel={t('appts.rejectReasonLabel')}
+        reasonPlaceholder={t('appts.rejectReasonPlaceholder')}
+        confirmLabel={t('appts.rejectConfirmBtn')}
         cancelLabel={t('appts.cancelKeepBtn')}
         submitting={submitting}
       />

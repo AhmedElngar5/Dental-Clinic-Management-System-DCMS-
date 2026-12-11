@@ -251,6 +251,7 @@ public class PatientService : IPatientService
 
     public async Task<PatientDetailDto> GetByIdAsync(int id, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(id);
         var p = await _db.Patients.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException(nameof(Patient), id);
 
@@ -259,6 +260,7 @@ public class PatientService : IPatientService
 
     public async Task<PatientOverviewDto> GetOverviewAsync(int id, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(id);
         var patient = await _db.Patients.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct)
             ?? throw new NotFoundException(nameof(Patient), id);
 
@@ -347,6 +349,7 @@ public class PatientService : IPatientService
 
     public async Task<PatientDetailDto> UpdateAsync(int id, UpdatePatientRequest request, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(id);
         await _updateValidator.EnsureValidAsync(request, ct);
 
         var entity = await _db.Patients.FirstOrDefaultAsync(p => p.Id == id, ct)
@@ -517,6 +520,15 @@ public class PatientService : IPatientService
         _currentUser.IsInRole(ClinicRoles.Receptionist) &&
         !_currentUser.IsInRole(ClinicRoles.Admin) &&
         !_currentUser.IsInRole(ClinicRoles.Doctor);
+
+    private void EnsurePatientSelfAccess(int targetPatientId)
+    {
+        bool isPatientOnly =
+            _currentUser.IsInRole(ClinicRoles.Patient) &&
+            !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
+        if (isPatientOnly && _currentUser.PatientId != targetPatientId)
+            throw new ForbiddenException("Patients may only access their own profile and records.");
+    }
 
     private PatientDetailDto MapDetailDto(Patient p)
     {

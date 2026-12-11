@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   Activity,
   CalendarCheck2,
@@ -11,7 +11,8 @@ import {
   HelpCircle,
   Lock,
   Mail,
-  ShieldCheck
+  ShieldCheck,
+  UserPlus
 } from 'lucide-react';
 import {
   Alert,
@@ -32,7 +33,8 @@ const DEMO_ACCOUNTS: Array<{ labelKey: TranslationKey; email: string }> = [
   { labelKey: 'login.demoAdmin', email: 'admin@dentalclinic.local' },
   { labelKey: 'login.demoReceptionist', email: 'reception@dentalclinic.local' },
   { labelKey: 'login.demoDoctorSalma', email: 'dr.salma@dentalclinic.local' },
-  { labelKey: 'login.demoAccountant', email: 'accountant@dentalclinic.local' }
+  { labelKey: 'login.demoAccountant', email: 'accountant@dentalclinic.local' },
+  { labelKey: 'login.demoPatient', email: 'patient@dentalclinic.local' }
 ];
 
 export function LoginPage() {
@@ -272,6 +274,23 @@ export function LoginPage() {
                 {submitting ? t('login.submittingBtn') : t('login.submitBtn')}
               </Button>
             </form>
+
+            {/* Patient Self-Registration CTA */}
+            <div className="p-3.5 rounded-[12px] bg-clinical-50/70 border border-clinical-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="text-xs font-semibold text-clinical-900">
+                {t('login.newPatientPrompt')}
+              </div>
+              <Link to="/register" className="shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<UserPlus className="w-3.5 h-3.5" />}
+                >
+                  {t('login.createPatientAccount')}
+                </Button>
+              </Link>
+            </div>
 
             {/* Honest Account Provisioning & Password Recovery Guidance */}
             <div className="pt-3 border-t border-porcelain-200">

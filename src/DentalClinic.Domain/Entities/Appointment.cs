@@ -28,8 +28,8 @@ public class Appointment : ConcurrencyAuditableEntity
 
     public MedicalRecord? MedicalRecord { get; set; }
 
-    public bool IsActiveSlot => Status is not (AppointmentStatus.Cancelled or AppointmentStatus.NoShow);
-    public bool IsTerminal => Status is AppointmentStatus.Completed or AppointmentStatus.Cancelled or AppointmentStatus.NoShow;
+    public bool IsActiveSlot => Status is not (AppointmentStatus.Cancelled or AppointmentStatus.NoShow or AppointmentStatus.Rejected);
+    public bool IsTerminal => Status is AppointmentStatus.Completed or AppointmentStatus.Cancelled or AppointmentStatus.NoShow or AppointmentStatus.Rejected;
 
     public void TransitionTo(AppointmentStatus newStatus, string? cancellationReason, DateTime utcNow)
     {
@@ -44,10 +44,12 @@ public class Appointment : ConcurrencyAuditableEntity
             (AppointmentStatus.Scheduled, AppointmentStatus.Confirmed) => true,
             (AppointmentStatus.Scheduled, AppointmentStatus.CheckedIn) => true,
             (AppointmentStatus.Scheduled, AppointmentStatus.Cancelled) => true,
+            (AppointmentStatus.Scheduled, AppointmentStatus.Rejected) => true,
             (AppointmentStatus.Scheduled, AppointmentStatus.NoShow) => true,
 
             (AppointmentStatus.Confirmed, AppointmentStatus.CheckedIn) => true,
             (AppointmentStatus.Confirmed, AppointmentStatus.Cancelled) => true,
+            (AppointmentStatus.Confirmed, AppointmentStatus.Rejected) => true,
             (AppointmentStatus.Confirmed, AppointmentStatus.NoShow) => true,
 
             (AppointmentStatus.CheckedIn, AppointmentStatus.Completed) => true,
@@ -58,13 +60,15 @@ public class Appointment : ConcurrencyAuditableEntity
         if (!allowed)
             throw new DomainException($"Invalid appointment status transition from '{Status}' to '{newStatus}'.");
 
-        if (newStatus == AppointmentStatus.Cancelled && string.IsNullOrWhiteSpace(cancellationReason))
-            throw new ValidationAppException("cancellationReason", "A cancellation reason is required when cancelling an appointment.");
+        if ((newStatus == AppointmentStatus.Cancelled || newStatus == AppointmentStatus.Rejected) &&
+            string.IsNullOrWhiteSpace(cancellationReason))
+            throw new ValidationAppException("cancellationReason", "A reason is required when cancelling or rejecting an appointment.");
 
         Status = newStatus;
         if (newStatus == AppointmentStatus.CheckedIn) CheckedInAtUtc = utcNow;
         if (newStatus == AppointmentStatus.Completed) CompletedAtUtc = utcNow;
-        if (newStatus == AppointmentStatus.Cancelled) CancellationReason = cancellationReason!.Trim();
+        if (newStatus == AppointmentStatus.Cancelled || newStatus == AppointmentStatus.Rejected)
+            CancellationReason = cancellationReason!.Trim();
         UpdatedAtUtc = utcNow;
     }
 }

@@ -250,6 +250,15 @@ public class TreatmentPlanService : ITreatmentPlanService
             .Include(tp => tp.Items).ThenInclude(i => i.AssignedDoctor)
             .AsQueryable();
 
+        if (IsPatientOnly())
+        {
+            var ownPatientId = _currentUser.PatientId
+                ?? throw new ForbiddenException("Your account is not linked to an active patient profile.");
+            if (patientId.HasValue && patientId.Value != ownPatientId)
+                throw new ForbiddenException("Patients may only access their own dental treatment plans.");
+            patientId = ownPatientId;
+        }
+
         if (patientId.HasValue) q = q.Where(tp => tp.PatientId == patientId.Value);
         if (doctorId.HasValue) q = q.Where(tp => tp.DoctorId == doctorId.Value);
         if (status.HasValue) q = q.Where(tp => tp.Status == status.Value);
@@ -280,6 +289,9 @@ public class TreatmentPlanService : ITreatmentPlanService
             .Include(x => x.Items).ThenInclude(i => i.AssignedDoctor)
             .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException(nameof(TreatmentPlan), id);
+
+        if (IsPatientOnly() && _currentUser.PatientId != tp.PatientId)
+            throw new ForbiddenException("Patients may only access their own dental treatment plans.");
 
         var itemIds = tp.Items.Select(i => i.Id).ToList();
         var invoicedIds = await _db.InvoiceItems.AsNoTracking()
@@ -509,6 +521,10 @@ public class TreatmentPlanService : ITreatmentPlanService
             });
         }
     }
+
+    private bool IsPatientOnly() =>
+        _currentUser.IsInRole(ClinicRoles.Patient) &&
+        !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
 
     private static TreatmentPlanDto MapDto(TreatmentPlan tp, HashSet<int> invoicedIds) =>
         new(

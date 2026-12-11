@@ -5,6 +5,7 @@ namespace DentalClinic.Domain.Entities;
 
 public class Patient : ConcurrencyAuditableEntity
 {
+    public int? UserId { get; set; }
     public string PatientCode { get; set; } = string.Empty;
     public string FirstName { get; set; } = string.Empty;
     public string LastName { get; set; } = string.Empty;
@@ -22,7 +23,9 @@ public class Patient : ConcurrencyAuditableEntity
     public string? MedicalNotes { get; set; }
     public bool IsActive { get; set; } = true;
 
-    public string FullName => $"{FirstName} {LastName}".Trim();
+    public string FullName => string.IsNullOrWhiteSpace(LastName) || LastName.Trim() == "-"
+        ? FirstName.Trim()
+        : $"{FirstName} {LastName}".Trim();
     public bool HasMedicalAlerts => IsMeaningfulAlert(Allergies) || IsMeaningfulAlert(ChronicConditions);
 
     private static bool IsMeaningfulAlert(string? value)

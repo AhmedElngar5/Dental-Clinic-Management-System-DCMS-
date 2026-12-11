@@ -63,3 +63,4 @@ export function NotFoundPage({ embedded = false }: NotFoundPageProps) {
     </div>
   );
 }
+

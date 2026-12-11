@@ -26,9 +26,15 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.Property(x => x.RowVersion).IsRowVersion();
 
         builder.HasIndex(x => x.PatientCode).IsUnique();
+        builder.HasIndex(x => x.UserId).IsUnique().HasFilter("[UserId] IS NOT NULL");
         builder.HasIndex(x => x.NationalId).IsUnique().HasFilter("[NationalId] IS NOT NULL");
         builder.HasIndex(x => new { x.LastName, x.FirstName, x.Phone })
             .IncludeProperties(x => new { x.PatientCode, x.IsActive });
+
+        builder.HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(x => x.UserId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
 

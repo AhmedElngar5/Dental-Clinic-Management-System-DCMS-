@@ -129,6 +129,7 @@ public class DentalChartService : IDentalChartService
 
     public async Task<PatientDentalChartDto> GetPatientChartAsync(int patientId, DateTime? asOfUtc, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(patientId);
         var patient = await _db.Patients.AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == patientId, ct)
             ?? throw new NotFoundException(nameof(Patient), patientId);
@@ -286,6 +287,7 @@ public class DentalChartService : IDentalChartService
 
     public async Task<ToothHistoryDto> GetToothHistoryAsync(int patientId, byte toothNumber, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(patientId);
         if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
             throw new NotFoundException(nameof(Patient), patientId);
 
@@ -316,6 +318,16 @@ public class DentalChartService : IDentalChartService
             conditions.Select(c => MapConditionDto(c, def.IsPosterior)).ToList(),
             diagnoses,
             procedures);
+    }
+
+    private void EnsurePatientSelfAccess(int targetPatientId)
+    {
+        if (_currentUser.IsInRole(ClinicRoles.Patient) &&
+            !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r)) &&
+            _currentUser.PatientId != targetPatientId)
+        {
+            throw new ForbiddenException("Patients may only access their own dental chart.");
+        }
     }
 
     private static ToothConditionDto MapConditionDto(ToothCondition c, bool isPosterior)

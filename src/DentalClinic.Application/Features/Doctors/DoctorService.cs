@@ -127,6 +127,9 @@ public class DoctorService : IDoctorService
 
     public async Task<IReadOnlyList<DoctorDto>> ListAsync(string? search, string? specialization, bool? isActive, CancellationToken ct = default)
     {
+        if (IsPatientOnly())
+            isActive = true;
+
         var q = _db.Doctors.AsNoTracking().Include(d => d.Schedules).ThenInclude(s => s.DefaultOperatory).AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -152,6 +155,9 @@ public class DoctorService : IDoctorService
             .ThenInclude(s => s.DefaultOperatory)
             .FirstOrDefaultAsync(d => d.Id == id, ct)
             ?? throw new NotFoundException(nameof(Doctor), id);
+
+        if (IsPatientOnly() && !doc.IsActive)
+            throw new NotFoundException(nameof(Doctor), id);
 
         return MapDoctor(doc);
     }
@@ -333,6 +339,7 @@ public class DoctorService : IDoctorService
             a.DoctorId == doctorId &&
             a.Status != AppointmentStatus.Cancelled &&
             a.Status != AppointmentStatus.NoShow &&
+            a.Status != AppointmentStatus.Rejected &&
             a.StartAtUtc < endUtc &&
             a.EndAtUtc > startUtc, ct);
 
@@ -401,6 +408,7 @@ public class DoctorService : IDoctorService
             .Where(a => a.DoctorId == doctorId &&
                         a.Status != AppointmentStatus.Cancelled &&
                         a.Status != AppointmentStatus.NoShow &&
+                        a.Status != AppointmentStatus.Rejected &&
                         a.StartAtUtc < dayEndUtc &&
                         a.EndAtUtc > dayStartUtc)
             .Select(a => new { a.StartAtUtc, a.EndAtUtc })
@@ -432,7 +440,7 @@ public class DoctorService : IDoctorService
                 var slotStartUtc = TimeZoneInfo.ConvertTimeToUtc(cursorLocal, tz);
                 var slotEndUtc = TimeZoneInfo.ConvertTimeToUtc(slotEndLocal, tz);
 
-                bool isFuture = slotStartUtc >= now.AddMinutes(-5);
+                bool isFuture = slotStartUtc >= now;
                 bool overlapsAppt = existingAppointments.Any(a => a.StartAtUtc < slotEndUtc && a.EndAtUtc > slotStartUtc);
                 bool overlapsTimeOff = timeOffs.Any(t => t.StartAtUtc < slotEndUtc && t.EndAtUtc > slotStartUtc);
 
@@ -481,4 +489,8 @@ public class DoctorService : IDoctorService
             localTime = localTime.AddHours(1);
         return TimeZoneInfo.ConvertTimeToUtc(localTime, tz);
     }
+
+    private bool IsPatientOnly() =>
+        _currentUser.IsInRole(ClinicRoles.Patient) &&
+        !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
 }

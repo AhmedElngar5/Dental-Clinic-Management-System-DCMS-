@@ -21,10 +21,11 @@ public static class DatabaseSeeder
         // 1. Seed Roles
         var roleDescriptions = new Dictionary<string, string>
         {
-            [ClinicRoles.Admin] = "Clinic Owner / System Administrator",
-            [ClinicRoles.Receptionist] = "Front Desk & Appointment Coordinator",
-            [ClinicRoles.Doctor] = "Dentist / Clinical Specialist",
-            [ClinicRoles.Accountant] = "Billing & Financial Officer"
+            [ClinicRoles.Admin] = "Dental Clinic Owner / System Administrator",
+            [ClinicRoles.Receptionist] = "Dental Front Desk & Appointment Coordinator",
+            [ClinicRoles.Doctor] = "Dentist / Dental Specialist",
+            [ClinicRoles.Accountant] = "Dental Billing & Financial Officer",
+            [ClinicRoles.Patient] = "Dental Clinic Patient (Self-Service Portal)"
         };
 
         foreach (var (roleName, desc) in roleDescriptions)
@@ -82,23 +83,34 @@ public static class DatabaseSeeder
             await db.SaveChangesAsync(ct);
         }
 
-        // 4. Seed Default Dental Procedures
-        if (!await db.Procedures.AnyAsync(ct))
+        // 4. Seed Default Dental Procedures (idempotent by CDT procedure code)
+        var defaultProcedures = new[]
         {
-            db.Procedures.AddRange(
-                new Procedure { Code = "D0150", Name = "Comprehensive Oral Evaluation", Category = ProcedureCategory.Diagnostic, DefaultDurationMinutes = 30, DefaultPrice = 400m, RequiresTooth = false, RequiresSurface = false },
-                new Procedure { Code = "D0210", Name = "Intraoral Periapical X-Ray", Category = ProcedureCategory.Diagnostic, DefaultDurationMinutes = 15, DefaultPrice = 200m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D1110", Name = "Adult Prophylaxis (Scaling & Polishing)", Category = ProcedureCategory.Preventive, DefaultDurationMinutes = 45, DefaultPrice = 900m, RequiresTooth = false, RequiresSurface = false },
-                new Procedure { Code = "D1351", Name = "Pit & Fissure Sealant", Category = ProcedureCategory.Preventive, DefaultDurationMinutes = 20, DefaultPrice = 450m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D2391", Name = "Composite Resin Restoration (1 Surface)", Category = ProcedureCategory.Restorative, DefaultDurationMinutes = 30, DefaultPrice = 1100m, RequiresTooth = true, RequiresSurface = true },
-                new Procedure { Code = "D2392", Name = "Composite Resin Restoration (2+ Surfaces)", Category = ProcedureCategory.Restorative, DefaultDurationMinutes = 45, DefaultPrice = 1600m, RequiresTooth = true, RequiresSurface = true },
-                new Procedure { Code = "D3310", Name = "Endodontic Root Canal Therapy - Anterior", Category = ProcedureCategory.Endodontics, DefaultDurationMinutes = 60, DefaultPrice = 2800m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D3330", Name = "Endodontic Root Canal Therapy - Molar", Category = ProcedureCategory.Endodontics, DefaultDurationMinutes = 90, DefaultPrice = 4200m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D2740", Name = "Zirconia / Porcelain Full Crown", Category = ProcedureCategory.Prosthodontics, DefaultDurationMinutes = 60, DefaultPrice = 5500m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D7140", Name = "Simple Tooth Extraction", Category = ProcedureCategory.OralSurgery, DefaultDurationMinutes = 30, DefaultPrice = 800m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D7210", Name = "Surgical / Impacted Tooth Extraction", Category = ProcedureCategory.OralSurgery, DefaultDurationMinutes = 60, DefaultPrice = 2400m, RequiresTooth = true, RequiresSurface = false },
-                new Procedure { Code = "D6010", Name = "Endosseous Dental Implant Placement", Category = ProcedureCategory.Prosthodontics, DefaultDurationMinutes = 90, DefaultPrice = 14000m, RequiresTooth = true, RequiresSurface = false }
-            );
+            new Procedure { Code = "D0150", Name = "Comprehensive Oral Evaluation", Category = ProcedureCategory.Diagnostic, DefaultDurationMinutes = 30, DefaultPrice = 400m, RequiresTooth = false, RequiresSurface = false },
+            new Procedure { Code = "D0210", Name = "Intraoral Periapical X-Ray", Category = ProcedureCategory.Diagnostic, DefaultDurationMinutes = 15, DefaultPrice = 200m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D1110", Name = "Teeth Cleaning (Scaling & Polishing)", Category = ProcedureCategory.Preventive, DefaultDurationMinutes = 45, DefaultPrice = 900m, RequiresTooth = false, RequiresSurface = false },
+            new Procedure { Code = "D1351", Name = "Pit & Fissure Sealant", Category = ProcedureCategory.Preventive, DefaultDurationMinutes = 20, DefaultPrice = 450m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D2391", Name = "Tooth Filling — Composite Resin (1 Surface)", Category = ProcedureCategory.Restorative, DefaultDurationMinutes = 30, DefaultPrice = 1100m, RequiresTooth = true, RequiresSurface = true },
+            new Procedure { Code = "D2392", Name = "Tooth Filling — Composite Resin (2+ Surfaces)", Category = ProcedureCategory.Restorative, DefaultDurationMinutes = 45, DefaultPrice = 1600m, RequiresTooth = true, RequiresSurface = true },
+            new Procedure { Code = "D3310", Name = "Root Canal Treatment — Anterior", Category = ProcedureCategory.Endodontics, DefaultDurationMinutes = 60, DefaultPrice = 2800m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D3330", Name = "Root Canal Treatment — Molar", Category = ProcedureCategory.Endodontics, DefaultDurationMinutes = 90, DefaultPrice = 4200m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D4341", Name = "Periodontal Scaling & Root Planing", Category = ProcedureCategory.Periodontics, DefaultDurationMinutes = 45, DefaultPrice = 1500m, RequiresTooth = false, RequiresSurface = false },
+            new Procedure { Code = "D2740", Name = "Dental Crown (Zirconia / Porcelain)", Category = ProcedureCategory.Prosthodontics, DefaultDurationMinutes = 60, DefaultPrice = 5500m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D6240", Name = "Dental Bridge (Porcelain Fused)", Category = ProcedureCategory.Prosthodontics, DefaultDurationMinutes = 60, DefaultPrice = 7500m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D7140", Name = "Simple Tooth Extraction", Category = ProcedureCategory.OralSurgery, DefaultDurationMinutes = 30, DefaultPrice = 800m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D7210", Name = "Surgical / Impacted Tooth Extraction", Category = ProcedureCategory.OralSurgery, DefaultDurationMinutes = 60, DefaultPrice = 2400m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D6010", Name = "Dental Implant Placement", Category = ProcedureCategory.Prosthodontics, DefaultDurationMinutes = 90, DefaultPrice = 14000m, RequiresTooth = true, RequiresSurface = false },
+            new Procedure { Code = "D8090", Name = "Orthodontic Consultation & Braces Plan", Category = ProcedureCategory.Orthodontics, DefaultDurationMinutes = 45, DefaultPrice = 600m, RequiresTooth = false, RequiresSurface = false },
+            new Procedure { Code = "D9972", Name = "In-Office Teeth Whitening", Category = ProcedureCategory.Preventive, DefaultDurationMinutes = 45, DefaultPrice = 2500m, RequiresTooth = false, RequiresSurface = false }
+        };
+
+        var existingCodes = await db.Procedures.Select(p => p.Code).ToListAsync(ct);
+        var missingProcs = defaultProcedures
+            .Where(p => !existingCodes.Contains(p.Code, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        if (missingProcs.Count > 0)
+        {
+            db.Procedures.AddRange(missingProcs);
             await db.SaveChangesAsync(ct);
         }
 
@@ -134,6 +146,9 @@ public static class DatabaseSeeder
         var acctUser = await EnsureUserAsync(userManager, "accountant@dentalclinic.local", "Karim Adel", ClinicRoles.Accountant, defaultPassword);
         var doc1User = await EnsureUserAsync(userManager, "dr.salma@dentalclinic.local", "Dr. Salma El-Sayed", ClinicRoles.Doctor, defaultPassword);
         var doc2User = await EnsureUserAsync(userManager, "dr.omar@dentalclinic.local", "Dr. Omar Tarek", ClinicRoles.Doctor, defaultPassword);
+        var doc3User = await EnsureUserAsync(userManager, "dr.nadia@dentalclinic.local", "Dr. Nadia Samir", ClinicRoles.Doctor, defaultPassword);
+        var doc4User = await EnsureUserAsync(userManager, "dr.mostafa@dentalclinic.local", "Dr. Mostafa Hany", ClinicRoles.Doctor, defaultPassword);
+        var demoPatientUser = await EnsureUserAsync(userManager, "patient@dentalclinic.local", "Youssef Ibrahim", ClinicRoles.Patient, defaultPassword);
 
         if (!await db.Employees.AnyAsync(ct))
         {
@@ -145,61 +160,52 @@ public static class DatabaseSeeder
             await db.SaveChangesAsync(ct);
         }
 
-        if (!await db.Doctors.AnyAsync(ct))
+        var op1 = await db.Operatories.OrderBy(o => o.Id).FirstAsync(ct);
+        var op2 = await db.Operatories.OrderBy(o => o.Id).Skip(1).FirstOrDefaultAsync(ct) ?? op1;
+        var op3 = await db.Operatories.OrderBy(o => o.Id).Skip(2).FirstOrDefaultAsync(ct) ?? op1;
+        var workingDays = new[] { DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday };
+
+        var demoDentists = new[]
         {
-            var op1 = await db.Operatories.OrderBy(o => o.Id).FirstAsync(ct);
-            var op2 = await db.Operatories.OrderBy(o => o.Id).Skip(1).FirstAsync(ct);
+            (User: doc1User, Code: "DOC-001", Spec: "Endodontics", License: "EG-DENT-44120", Phone: "+201077778888", Fee: 400m, Color: "#0F766E", Start: new TimeOnly(9, 0), End: new TimeOnly(17, 0), Op: op1),
+            (User: doc2User, Code: "DOC-002", Spec: "Oral Surgery", License: "EG-DENT-51903", Phone: "+201099990000", Fee: 500m, Color: "#2563EB", Start: new TimeOnly(12, 0), End: new TimeOnly(20, 0), Op: op2),
+            (User: doc3User, Code: "DOC-003", Spec: "Orthodontics", License: "EG-DENT-61240", Phone: "+201066554433", Fee: 450m, Color: "#7C3AED", Start: new TimeOnly(10, 0), End: new TimeOnly(18, 0), Op: op3),
+            (User: doc4User, Code: "DOC-004", Spec: "General Dentistry", License: "EG-DENT-70815", Phone: "+201022334411", Fee: 350m, Color: "#047857", Start: new TimeOnly(9, 0), End: new TimeOnly(17, 0), Op: op1)
+        };
 
-            var d1 = new Doctor
+        foreach (var item in demoDentists)
+        {
+            if (!await db.Doctors.AnyAsync(d => d.UserId == item.User.Id, ct))
             {
-                UserId = doc1User.Id,
-                DoctorCode = "DOC-001",
-                FullName = doc1User.FullName,
-                Specialization = "Endodontics & Restorative Dentistry",
-                LicenseNumber = "EG-DENT-44120",
-                Phone = "+201077778888",
-                ConsultationFee = 400m,
-                ColorHex = "#0D9488",
-                IsActive = true
-            };
-            var d2 = new Doctor
-            {
-                UserId = doc2User.Id,
-                DoctorCode = "DOC-002",
-                FullName = doc2User.FullName,
-                Specialization = "Oral Surgery & Prosthodontics",
-                LicenseNumber = "EG-DENT-51903",
-                Phone = "+201099990000",
-                ConsultationFee = 500m,
-                ColorHex = "#2563EB",
-                IsActive = true
-            };
-            db.Doctors.AddRange(d1, d2);
-            await db.SaveChangesAsync(ct);
+                var doc = new Doctor
+                {
+                    UserId = item.User.Id,
+                    DoctorCode = item.Code,
+                    FullName = item.User.FullName,
+                    Specialization = item.Spec,
+                    LicenseNumber = item.License,
+                    Phone = item.Phone,
+                    ConsultationFee = item.Fee,
+                    ColorHex = item.Color,
+                    IsActive = true
+                };
+                db.Doctors.Add(doc);
+                await db.SaveChangesAsync(ct);
 
-            var workingDays = new[] { DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday };
-            foreach (var day in workingDays)
-            {
-                db.DoctorSchedules.Add(new DoctorSchedule
+                foreach (var day in workingDays)
                 {
-                    DoctorId = d1.Id,
-                    DayOfWeek = day,
-                    StartTime = new TimeOnly(9, 0),
-                    EndTime = new TimeOnly(17, 0),
-                    DefaultOperatoryId = op1.Id,
-                    IsActive = true
-                });
-                db.DoctorSchedules.Add(new DoctorSchedule
-                {
-                    DoctorId = d2.Id,
-                    DayOfWeek = day,
-                    StartTime = new TimeOnly(12, 0),
-                    EndTime = new TimeOnly(20, 0),
-                    DefaultOperatoryId = op2.Id,
-                    IsActive = true
-                });
+                    db.DoctorSchedules.Add(new DoctorSchedule
+                    {
+                        DoctorId = doc.Id,
+                        DayOfWeek = day,
+                        StartTime = item.Start,
+                        EndTime = item.End,
+                        DefaultOperatoryId = item.Op.Id,
+                        IsActive = true
+                    });
+                }
+                await db.SaveChangesAsync(ct);
             }
-            await db.SaveChangesAsync(ct);
         }
 
         if (!await db.Patients.AnyAsync(ct))
@@ -207,13 +213,14 @@ public static class DatabaseSeeder
             db.Patients.AddRange(
                 new Patient
                 {
+                    UserId = demoPatientUser.Id,
                     PatientCode = "PAT-0001",
                     FirstName = "Youssef",
                     LastName = "Ibrahim",
                     DateOfBirth = new DateOnly(1992, 7, 14),
                     Gender = Gender.Male,
                     Phone = "+201223344556",
-                    Email = "youssef.ibrahim@example.com",
+                    Email = "patient@dentalclinic.local",
                     Address = "Zamalek, Cairo",
                     Allergies = "Penicillin",
                     ChronicConditions = null,
@@ -234,6 +241,15 @@ public static class DatabaseSeeder
                 }
             );
             await db.SaveChangesAsync(ct);
+        }
+        else
+        {
+            var firstPat = await db.Patients.FirstOrDefaultAsync(p => p.PatientCode == "PAT-0001", ct);
+            if (firstPat is not null && firstPat.UserId is null && !await db.Patients.AnyAsync(p => p.UserId == demoPatientUser.Id, ct))
+            {
+                firstPat.UserId = demoPatientUser.Id;
+                await db.SaveChangesAsync(ct);
+            }
         }
     }
 

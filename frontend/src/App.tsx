@@ -10,10 +10,17 @@ import { BillingPage } from './pages/BillingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DesignSystemPage } from './pages/DesignSystemPage';
 import { DoctorsPage } from './pages/DoctorsPage';
+import { FindDentistPage } from './pages/FindDentistPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import {
+  PatientDashboardPage,
+  PatientProfileViewPage,
+  PatientRecordsPage
+} from './pages/PatientPortalPage';
 import { PatientProfilePage } from './pages/PatientProfilePage';
 import { PatientsPage } from './pages/PatientsPage';
+import { RegisterPage } from './pages/RegisterPage';
 
 import type { RoleName } from './types/api';
 
@@ -35,6 +42,14 @@ function RoleRoute({ roles, children }: { roles: RoleName[]; children: React.Rea
   return hasRole(...roles) ? <>{children}</> : <AccessDeniedPage />;
 }
 
+const STAFF_ROLES: RoleName[] = ['Admin', 'Receptionist', 'Doctor', 'Accountant'];
+
+function HomeRoute() {
+  const { hasRole } = useAuth();
+  const isPatientOnly = hasRole('Patient') && !hasRole(...STAFF_ROLES);
+  return isPatientOnly ? <PatientDashboardPage /> : <DashboardPage />;
+}
+
 function CatchAllRoute() {
   const { loading } = useAuth();
   const { t } = useLanguage();
@@ -54,6 +69,7 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
           <Route
             element={
               <ProtectedRoute>
@@ -61,11 +77,63 @@ export function App() {
               </ProtectedRoute>
             }
           >
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/appointments" element={<AppointmentsPage />} />
-            <Route path="/patients" element={<PatientsPage />} />
-            <Route path="/patients/:id" element={<PatientProfilePage />} />
-            <Route path="/doctors" element={<DoctorsPage />} />
+            <Route path="/" element={<HomeRoute />} />
+            <Route
+              path="/find-dentist"
+              element={
+                <RoleRoute roles={['Patient']}>
+                  <FindDentistPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/my-records"
+              element={
+                <RoleRoute roles={['Patient']}>
+                  <PatientRecordsPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/my-profile"
+              element={
+                <RoleRoute roles={['Patient']}>
+                  <PatientProfileViewPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/appointments"
+              element={
+                <RoleRoute roles={STAFF_ROLES}>
+                  <AppointmentsPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/patients"
+              element={
+                <RoleRoute roles={STAFF_ROLES}>
+                  <PatientsPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/patients/:id"
+              element={
+                <RoleRoute roles={STAFF_ROLES}>
+                  <PatientProfilePage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/doctors"
+              element={
+                <RoleRoute roles={STAFF_ROLES}>
+                  <DoctorsPage />
+                </RoleRoute>
+              }
+            />
             <Route
               path="/billing"
               element={

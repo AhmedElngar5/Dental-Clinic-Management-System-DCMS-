@@ -84,7 +84,7 @@ public class TreatmentPlansController : ControllerBase
 
 [ApiController]
 [Route("api/invoices")]
-[Authorize]
+[Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Accountant},{ClinicRoles.Receptionist},{ClinicRoles.Doctor}")]
 public class InvoicesController : ControllerBase
 {
     private readonly IBillingService _service;
@@ -158,7 +158,7 @@ public class PaymentsController : ControllerBase
 
 [ApiController]
 [Route("api/reports")]
-[Authorize]
+[Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor},{ClinicRoles.Accountant}")]
 public class ReportsController : ControllerBase
 {
     private readonly IReportsService _service;

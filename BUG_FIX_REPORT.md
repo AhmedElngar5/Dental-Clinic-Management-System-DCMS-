@@ -1,9 +1,9 @@
 # Master Bug Fix Report — Dental Clinic Management System (DCMS)
 
-**تاريخ آخر تحديث:** 2026-12-09  
+**تاريخ آخر تحديث:** 2026-12-11  
 **الفرع:** `main`  
-**إجمالي العيوب المكتشفة:** **32**  
-**تم إصلاحه والتحقق منه (`FIXED AND VERIFIED`):** **32**  
+**إجمالي العيوب المكتشفة:** **34**  
+**تم إصلاحه والتحقق منه (`FIXED AND VERIFIED`):** **34**  
 **المتبقي (`STILL BROKEN` / `BLOCKED`):** **0**
 
 ---
@@ -13,9 +13,9 @@
 | :--- | :---: | :---: | :---: |
 | **Critical** | 0 | 0 | 0 |
 | **High** | 12 | 12 | 0 |
-| **Medium** | 16 | 16 | 0 |
+| **Medium** | 18 | 18 | 0 |
 | **Low** | 4 | 4 | 0 |
-| **الإجمالي** | **32** | **32** | **0** |
+| **الإجمالي** | **34** | **34** | **0** |
 
 ---
 
@@ -71,18 +71,18 @@
 | **BUG-30** | تداخل أشرطة رسم Revenue vs. Collections داخل Flex واحد | `Low` | وضع شريطين عرض 100% جنباً إلى جنب بدل التكديس | `DashboardPage.tsx` | فصلهم لشريطين مكدسين متناسبين + حالة Loading | Chrome | `FIXED AND VERIFIED` |
 | **BUG-31** | جدول مرضى أبيض فارغ عند عدم وجود نتائج + غياب فلاتر البحث في الأطباء والفواتير + غياب رسائل النجاح في الأدمن | `Low` | غياب Empty States وأشرطة الفلترة ورسائل التأكيد | `PatientsPage.tsx`, `DoctorsPage.tsx`, `BillingPage.tsx`, `AdminPage.tsx` | إضافة Empty States وفلاتر البحث ورسائل النجاح القابلة للإغلاق | Chrome | `FIXED AND VERIFIED` |
 | **BUG-32** | تثبيت نص `EGP` يدوياً بدل قراءة عملة العيادة من الإعدادات | `Low` | عدم جلب `currencyCode` من `/api/clinic/settings` | `DashboardPage.tsx`, `BillingPage.tsx`, `PatientProfilePage.tsx`, `DoctorsPage.tsx`, `AdminPage.tsx` | ربط العملة ديناميكياً بإعدادات العيادة | Chrome + `tsc -b` | `FIXED AND VERIFIED` |
+| **BUG-33** | عدم ترجمة رسالة عدم تطابق كلمة المرور للعربية عند التسجيل الذاتي للمريض | `Medium` | نص Validator (`"Passwords do not match."`) لم يكن مربوطاً في `GlobalExceptionHandler.MessageResourceMap` | `GlobalExceptionHandler.cs`, `SharedResource.resx`, `SharedResource.ar.resx` | ربط الرسالة ورسالة تاريخ الميلاد المستقبلي بملفات `.resx` العربية والإنجليزية | xUnit `PatientSelfRegistration_*` (`Accept-Language: ar`) | `FIXED AND VERIFIED` |
+| **BUG-34** | ظهور المواعيد المكتملة (`Completed`) داخل تبويب المواعيد القادمة (`Upcoming`) في لوحة الطبيب والاستقبال | `Medium` | فلترة `upcomingQueue` على `fromUtc` فقط دون استبعاد الحالات النهائية (`status > 3`) | `DashboardPage.tsx` | تصفية `upcomingQueue` للحالات النشطة فقط (`status <= 3`) | Chrome (`dental-06-dentist-queue-en.png`) | `FIXED AND VERIFIED` |
 
 ---
 
-## ملخص نتائج الاختبارات النهائية (محدّث بتاريخ 2026-12-11 بعد إعادة التصميم الكاملة)
+## ملخص نتائج الاختبارات النهائية (محدّث بتاريخ 2026-12-11 بعد تخصيص طب الأسنان وبوابة المريض)
 - **البناء (`.NET 10`):** `Build succeeded — 0 Errors, 0 Warnings`
-- **بناء الفرونت إند (`tsc -b && vite build`):** ناجح بدون أخطاء (`HardcodedPasswordInProdBundle=False`، `PhysicalDirectionalCssHits=0`، `LegacyColorClassHits=0`)
-- **اختبارات xUnit الآلية (`dotnet test DentalClinic.slnx`):** **37 / 37 Passed** (18 Unit + 19 SQL Server Integration، شاملةً اختبارات التوطين والأمان والتزامن)
-- **اختبارات المتصفح الفعلية بعد إعادة التصميم الكاملة (Google Chrome عبر Playwright — إجمالي 74 / 74 Passed، 0 Failed):**
-  - جولة QA النهائية الشاملة لكل الأدوار واللغتين (`verify-final-qa-m6.mjs`): **20 / 20 Passed** (صفر عيوب جديدة)
-  - جولة المقاسات الخمسة (`1920×1080`, `1366×768`, `768×1024`, `390×844`, `360×800`) × EN/AR (`verify-cross-app-polish.mjs`): **10 / 10 Passed** (120+ فحص، `0px` overflow)
-  - جولة واجهات المدير (`verify-admin-redesign.mjs`): **14 / 14 Passed**
-  - جولة واجهات الطبيب والمخطط السني (`verify-doctor-redesign.mjs`): **17 / 17 Passed**
-  - جولة البوابة العامة و403/404 ورحلة المريض (`verify-public-patient-redesign.mjs`): **13 / 13 Passed**
-- **التحقق المباشر من SQL Server (`sqlcmd`):** تأكيد الحفظ الفعلي عبر جميع الجداول السريرية والمالية وسجل التدقيق (`181` سجل) وتشفير كلمات المرور (`5/5 PBKDF2`).
+- **بناء الفرونت إند (`tsc -b && vite build`):** ناجح بدون أخطاء (`HardcodedPasswordInProdBundle=False`، `PhysicalDirectionalCssHits=0`)
+- **اختبارات xUnit الآلية (`dotnet test DentalClinic.slnx`):** **40 / 40 Passed** (18 Unit + 22 SQL Server Integration، شاملةً 3 اختبارات جديدة كاملة للتسجيل الذاتي للمريض، عزل IDOR/RBAC، حجز المواعيد بالتزامن، تأكيد ورفض الطبيب، وتحرير الأوقات الملغاة والمرفوضة)
+- **اختبارات المتصفح الفعلية بعد التحديث (Google Chrome عبر Playwright — 60 / 60 Passed في الجولة الأخيرة، 0 Failed):**
+  - جولة التسجيل الذاتي للمريض، اختيار طبيب الأسنان، الحجز المباشر، تأكيد/رفض الطبيب، إلغاء المريض، العربية RTL والموبايل `360×800` (`verify-dental-patient-booking.mjs`): **29 / 29 Passed**
+  - جولة Regression واجهات المدير (`verify-admin-redesign.mjs`): **14 / 14 Passed**
+  - جولة Regression واجهات الطبيب والمخطط السني (`verify-doctor-redesign.mjs`): **17 / 17 Passed**
+- **التحقق المباشر من SQL Server (`sqlcmd`):** تأكيد تطبيق Migration `20261211092500_AddPatientUserLink` وحفظ المريض الجديد (`PAT-1008` المرتبط بـ `UserId=1006` وتشفير PBKDF2) والمواعيد المرفوضة والملغاة بأسبابها وسجلات `AuditLogs`.
 - **الحكم النهائي:** **جاهز للتسليم (`READY`) — 0 عيوب حرجة أو متبقية.**

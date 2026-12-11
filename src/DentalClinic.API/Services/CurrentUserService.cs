@@ -39,6 +39,15 @@ public class CurrentUserService : ICurrentUserService
         }
     }
 
+    public int? PatientId
+    {
+        get
+        {
+            var raw = Principal?.FindFirstValue("patient_id");
+            return int.TryParse(raw, out var id) ? id : null;
+        }
+    }
+
     public IReadOnlyCollection<string> Roles =>
         Principal?.FindAll(ClaimTypes.Role).Select(c => c.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
 

@@ -61,4 +61,13 @@
   <data name="Msg.AddendumRequired" xml:space="preserve"><value>نص الملحق الطبي مطلوب ويجب ألا يتجاوز 2000 حرف.</value></data>
   <data name="Msg.ChiefComplaintRequired" xml:space="preserve"><value>الشكوى الرئيسية مطلوبة ويجب ألا تتجاوز 500 حرف.</value></data>
   <data name="Msg.ExamFindingsRequired" xml:space="preserve"><value>نتائج الفحص السريري مطلوبة ويجب ألا تتجاوز 4000 حرف.</value></data>
+  <data name="Msg.PasswordConfirmMismatch" xml:space="preserve"><value>تأكيد كلمة المرور غير مطابق.</value></data>
+  <data name="Msg.DobInFuture" xml:space="preserve"><value>لا يمكن أن يكون تاريخ الميلاد في المستقبل.</value></data>
+  <data name="Msg.RejectionReasonRequired" xml:space="preserve"><value>سبب الرفض مطلوب عند رفض الموعد.</value></data>
+  <data name="Msg.CancellationReasonRequired" xml:space="preserve"><value>سبب الإلغاء مطلوب عند إلغاء الموعد.</value></data>
+  <data name="Msg.PatientOwnAppointmentsOnly" xml:space="preserve"><value>يمكن للمريض الوصول إلى مواعيده فقط.</value></data>
+  <data name="Msg.PatientBookSelfOnly" xml:space="preserve"><value>يمكن للمريض حجز المواعيد لنفسه فقط.</value></data>
+  <data name="Msg.PatientCancelSelfOnly" xml:space="preserve"><value>يمكن للمريض إلغاء مواعيده فقط.</value></data>
+  <data name="Msg.PatientOwnRecordsOnly" xml:space="preserve"><value>يمكن للمريض عرض سجلاته السنية فقط.</value></data>
+  <data name="Msg.PatientOwnProfileOnly" xml:space="preserve"><value>يمكن للمريض الوصول إلى ملفه الشخصي فقط.</value></data>
 </root>

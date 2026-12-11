@@ -126,6 +126,14 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<PagedResult<MedicalRecordDto>> ListAsync(PagedQuery query, int? patientId, int? doctorId, CancellationToken ct = default)
     {
+        if (IsPatientOnly())
+        {
+            var ownPatientId = RequireOwnPatientId();
+            if (patientId.HasValue && patientId.Value != ownPatientId)
+                throw new ForbiddenException("Patients may only access their own dental records.");
+            patientId = ownPatientId;
+        }
+
         var q = _db.MedicalRecords.AsNoTracking()
             .Include(m => m.Patient)
             .Include(m => m.Doctor)
@@ -156,6 +164,7 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<IReadOnlyList<MedicalRecordDto>> GetByPatientAsync(int patientId, CancellationToken ct = default)
     {
+        EnsurePatientSelfAccess(patientId);
         if (!await _db.Patients.AnyAsync(p => p.Id == patientId, ct))
             throw new NotFoundException(nameof(Patient), patientId);
 
@@ -181,7 +190,22 @@ public class MedicalRecordService : IMedicalRecordService
             .FirstOrDefaultAsync(m => m.Id == id, ct)
             ?? throw new NotFoundException(nameof(MedicalRecord), id);
 
+        EnsurePatientSelfAccess(item.PatientId);
         return MapDto(item);
+    }
+
+    private bool IsPatientOnly() =>
+        _currentUser.IsInRole(ClinicRoles.Patient) &&
+        !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
+
+    private int RequireOwnPatientId() =>
+        _currentUser.PatientId
+        ?? throw new ForbiddenException("Your account is not linked to an active patient profile.");
+
+    private void EnsurePatientSelfAccess(int targetPatientId)
+    {
+        if (IsPatientOnly() && RequireOwnPatientId() != targetPatientId)
+            throw new ForbiddenException("Patients may only access their own dental records.");
     }
 
     public async Task<MedicalRecordDto> CreateAsync(CreateMedicalRecordRequest request, CancellationToken ct = default)

@@ -33,7 +33,7 @@ import {
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, type TranslationKey } from '../i18n';
-import type { Doctor, Operatory, UserSummary } from '../types/api';
+import { DENTAL_SPECIALTIES, type Doctor, type Operatory, type UserSummary } from '../types/api';
 
 const DAY_KEYS: TranslationKey[] = [
   'days.0',
@@ -735,6 +735,7 @@ export function DoctorsPage() {
           <FormField label={t('doctors.fieldSpecialization')} htmlFor="doc-add-spec" required>
             <Input
               id="doc-add-spec"
+              list="dental-specialties-datalist"
               required
               value={addForm.specialization}
               onChange={(e) => setAddForm({ ...addForm, specialization: e.target.value })}
@@ -812,10 +813,16 @@ export function DoctorsPage() {
           <FormField label={t('doctors.fieldSpecialization')} htmlFor="doc-edit-spec" required>
             <Input
               id="doc-edit-spec"
+              list="dental-specialties-datalist"
               required
               value={editForm.specialization}
               onChange={(e) => setEditForm({ ...editForm, specialization: e.target.value })}
             />
+            <datalist id="dental-specialties-datalist">
+              {DENTAL_SPECIALTIES.map((spec) => (
+                <option key={spec} value={spec} />
+              ))}
+            </datalist>
           </FormField>
           <FormField label={t('doctors.phone')} htmlFor="doc-edit-phone" required>
             <Input

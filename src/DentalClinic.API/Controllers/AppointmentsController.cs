@@ -33,7 +33,7 @@ public class AppointmentsController : ControllerBase
         Ok(await _service.GetByIdAsync(id, ct));
 
     [HttpPost]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Patient}")]
     public async Task<ActionResult<AppointmentDto>> Create([FromBody] CreateAppointmentRequest request, CancellationToken ct)
     {
         var created = await _service.CreateAsync(request, ct);
@@ -41,20 +41,20 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Patient}")]
     public async Task<ActionResult<AppointmentDto>> Update(int id, [FromBody] UpdateAppointmentRequest request, CancellationToken ct) =>
         Ok(await _service.UpdateAsync(id, request, ct));
 
     [HttpPatch("{id:int}/status")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
     public async Task<ActionResult<AppointmentDto>> UpdateStatus(int id, [FromBody] UpdateAppointmentStatusRequest request, CancellationToken ct) =>
         Ok(await _service.TransitionStatusAsync(id, request, ct));
 
     [HttpDelete("{id:int}")]
-    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist}")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Patient}")]
     public async Task<ActionResult<AppointmentDto>> Cancel(int id, [FromQuery] string? reason, CancellationToken ct) =>
         Ok(await _service.TransitionStatusAsync(
             id,
-            new UpdateAppointmentStatusRequest(AppointmentStatus.Cancelled, string.IsNullOrWhiteSpace(reason) ? "Cancelled by staff" : reason),
+            new UpdateAppointmentStatusRequest(AppointmentStatus.Cancelled, string.IsNullOrWhiteSpace(reason) ? "Cancelled by user" : reason),
             ct));
 }

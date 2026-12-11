@@ -61,4 +61,13 @@
   <data name="Msg.AddendumRequired" xml:space="preserve"><value>Addendum text is required and cannot exceed 2000 characters.</value></data>
   <data name="Msg.ChiefComplaintRequired" xml:space="preserve"><value>Chief complaint is required and cannot exceed 500 characters.</value></data>
   <data name="Msg.ExamFindingsRequired" xml:space="preserve"><value>Examination findings are required and cannot exceed 4000 characters.</value></data>
+  <data name="Msg.PasswordConfirmMismatch" xml:space="preserve"><value>Password confirmation does not match.</value></data>
+  <data name="Msg.DobInFuture" xml:space="preserve"><value>Date of birth cannot be in the future.</value></data>
+  <data name="Msg.RejectionReasonRequired" xml:space="preserve"><value>A rejection reason is required when rejecting an appointment.</value></data>
+  <data name="Msg.CancellationReasonRequired" xml:space="preserve"><value>A cancellation reason is required when cancelling an appointment.</value></data>
+  <data name="Msg.PatientOwnAppointmentsOnly" xml:space="preserve"><value>Patients may only access their own dental appointments.</value></data>
+  <data name="Msg.PatientBookSelfOnly" xml:space="preserve"><value>Patients may only book appointments for themselves.</value></data>
+  <data name="Msg.PatientCancelSelfOnly" xml:space="preserve"><value>Patients may only cancel their own appointments.</value></data>
+  <data name="Msg.PatientOwnRecordsOnly" xml:space="preserve"><value>Patients may only access their own dental records.</value></data>
+  <data name="Msg.PatientOwnProfileOnly" xml:space="preserve"><value>Patients may only access their own profile.</value></data>
 </root>

@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import {
   Calendar,
   CreditCard,
+  FileText,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -10,6 +11,7 @@ import {
   Palette,
   ShieldCheck,
   Stethoscope,
+  User,
   Users,
   X
 } from 'lucide-react';
@@ -56,11 +58,19 @@ const NAV_ITEMS: NavItem[] = [
   }
 ];
 
+const PATIENT_NAV_ITEMS: NavItem[] = [
+  { to: '/', labelKey: 'nav.patientDashboard', icon: <Calendar className="w-4 h-4" /> },
+  { to: '/find-dentist', labelKey: 'nav.findDentist', icon: <Stethoscope className="w-4 h-4" /> },
+  { to: '/my-records', labelKey: 'nav.myDentalRecords', icon: <FileText className="w-4 h-4" /> },
+  { to: '/my-profile', labelKey: 'nav.myProfile', icon: <User className="w-4 h-4" /> }
+];
+
 const ROLE_LABEL_KEYS: Record<RoleName, TranslationKey> = {
   Admin: 'roles.Admin',
   Receptionist: 'roles.Receptionist',
   Doctor: 'roles.Doctor',
-  Accountant: 'roles.Accountant'
+  Accountant: 'roles.Accountant',
+  Patient: 'roles.Patient'
 };
 
 export function Layout() {
@@ -76,9 +86,12 @@ export function Layout() {
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pwSubmitting, setPwSubmitting] = useState(false);
 
-  const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.roles || hasRole(...item.roles)
-  );
+  const isPatientOnly =
+    hasRole('Patient') && !hasRole('Admin', 'Receptionist', 'Doctor', 'Accountant');
+
+  const visibleNav = isPatientOnly
+    ? PATIENT_NAV_ITEMS
+    : NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles));
 
   const openPasswordModal = () => {
     setPwMsg(null);

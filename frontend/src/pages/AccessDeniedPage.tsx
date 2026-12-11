@@ -9,7 +9,8 @@ const ROLE_KEYS: Record<RoleName, TranslationKey> = {
   Admin: 'roles.Admin',
   Receptionist: 'roles.Receptionist',
   Doctor: 'roles.Doctor',
-  Accountant: 'roles.Accountant'
+  Accountant: 'roles.Accountant',
+  Patient: 'roles.Patient'
 };
 
 export function AccessDeniedPage() {

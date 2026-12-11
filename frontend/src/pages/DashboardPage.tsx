@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   Stethoscope,
   TrendingUp,
-  Users
+  Users,
+  XCircle
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import {
@@ -23,6 +24,7 @@ import {
   Card,
   CardHeader,
   CodePill,
+  ConfirmReasonModal,
   DataTableContainer,
   EmptyState,
   LoadingState,
@@ -98,6 +100,8 @@ export function DashboardPage() {
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [myDoctor, setMyDoctor] = useState<Doctor | null>(null);
   const [todaySlots, setTodaySlots] = useState<OpenSlot[]>([]);
+  const [rejectingApptId, setRejectingApptId] = useState<number | null>(null);
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
 
   const canSeeRevenue = hasRole('Admin', 'Accountant');
   const canSeeDocPerf = hasRole('Admin', 'Doctor');
@@ -124,7 +128,7 @@ export function DashboardPage() {
         apiFetch<PagedResult<Appointment>>(
           `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
             todayStartIso
-          )}&pageSize=20`
+          )}&pageSize=50`
         ),
         apiFetch<Doctor>(`/api/doctors/${user.doctorId}`),
         apiFetch<OpenSlot[]>(
@@ -132,11 +136,12 @@ export function DashboardPage() {
         )
       ])
         .then(([todayRes, upRes, docProfile, slots]) => {
+          const activeUpcoming = upRes.items.filter((a) => a.status <= 3);
           setTodayQueue(todayRes.items);
-          setUpcomingQueue(upRes.items);
+          setUpcomingQueue(activeUpcoming);
           setMyDoctor(docProfile);
           setTodaySlots(slots);
-          if (todayRes.items.length === 0 && upRes.items.length > 0) {
+          if (todayRes.items.length === 0 && activeUpcoming.length > 0) {
             setQueueMode('upcoming');
           }
         })
@@ -157,9 +162,10 @@ export function DashboardPage() {
         )
       ])
         .then(([todayRes, upRes]) => {
+          const activeUpcoming = upRes.items.filter((a) => a.status <= 3);
           setTodayQueue(todayRes.items);
-          setUpcomingQueue(upRes.items);
-          if (todayRes.items.length === 0 && upRes.items.length > 0) {
+          setUpcomingQueue(activeUpcoming);
+          if (todayRes.items.length === 0 && activeUpcoming.length > 0) {
             setQueueMode('upcoming');
           }
         })
@@ -220,6 +226,27 @@ export function DashboardPage() {
       apiFetch<DashboardSummary>('/api/reports/dashboard').then(setSummary).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+    }
+  };
+
+  const handleConfirmDoctorReject = async (reason: string) => {
+    if (!rejectingApptId || rejectSubmitting) return;
+    setError(null);
+    setSuccessMsg(null);
+    setRejectSubmitting(true);
+    try {
+      await apiFetch(`/api/appointments/${rejectingApptId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ newStatus: 7, cancellationReason: reason })
+      });
+      setRejectingApptId(null);
+      setSuccessMsg(t('appts.rejectedSuccess'));
+      loadRoleQueueData();
+      apiFetch<DashboardSummary>('/api/reports/dashboard').then(setSummary).catch(() => {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+    } finally {
+      setRejectSubmitting(false);
     }
   };
 
@@ -718,6 +745,25 @@ export function DashboardPage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {appt.status === 1 && (
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                leftIcon={<Check className="w-3 h-3" />}
+                                onClick={() => void handleDoctorQueueStatus(appt.id, 2)}
+                              >
+                                {t('appts.actionConfirm')}
+                              </Button>
+                            )}
+                            {appt.status === 2 && (
+                              <Button
+                                size="xs"
+                                variant="warning"
+                                onClick={() => void handleDoctorQueueStatus(appt.id, 3)}
+                              >
+                                {t('appts.actionCheckIn')}
+                              </Button>
+                            )}
                             {appt.status === 3 && (
                               <Button
                                 size="xs"
@@ -729,13 +775,23 @@ export function DashboardPage() {
                               </Button>
                             )}
                             {(appt.status === 1 || appt.status === 2) && (
-                              <Button
-                                size="xs"
-                                variant="danger"
-                                onClick={() => void handleDoctorQueueStatus(appt.id, 6)}
-                              >
-                                {t('appts.actionNoShow')}
-                              </Button>
+                              <>
+                                <Button
+                                  size="xs"
+                                  variant="danger"
+                                  leftIcon={<XCircle className="w-3 h-3" />}
+                                  onClick={() => setRejectingApptId(appt.id)}
+                                >
+                                  {t('appts.actionReject')}
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={() => void handleDoctorQueueStatus(appt.id, 6)}
+                                >
+                                  {t('appts.actionNoShow')}
+                                </Button>
+                              </>
                             )}
                             <Link to={`/patients/${appt.patientId}`}>
                               <Button
@@ -1114,6 +1170,19 @@ export function DashboardPage() {
           </Table>
         </DataTableContainer>
       )}
+
+      <ConfirmReasonModal
+        open={rejectingApptId !== null}
+        onClose={() => setRejectingApptId(null)}
+        onConfirm={handleConfirmDoctorReject}
+        title={t('appts.rejectModalTitle')}
+        description={t('appts.rejectModalDesc')}
+        reasonLabel={t('appts.rejectReasonLabel')}
+        reasonPlaceholder={t('appts.rejectReasonPlaceholder')}
+        confirmLabel={t('appts.rejectConfirmBtn')}
+        cancelLabel={t('appts.cancelKeepBtn')}
+        submitting={rejectSubmitting}
+      />
     </div>
   );
 }

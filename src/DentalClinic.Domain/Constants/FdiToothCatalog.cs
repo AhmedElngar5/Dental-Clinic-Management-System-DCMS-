@@ -9,8 +9,39 @@ public static class ClinicRoles
     public const string Receptionist = "Receptionist";
     public const string Doctor = "Doctor";
     public const string Accountant = "Accountant";
+    public const string Patient = "Patient";
 
-    public static readonly string[] All = [Admin, Receptionist, Doctor, Accountant];
+    public static readonly string[] Staff = [Admin, Receptionist, Doctor, Accountant];
+    public static readonly string[] All = [Admin, Receptionist, Doctor, Accountant, Patient];
+}
+
+public static class DentalDomainCatalog
+{
+    public static readonly string[] Specialties =
+    [
+        "General Dentistry",
+        "Orthodontics",
+        "Endodontics",
+        "Periodontics",
+        "Oral Surgery",
+        "Pediatric Dentistry",
+        "Prosthodontics",
+        "Cosmetic Dentistry"
+    ];
+
+    public static readonly string[] Services =
+    [
+        "Dental Examination",
+        "Teeth Cleaning",
+        "Tooth Filling",
+        "Root Canal Treatment",
+        "Tooth Extraction",
+        "Dental Crowns",
+        "Dental Bridges",
+        "Orthodontic Treatment",
+        "Dental Implants",
+        "Teeth Whitening"
+    ];
 }
 
 public sealed record FdiToothDefinition(
