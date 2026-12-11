@@ -74,11 +74,15 @@
 
 ---
 
-## ملخص نتائج الاختبارات النهائية
-- **البناء (`.NET 10`):** `0 Errors, 0 Warnings`
-- **بناء الفرونت إند (`tsc -b && vite build`):** ناجح بدون أخطاء (`HardcodedPasswordInProdBundle=False`)
-- **اختبارات xUnit الآلية (`dotnet test DentalClinic.slnx`):** **34 / 34 Passed** (18 Unit + 16 SQL Server Integration)
-- **اختبارات المتصفح الفعلية (Google Chrome عبر Playwright):**
-  - E2E Regression شامل للأدوار الخمسة: **31 / 31 Passed**
-  - جولة Chrome المرئية التفاعلية: **15 / 15 Passed**
-  - جولة المقاسات الخمسة (`1920`, `1366`, `768`, `390`, `360`) + Modals + Edge Cases + تطابق DB: **11 / 11 Passed** (0 Overflows, 0 Page Errors, 0 Native Prompts)
+## ملخص نتائج الاختبارات النهائية (محدّث بتاريخ 2026-12-11 بعد إعادة التصميم الكاملة)
+- **البناء (`.NET 10`):** `Build succeeded — 0 Errors, 0 Warnings`
+- **بناء الفرونت إند (`tsc -b && vite build`):** ناجح بدون أخطاء (`HardcodedPasswordInProdBundle=False`، `PhysicalDirectionalCssHits=0`، `LegacyColorClassHits=0`)
+- **اختبارات xUnit الآلية (`dotnet test DentalClinic.slnx`):** **37 / 37 Passed** (18 Unit + 19 SQL Server Integration، شاملةً اختبارات التوطين والأمان والتزامن)
+- **اختبارات المتصفح الفعلية بعد إعادة التصميم الكاملة (Google Chrome عبر Playwright — إجمالي 74 / 74 Passed، 0 Failed):**
+  - جولة QA النهائية الشاملة لكل الأدوار واللغتين (`verify-final-qa-m6.mjs`): **20 / 20 Passed** (صفر عيوب جديدة)
+  - جولة المقاسات الخمسة (`1920×1080`, `1366×768`, `768×1024`, `390×844`, `360×800`) × EN/AR (`verify-cross-app-polish.mjs`): **10 / 10 Passed** (120+ فحص، `0px` overflow)
+  - جولة واجهات المدير (`verify-admin-redesign.mjs`): **14 / 14 Passed**
+  - جولة واجهات الطبيب والمخطط السني (`verify-doctor-redesign.mjs`): **17 / 17 Passed**
+  - جولة البوابة العامة و403/404 ورحلة المريض (`verify-public-patient-redesign.mjs`): **13 / 13 Passed**
+- **التحقق المباشر من SQL Server (`sqlcmd`):** تأكيد الحفظ الفعلي عبر جميع الجداول السريرية والمالية وسجل التدقيق (`181` سجل) وتشفير كلمات المرور (`5/5 PBKDF2`).
+- **الحكم النهائي:** **جاهز للتسليم (`READY`) — 0 عيوب حرجة أو متبقية.**

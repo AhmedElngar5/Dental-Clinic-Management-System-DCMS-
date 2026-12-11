@@ -337,3 +337,11 @@
   - `verify-doctor-redesign.mjs`: **17 / 17 Passed**
   - `verify-public-patient-redesign.mjs`: **13 / 13 Passed**
   - **الإجمالي الكلي لفحوص المتصفح الحقيقي:** **54 / 54 Passed (100%)**.
+
+---
+
+## 16. الاعتماد النهائي لمرحلة QA الشاملة والـ Regression النهائي (Final Sign-Off — 2026-12-11)
+- **البناء النظيف:** `dotnet build DentalClinic.slnx` (**0 أخطاء، 0 تحذيرات**) + `npm run build` (**0 أخطاء**، `HardcodedPasswordInProdBundle=False`).
+- **الاختبارات الآلية (`dotnet test DentalClinic.slnx`):** **37 / 37 Passed**.
+- **جولة QA النهائية الحية عبر جميع الأدوار باللغتين (`verify-final-qa-m6.mjs`):** **20 / 20 Passed** (0 عيوب جديدة مكتشفة، 0 أخطاء Console/Page/API، تحقق مباشر من الحفظ في SQL Server عبر `sqlcmd` لجميع الجداول السريرية والمالية).
+- **إجمالي فحوص Chrome الحقيقية بعد إعادة التصميم الكاملة:** **74 / 74 Passed (100%)** — **الحالة النهائية: `READY`**.
