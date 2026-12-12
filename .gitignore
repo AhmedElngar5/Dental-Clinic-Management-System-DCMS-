@@ -36,5 +36,6 @@ pnpm-debug.log*
 # OS / Logs
 .DS_Store
 Thumbs.db
+~$*
 logs/
 *.log
