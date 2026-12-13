@@ -548,3 +548,98 @@ export const ATTACHMENT_CATEGORIES: Record<number, string> = {
   6: 'ID Document',
   7: 'Other'
 };
+
+// MediCare Smart Dental Assistant DTOs
+export interface ChatStructuredAction {
+  type:
+    | 'quick_search_dentists'
+    | 'quick_check_status'
+    | 'select_dentist'
+    | 'change_date'
+    | 'select_slot'
+    | 'confirm_booking'
+    | 'cancel_booking';
+  dentistId?: number;
+  date?: string;
+  slotToken?: string;
+  service?: string;
+  notes?: string;
+  specialty?: string;
+  idempotencyKey?: string;
+}
+
+export interface ChatTurnRequest {
+  conversationId: string | null;
+  message: string | null;
+  language?: string;
+  action?: ChatStructuredAction | null;
+}
+
+export interface AssistantDentistCard {
+  dentistId: number;
+  doctorCode: string;
+  fullName: string;
+  specialization: string;
+  consultationFee: number;
+  currencyCode: string;
+  workingDaysSummary: string[];
+}
+
+export interface AssistantSlotOption {
+  slotToken: string;
+  dentistId: number;
+  startAtUtc: string;
+  endAtUtc: string;
+  durationMinutes: number;
+  clinicDate: string;
+  displayTime: string;
+}
+
+export interface AssistantBookingSummary {
+  draftId: string;
+  idempotencyKey: string;
+  dentistId: number;
+  dentistName: string;
+  dentalSpecialty: string;
+  slotToken: string;
+  startAtUtc: string;
+  endAtUtc: string;
+  durationMinutes: number;
+  clinicDate: string;
+  displayTime: string;
+  service: string;
+  notes: string | null;
+  expiresAtUtc: string;
+}
+
+export interface AssistantAppointmentItem {
+  appointmentId: number;
+  dentistId: number;
+  dentistName: string;
+  dentalSpecialty: string;
+  startAtUtc: string;
+  endAtUtc: string;
+  durationMinutes: number;
+  clinicDate: string;
+  displayTime: string;
+  status: number;
+  service: string;
+  cancellationReason: string | null;
+}
+
+export interface ChatTurnResponse {
+  conversationId: string;
+  language: string;
+  reply: string;
+  stage: string;
+  engineMode: string;
+  geminiDegraded: boolean;
+  requiresLogin: boolean;
+  fallbackNavigationUrl: string | null;
+  dentists: AssistantDentistCard[] | null;
+  slots: AssistantSlotOption[] | null;
+  pendingBooking: AssistantBookingSummary | null;
+  bookedAppointment: AssistantAppointmentItem | null;
+  appointments: AssistantAppointmentItem[] | null;
+  quickSuggestions: string[] | null;
+}

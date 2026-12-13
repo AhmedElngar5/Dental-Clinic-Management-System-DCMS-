@@ -19,6 +19,7 @@ import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, type TranslationKey } from '../i18n';
 import type { RoleName } from '../types/api';
+import { SmartDentalAssistant } from './SmartDentalAssistant';
 import {
   Alert,
   Badge,
@@ -336,6 +337,7 @@ export function Layout() {
           </FormField>
         </form>
       </Modal>
+      <SmartDentalAssistant />
     </div>
   );
 }

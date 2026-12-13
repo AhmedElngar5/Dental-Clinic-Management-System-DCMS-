@@ -8,6 +8,7 @@ using DentalClinic.Application.Features.MedicalRecords;
 using DentalClinic.Application.Features.Patients;
 using DentalClinic.Application.Features.Prescriptions;
 using DentalClinic.Application.Features.Reports;
+using DentalClinic.Application.Features.SmartAssistant;
 using DentalClinic.Application.Features.TreatmentPlans;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +35,12 @@ public static class DependencyInjection
         services.AddScoped<IPrescriptionService, PrescriptionService>();
         services.AddScoped<IBillingService, BillingService>();
         services.AddScoped<IReportsService, ReportsService>();
+
+        // MediCare Smart Dental Assistant application services
+        services.AddSingleton<IChatConversationStore, InMemoryChatConversationStore>();
+        services.AddScoped<IDentalKnowledgeBase, DentalKnowledgeBase>();
+        services.AddScoped<IChatFunctionRouter, ChatFunctionRouter>();
+        services.AddScoped<ISmartAssistantService, SmartAssistantService>();
 
         return services;
     }

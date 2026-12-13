@@ -1,3 +1,4 @@
+using DentalClinic.Application.Features.SmartAssistant;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Infrastructure.Identity;
 using DentalClinic.Infrastructure.Persistence;
@@ -39,6 +40,13 @@ public static class DependencyInjection
 
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
         services.Configure<FileStorageOptions>(configuration.GetSection(FileStorageOptions.SectionName));
+        services.Configure<GeminiOptions>(configuration.GetSection(GeminiOptions.SectionName));
+
+        services.AddMemoryCache();
+        services.AddHttpClient<IGeminiChatClient, GeminiChatClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(65);
+        });
 
         services.AddSingleton<IDateTimeProvider, SystemDateTimeProvider>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();

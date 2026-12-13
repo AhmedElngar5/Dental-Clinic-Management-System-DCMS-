@@ -13,6 +13,7 @@ import {
   User,
   UserPlus
 } from 'lucide-react';
+import { SmartDentalAssistant } from '../components/SmartDentalAssistant';
 import {
   Alert,
   Badge,
@@ -441,6 +442,7 @@ export function RegisterPage() {
           {t('app.name')} · {t('app.subtitle')}
         </div>
       </main>
+      <SmartDentalAssistant />
     </div>
   );
 }

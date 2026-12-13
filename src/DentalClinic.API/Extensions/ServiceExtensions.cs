@@ -24,6 +24,7 @@ public static class ServiceExtensions
 {
     public const string CorsPolicyName = "ClinicFrontendCors";
     public const string AuthRateLimitPolicy = "auth-limit";
+    public const string ChatRateLimitPolicy = "chat-limit";
 
     public static IServiceCollection AddApiServices(this IServiceCollection services, IConfiguration configuration)
     {
@@ -125,6 +126,36 @@ public static class ServiceExtensions
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0
                     }));
+
+            options.AddPolicy(ChatRateLimitPolicy, httpContext =>
+            {
+                var authHeader = httpContext.Request.Headers.Authorization.FirstOrDefault();
+                var sessionKey = httpContext.Request.Headers["X-Chat-Session-Key"].FirstOrDefault();
+                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "local";
+                string key;
+                if (!string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(authHeader)))[..16];
+                    key = $"chat:jwt:{hash}";
+                }
+                else if (!string.IsNullOrWhiteSpace(sessionKey))
+                {
+                    key = $"chat:guest:{ip}:{sessionKey[..Math.Min(sessionKey.Length, 32)]}";
+                }
+                else
+                {
+                    key = $"chat:ip:{ip}";
+                }
+
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: key,
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 60,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    });
+            });
         });
 
         services.AddLocalization(options => options.ResourcesPath = "Resources");
