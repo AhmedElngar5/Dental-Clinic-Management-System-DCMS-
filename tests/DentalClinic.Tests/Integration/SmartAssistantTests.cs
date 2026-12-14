@@ -66,7 +66,8 @@ public class SmartAssistantTests : IClassFixture<ClinicApiFactory>
         var health = JsonSerializer.Deserialize<ChatHealthDto>(raw, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         Assert.NotNull(health);
         Assert.True(health!.FallbackAvailable);
-        Assert.False(string.IsNullOrWhiteSpace(health.Model));
+        Assert.Equal("gemini-3.5-flash-lite", health.Model);
+        Assert.Equal("Interactions", health.ApiMode);
     }
 
     [Fact]
@@ -499,6 +500,17 @@ public class SmartAssistantTests : IClassFixture<ClinicApiFactory>
             Assert.Equal(0, await db.Appointments.CountAsync(a => a.PatientId == auth.User.PatientId!.Value));
         }
 
+        // Scenario 2c: Gemini invokes GetMyAppointmentStatus -> server formats private reply directly (zero PII round-tripped back to Gemini!)
+        stubGemini.Enqueue(new GeminiTurnResult(true, "inter_8", null,
+            [new GeminiFunctionCall("c5", AssistantToolNames.GetMyAppointmentStatus, JsonDocument.Parse("{\"includeHistory\":true}").RootElement.Clone())]));
+
+        var resp2c = await patientClient.PostAsJsonAsync("/api/chat/message", new ChatTurnRequest(turn1.ConversationId, "What is my booking status?", "en"));
+        resp2c.EnsureSuccessStatusCode();
+        var turn2c = await resp2c.Content.ReadFromJsonAsync<ChatTurnResponse>();
+        Assert.NotNull(turn2c);
+        Assert.Equal("gemini", turn2c!.EngineMode);
+        Assert.NotNull(turn2c.Appointments);
+
         // Scenario 3: Gemini fails (429 / outage) -> graceful fallback STILL returns real SQL Server dentists!
         stubGemini.Enqueue(new GeminiTurnResult(false, null, null, [], IsRateLimited: true, ErrorCode: "HTTP_429"));
         var resp3 = await patientClient.PostAsJsonAsync("/api/chat/message", new ChatTurnRequest(null, "Find orthodontics dentists", "en"));
@@ -515,7 +527,7 @@ public class SmartAssistantTests : IClassFixture<ClinicApiFactory>
     {
         private readonly Queue<GeminiTurnResult> _queue = new();
         public bool IsConfigured => true;
-        public string ActiveModel => "gemini-2.5-flash";
+        public string ActiveModel => "gemini-3.5-flash-lite";
         public string ActiveApiMode => "Interactions";
 
         public void Enqueue(GeminiTurnResult result) => _queue.Enqueue(result);

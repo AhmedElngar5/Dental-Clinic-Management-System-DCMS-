@@ -17,7 +17,7 @@ The `Gemini` section in `src/DentalClinic.API/appsettings.json` contains **place
 ```json
 "Gemini": {
   "ApiKey": "",
-  "Model": "gemini-2.5-flash",
+  "Model": "gemini-3.5-flash-lite",
   "ApiMode": "Interactions",
   "BaseUrl": "https://generativelanguage.googleapis.com",
   "TimeoutSeconds": 25,
@@ -34,7 +34,7 @@ The `Gemini` section in `src/DentalClinic.API/appsettings.json` contains **place
 | Key | Default | Description |
 |---|---|---|
 | `Gemini:ApiKey` | `""` | Google Gemini API key. Loaded from User Secrets or environment variable `Gemini__ApiKey`. |
-| `Gemini:Model` | `"gemini-2.5-flash"` | Configurable supported Gemini model name with function-calling support (never hardcoded). |
+| `Gemini:Model` | `"gemini-3.5-flash-lite"` | Configurable supported Gemini model name with Interactions API & function-calling support (upgraded from deprecated `gemini-2.5-flash`, which reached shutdown on December 1, 2026). |
 | `Gemini:ApiMode` | `"Interactions"` | `"Interactions"` (`POST /v1beta/interactions`, recommended) or `"GenerateContent"` (`POST /v1beta/models/{model}:generateContent`). |
 | `Gemini:TimeoutSeconds` | `25` | Per-request timeout (clamped safely to `5–60` seconds). |
 | `Gemini:MaxOutputTokens` | `512` | Output token cap (clamped to `128–2048`). |
@@ -58,7 +58,7 @@ dotnet user-secrets set "Gemini:ApiKey" "<YOUR_GEMINI_API_KEY>" --project src/De
 Optional: change the model without touching source code:
 
 ```powershell
-dotnet user-secrets set "Gemini:Model" "gemini-2.5-flash" --project src/DentalClinic.API
+dotnet user-secrets set "Gemini:Model" "gemini-3.5-flash-lite" --project src/DentalClinic.API
 ```
 
 Verify User Secrets (kept outside the Git repository under `%APPDATA%\Microsoft\UserSecrets`):
@@ -73,14 +73,14 @@ Set the environment variable (PowerShell example):
 
 ```powershell
 $env:Gemini__ApiKey = "<YOUR_GEMINI_API_KEY>"
-$env:Gemini__Model = "gemini-2.5-flash"
+$env:Gemini__Model = "gemini-3.5-flash-lite"
 ```
 
 Linux / Docker / CI:
 
 ```bash
 export Gemini__ApiKey="<YOUR_GEMINI_API_KEY>"
-export Gemini__Model="gemini-2.5-flash"
+export Gemini__Model="gemini-3.5-flash-lite"
 ```
 
 ---
@@ -103,7 +103,7 @@ Expected response:
 ```json
 {
   "geminiConfigured": true,
-  "model": "gemini-2.5-flash",
+  "model": "gemini-3.5-flash-lite",
   "apiMode": "Interactions",
   "fallbackAvailable": true
 }

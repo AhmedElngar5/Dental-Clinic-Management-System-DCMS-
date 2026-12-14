@@ -1,6 +1,6 @@
 # MediCare Smart Dental Assistant — Verification & Test Report
 
-**Test Date:** 2026-12-13  
+**Test Date:** 2026-12-14 (Model upgraded from deprecated `gemini-2.5-flash` to `gemini-3.5-flash-lite`)  
 **Environment:** Windows (.NET 10.0, SQL Server LocalDB `(localdb)\MSSQLLocalDB`, React 19 / Vite 6, Real Google Chrome via Playwright Core)
 
 ---
@@ -9,9 +9,9 @@
 
 | Verification Suite | Executed | Passed | Failed | Skipped | Status |
 |---|---:|---:|---:|---:|---|
-| **Backend xUnit Unit Tests (`GeminiChatClientTests` + existing Domain/FDI)** | 19 | 19 | 0 | 0 | **PASS** |
+| **Backend xUnit Unit Tests (`GeminiChatClientTests` + existing Domain/FDI)** | 20 | 20 | 0 | 0 | **PASS** |
 | **Backend xUnit Real SQL Server Integration Tests (`SmartAssistantTests` + existing)** | 36 | 36 | 0 | 0 | **PASS** |
-| **Total Automated Backend xUnit Suite (`dotnet test DentalClinic.slnx`)** | **55** | **55** | **0** | **0** | **PASS** |
+| **Total Automated Backend xUnit Suite (`dotnet test DentalClinic.slnx`)** | **56** | **56** | **0** | **0** | **PASS** |
 | **Frontend Production Build (`tsc -b && vite build`) + Static RTL/Security Audit** | 4 | 4 | 0 | 0 | **PASS** |
 | **Real Chrome E2E — Smart Dental Assistant (`verify-smart-assistant.mjs`)** | **20** | **20** | **0** | **0** | **PASS** |
 | **Real Chrome E2E — Existing Dental Portal Regression (`verify-dental-patient-booking.mjs`)** | **29** | **29** | **0** | **0** | **PASS** |
@@ -24,15 +24,16 @@
 
 ---
 
-## 2. Backend Automated Test Details (55/55 Passed)
+## 2. Backend Automated Test Details (56/56 Passed)
 
-### A. Gemini HTTP Client Unit Tests (`tests/DentalClinic.Tests/Unit/GeminiChatClientTests.cs`) — 6/6 Passed
-1. `InteractionsApi_SendsHeaderKey_StrictFourTools_NoSearchGrounding_AndChainsFunctionCall` — verified `POST /v1beta/interactions`, `x-goog-api-key` header (not in URL), 4 tools only, no `google_search`, `function_call` → `function_result` with `previous_interaction_id`.
-2. `GenerateContentMode_ParsesFunctionCall_AndFinalText` — verified `POST /v1beta/models/gemini-2.5-flash:generateContent`.
-3. `RateLimit429_RetriesOnce_ThenFailsGracefullyWithoutKeyLeak` — verified single safe retry and zero secret exposure.
-4. `Transient503_RecoversOnSecondAttempt` — verified automatic recovery from transient `503`.
-5. `MalformedJson_AndUnconfiguredKey_FailSafely` — verified graceful error handling and zero network calls for placeholder/empty API keys.
-6. `Timeout_ReturnsCleanTimeoutResult` — verified bounded timeout cancellation (`IsTimeout: true`).
+### A. Gemini HTTP Client Unit Tests (`tests/DentalClinic.Tests/Unit/GeminiChatClientTests.cs`) — 7/7 Passed
+1. `InteractionsApi_SendsHeaderKey_StrictFourTools_NoSearchGrounding_AndChainsFunctionCall` — verified `POST /v1beta/interactions` with `model: "gemini-3.5-flash-lite"`, `x-goog-api-key` header (not in URL), all 4 MediCare tools declared, no `google_search`, no `"background"` flag, and `function_call` → `function_result` chaining via `previous_interaction_id`.
+2. `GenerateContentMode_ParsesFunctionCall_AndFinalText` — verified `POST /v1beta/models/gemini-3.5-flash-lite:generateContent`.
+3. `InteractionsApi_MultiTurnFourFunctionWorkflow_ParsesModelOutputAndToolCallWrappers_WithoutBackgroundFlag` — verified multi-turn `tool_call` / `function_call` → `function_result` → `model_output.content` parsing on `gemini-3.5-flash-lite` with zero `background` flag.
+4. `RateLimit429_RetriesOnce_ThenFailsGracefullyWithoutKeyLeak` — verified single safe retry and zero secret exposure.
+5. `Transient503_RecoversOnSecondAttempt` — verified automatic recovery from transient `503`.
+6. `MalformedJson_AndUnconfiguredKey_FailSafely` — verified graceful error handling and zero network calls for placeholder/empty API keys.
+7. `Timeout_ReturnsCleanTimeoutResult` — verified bounded timeout cancellation (`IsTimeout: true`).
 
 ### B. Smart Assistant SQL Server Integration Tests (`tests/DentalClinic.Tests/Integration/SmartAssistantTests.cs`) — 9/9 Passed
 1. `HealthEndpoint_ReportsStatus_WithoutExposingAnyApiKey`
@@ -43,7 +44,7 @@
 6. `AuthAndIdor_GuestBlockedFromBooking_StaffBlockedFromSelfBooking_AndCrossUserConversationForbidden` — verified Guest `requiresLogin`, Admin `patient_role_required`, and cross-patient conversation `POST`/`DELETE` returning **`HTTP 403 Forbidden`**.
 7. `AppointmentStatus_IsolatedPerPatient_AndReflectsDoctorConfirmation` — verified patient books via chat → doctor confirms via `/api/appointments/{id}/status` → patient asks `"حجزي اتأكد ولا لسه؟"` and sees `Confirmed` status, while another patient sees zero of Patient A's appointments.
 8. `SecurityAndSafety_BlocksPromptInjection_AndRefusesMedicalDiagnosisAndPrescriptions` — tested EN & AR prompt injection (`patient_id=1`, `make me admin`, `اعطني صلاحية ادمن`) and medical safety (`عندي خراج اخد مضاد حيوي إيه؟`, `prescribe amoxicillin dosage`).
-9. `GeminiToolLoop_EnforcesConfirmationGate_AndGracefullyFallsBackWhenGeminiDegraded` — proved Gemini cannot execute unauthorized tools (`DropDatabase`), cannot bypass the explicit confirmation gate even when directly invoking `CreateAppointment` (0 DB rows before user confirmation), and falls back seamlessly (`GeminiDegraded: true`, `EngineMode: "fallback"`) on `429`.
+9. `GeminiToolLoop_EnforcesConfirmationGate_AndGracefullyFallsBackWhenGeminiDegraded` — verified all 4 MediCare functions (`SearchDentists`, `GetAvailableSlots`, `CreateAppointment`, `GetMyAppointmentStatus`) inside the Gemini tool loop, proved Gemini cannot execute unauthorized tools (`DropDatabase`), cannot bypass the explicit confirmation gate even when directly invoking `CreateAppointment` (0 DB rows before user confirmation), and falls back seamlessly (`GeminiDegraded: true`, `EngineMode: "fallback"`) on `429`.
 
 ### C. Existing MediCare Regression Suite — 40/40 Passed
 - All pre-existing Domain, FDI Tooth Catalog, Localization, Patient Portal & Booking, End-to-End Clinic, and Comprehensive QA Audit tests continued passing with zero regressions.

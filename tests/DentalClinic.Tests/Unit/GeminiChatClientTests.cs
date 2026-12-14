@@ -42,7 +42,7 @@ public class GeminiChatClientTests
         HttpMessageHandler handler,
         string? apiKey = FakeSecretKey,
         string apiMode = "Interactions",
-        string model = "gemini-2.5-flash",
+        string model = "gemini-3.5-flash-lite",
         int timeoutSeconds = 10)
     {
         var http = new HttpClient(handler);
@@ -102,7 +102,7 @@ public class GeminiChatClientTests
                 """, Encoding.UTF8, "application/json")
             }));
 
-        var client = CreateClient(handler, apiMode: "Interactions", model: "gemini-2.5-flash");
+        var client = CreateClient(handler, apiMode: "Interactions", model: "gemini-3.5-flash-lite");
         Assert.True(client.IsConfigured);
 
         // Turn 1: user message -> function_call
@@ -142,13 +142,21 @@ public class GeminiChatClientTests
         Assert.Equal(FakeSecretKey, req1.Headers.GetValues("x-goog-api-key").Single());
 
         using var doc1 = JsonDocument.Parse(body1!);
-        Assert.Equal("gemini-2.5-flash", doc1.RootElement.GetProperty("model").GetString());
+        Assert.Equal("gemini-3.5-flash-lite", doc1.RootElement.GetProperty("model").GetString());
+        Assert.False(doc1.RootElement.TryGetProperty("background", out _));
         var tools = doc1.RootElement.GetProperty("tools").EnumerateArray().ToList();
         Assert.Equal(4, tools.Count);
+        var toolNames = tools.Select(t => t.GetProperty("name").GetString()).ToHashSet();
+        Assert.Contains(AssistantToolNames.SearchDentists, toolNames);
+        Assert.Contains(AssistantToolNames.GetAvailableSlots, toolNames);
+        Assert.Contains(AssistantToolNames.CreateAppointment, toolNames);
+        Assert.Contains(AssistantToolNames.GetMyAppointmentStatus, toolNames);
         Assert.DoesNotContain("google_search", body1!, StringComparison.OrdinalIgnoreCase);
 
         var (_, body2) = handler.CapturedRequests[1];
         using var doc2 = JsonDocument.Parse(body2!);
+        Assert.Equal("gemini-3.5-flash-lite", doc2.RootElement.GetProperty("model").GetString());
+        Assert.False(doc2.RootElement.TryGetProperty("background", out _));
         Assert.Equal("inter_step_1", doc2.RootElement.GetProperty("previous_interaction_id").GetString());
         var inputArr = doc2.RootElement.GetProperty("input").EnumerateArray().ToList();
         Assert.Single(inputArr);
@@ -182,7 +190,7 @@ public class GeminiChatClientTests
                 """, Encoding.UTF8, "application/json")
             }));
 
-        var client = CreateClient(handler, apiMode: "GenerateContent", model: "gemini-2.5-flash");
+        var client = CreateClient(handler, apiMode: "GenerateContent", model: "gemini-3.5-flash-lite");
         var res = await client.SendTurnAsync(new GeminiTurnInput(
             "System", "Check slots", null, [], SampleAllowlistTools()));
 
@@ -190,7 +198,99 @@ public class GeminiChatClientTests
         Assert.Single(res.FunctionCalls);
         Assert.Equal("GetAvailableSlots", res.FunctionCalls[0].Name);
         Assert.Equal(2, res.FunctionCalls[0].Arguments.GetProperty("dentistId").GetInt32());
-        Assert.Contains("/v1beta/models/gemini-2.5-flash:generateContent", handler.CapturedRequests[0].Request.RequestUri!.ToString());
+        Assert.Contains("/v1beta/models/gemini-3.5-flash-lite:generateContent", handler.CapturedRequests[0].Request.RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task InteractionsApi_MultiTurnFourFunctionWorkflow_ParsesModelOutputAndToolCallWrappers_WithoutBackgroundFlag()
+    {
+        var handler = new SequenceHttpHandler(
+            (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                {
+                  "id": "inter_mt_1",
+                  "status": "requires_action",
+                  "outputs": [
+                    {
+                      "type": "tool_call",
+                      "id": "call_1",
+                      "function_call": {
+                        "name": "SearchDentists",
+                        "args": { "specialty": "Orthodontics" }
+                      }
+                    }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+            }),
+            (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                {
+                  "id": "inter_mt_2",
+                  "status": "requires_action",
+                  "outputs": [
+                    {
+                      "type": "function_call",
+                      "id": "call_2",
+                      "name": "GetAvailableSlots",
+                      "arguments": { "dentistId": 3, "date": "2026-12-22" }
+                    }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+            }),
+            (_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                {
+                  "id": "inter_mt_3",
+                  "status": "completed",
+                  "outputs": [
+                    {
+                      "type": "model_output",
+                      "role": "model",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Dr. Nadia Samir has 10:00 AM available on 2026-12-22."
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+            }));
+
+        var client = CreateClient(handler, apiMode: "Interactions", model: "gemini-3.5-flash-lite");
+
+        var t1 = await client.SendTurnAsync(new GeminiTurnInput("Sys", "Find orthodontist", null, [], SampleAllowlistTools()));
+        Assert.True(t1.Succeeded);
+        Assert.Single(t1.FunctionCalls);
+        Assert.Equal(AssistantToolNames.SearchDentists, t1.FunctionCalls[0].Name);
+
+        var t2 = await client.SendTurnAsync(new GeminiTurnInput("Sys", null, t1.InteractionId, [], SampleAllowlistTools(),
+            [new GeminiFunctionResultInput("call_1", AssistantToolNames.SearchDentists, "{\"dentists\":[{\"dentistId\":3}]}")],
+            t1.FunctionCalls));
+        Assert.True(t2.Succeeded);
+        Assert.Single(t2.FunctionCalls);
+        Assert.Equal(AssistantToolNames.GetAvailableSlots, t2.FunctionCalls[0].Name);
+
+        var t3 = await client.SendTurnAsync(new GeminiTurnInput("Sys", null, t2.InteractionId, [], SampleAllowlistTools(),
+            [new GeminiFunctionResultInput("call_2", AssistantToolNames.GetAvailableSlots, "{\"slots\":[{\"displayTime\":\"10:00 AM\"}]}")],
+            t2.FunctionCalls));
+        Assert.True(t3.Succeeded);
+        Assert.Empty(t3.FunctionCalls);
+        Assert.Contains("10:00 AM", t3.Text);
+
+        Assert.Equal(3, handler.CapturedRequests.Count);
+        foreach (var (_, body) in handler.CapturedRequests)
+        {
+            using var doc = JsonDocument.Parse(body!);
+            Assert.Equal("gemini-3.5-flash-lite", doc.RootElement.GetProperty("model").GetString());
+            Assert.False(doc.RootElement.TryGetProperty("background", out _));
+        }
     }
 
     [Fact]

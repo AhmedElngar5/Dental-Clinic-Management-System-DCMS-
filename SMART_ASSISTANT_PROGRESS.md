@@ -2,7 +2,7 @@
 
 **Status:** COMPLETED & VERIFIED (All 15 Milestones Done)  
 **Branch:** `main`  
-**Last Updated:** 2026-12-13  
+**Last Updated:** 2026-12-14  
 
 ---
 
@@ -21,7 +21,7 @@
 
 - [x] **Milestone 1 — Project Inspection & Safe Configuration:** Inspected entire solution, initialized ASP.NET Core User Secrets (`UserSecretsId`), added placeholder `Gemini` config block to `appsettings.json` / `appsettings.Development.json`.
 - [x] **Milestone 2 — Hybrid Chatbot Architecture:** Designed strict AI-as-Interpreter / ASP.NET Core-as-Authority separation.
-- [x] **Milestone 3 — Gemini API Integration:** Implemented native C# `HttpClient` client (`GeminiChatClient.cs`) supporting official Gemini **Interactions API** (`POST /v1beta/interactions`) and optional **GenerateContent API**, `x-goog-api-key` header only, zero Google Search grounding, bounded timeouts, safe single transient retry (`429`/`503`), zero secret logging.
+- [x] **Milestone 3 — Gemini API Integration:** Implemented native C# `HttpClient` client (`GeminiChatClient.cs`) configured with active model **`gemini-3.5-flash-lite`** (upgraded from `gemini-2.5-flash` shut down Dec 1, 2026) over Google Gemini's synchronous **Interactions API** (`POST /v1beta/interactions`, zero `background` flag used) and optional **GenerateContent API**, `x-goog-api-key` header only, zero Google Search grounding, bounded timeouts, safe single transient retry (`429`/`503`), and zero secret logging.
 - [x] **Milestone 4 — Function Calling & 4-Tool Allowlist:** Implemented `ChatFunctionRouter.cs` enforcing exclusively `SearchDentists`, `GetAvailableSlots`, `CreateAppointment`, and `GetMyAppointmentStatus`.
 - [x] **Milestone 5 — Server-Side Multi-Turn Conversation State:** Implemented `InMemoryChatConversationStore.cs` with owner isolation (`403 Forbidden` on cross-user access), expiring `SlotToken`s & `PendingBookingDraft`s, and 15-min idempotency cache.
 - [x] **Milestone 6 — Bilingual Arabic & English Support:** Full English (LTR) and Egyptian/Modern Arabic (RTL) intent handling, specialty synonym mapping, localized UI strings, and natural conversational responses.

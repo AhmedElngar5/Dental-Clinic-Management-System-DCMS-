@@ -41,7 +41,7 @@ public sealed class GeminiChatClient : IGeminiChatClient
         !_options.ApiKey.StartsWith("YOUR_", StringComparison.OrdinalIgnoreCase) &&
         !_options.ApiKey.StartsWith("<", StringComparison.OrdinalIgnoreCase);
 
-    public string ActiveModel => string.IsNullOrWhiteSpace(_options.Model) ? "gemini-2.5-flash" : _options.Model.Trim();
+    public string ActiveModel => string.IsNullOrWhiteSpace(_options.Model) ? "gemini-3.5-flash-lite" : _options.Model.Trim();
 
     public string ActiveApiMode => string.Equals(_options.ApiMode, "GenerateContent", StringComparison.OrdinalIgnoreCase)
         ? "GenerateContent"
@@ -311,37 +311,7 @@ public sealed class GeminiChatClient : IGeminiChatClient
             int idx = 0;
             foreach (var item in itemsArray.EnumerateArray())
             {
-                idx++;
-                var type = item.TryGetProperty("type", out var tEl) ? tEl.GetString() : null;
-                if (string.Equals(type, "text", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (item.TryGetProperty("text", out var txtEl) && txtEl.ValueKind == JsonValueKind.String)
-                    {
-                        var textVal = txtEl.GetString();
-                        if (!string.IsNullOrWhiteSpace(textVal))
-                            textParts.Add(textVal);
-                    }
-                }
-                else if (string.Equals(type, "function_call", StringComparison.OrdinalIgnoreCase))
-                {
-                    var callId = item.TryGetProperty("id", out var cId) && cId.ValueKind == JsonValueKind.String
-                        ? cId.GetString()!
-                        : $"call_{idx}";
-                    var name = item.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
-                        ? nEl.GetString()!
-                        : string.Empty;
-
-                    JsonElement args = default;
-                    bool hasArgs = item.TryGetProperty("arguments", out args) || item.TryGetProperty("args", out args);
-                    var clonedArgs = hasArgs
-                        ? args.Clone()
-                        : JsonDocument.Parse("{}").RootElement.Clone();
-
-                    if (!string.IsNullOrWhiteSpace(name))
-                    {
-                        calls.Add(new GeminiFunctionCall(callId, name, clonedArgs));
-                    }
-                }
+                ExtractInteractionOutputItem(item, ref idx, textParts, calls);
             }
         }
 
@@ -357,6 +327,84 @@ public sealed class GeminiChatClient : IGeminiChatClient
             InteractionId: interactionId,
             Text: textParts.Count > 0 ? string.Join("\n", textParts) : null,
             FunctionCalls: calls);
+    }
+
+    private static void ExtractInteractionOutputItem(
+        JsonElement item,
+        ref int idx,
+        List<string> textParts,
+        List<GeminiFunctionCall> calls)
+    {
+        idx++;
+        var type = item.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String
+            ? tEl.GetString()
+            : null;
+
+        if (string.Equals(type, "text", StringComparison.OrdinalIgnoreCase))
+        {
+            if (item.TryGetProperty("text", out var txtEl) && txtEl.ValueKind == JsonValueKind.String)
+            {
+                var textVal = txtEl.GetString();
+                if (!string.IsNullOrWhiteSpace(textVal))
+                    textParts.Add(textVal);
+            }
+            return;
+        }
+
+        if (string.Equals(type, "function_call", StringComparison.OrdinalIgnoreCase))
+        {
+            var callId = item.TryGetProperty("id", out var cId) && cId.ValueKind == JsonValueKind.String
+                ? cId.GetString()!
+                : $"call_{idx}";
+            var name = item.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
+                ? nEl.GetString()!
+                : string.Empty;
+
+            JsonElement args = default;
+            bool hasArgs = item.TryGetProperty("arguments", out args) || item.TryGetProperty("args", out args);
+            var clonedArgs = hasArgs
+                ? args.Clone()
+                : JsonDocument.Parse("{}").RootElement.Clone();
+
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                calls.Add(new GeminiFunctionCall(callId, name, clonedArgs));
+            }
+            return;
+        }
+
+        // Support Interactions API tool_call wrapper: { "type": "tool_call", "function_call": { ... } }
+        if (string.Equals(type, "tool_call", StringComparison.OrdinalIgnoreCase) &&
+            item.TryGetProperty("function_call", out var nestedFc) &&
+            nestedFc.ValueKind == JsonValueKind.Object)
+        {
+            var callId = (nestedFc.TryGetProperty("id", out var ncId) && ncId.ValueKind == JsonValueKind.String ? ncId.GetString() : null)
+                         ?? (item.TryGetProperty("id", out var tcId) && tcId.ValueKind == JsonValueKind.String ? tcId.GetString() : null)
+                         ?? $"call_{idx}";
+            var name = nestedFc.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
+                ? nEl.GetString()!
+                : string.Empty;
+            JsonElement args = default;
+            bool hasArgs = nestedFc.TryGetProperty("arguments", out args) || nestedFc.TryGetProperty("args", out args);
+            var clonedArgs = hasArgs
+                ? args.Clone()
+                : JsonDocument.Parse("{}").RootElement.Clone();
+
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                calls.Add(new GeminiFunctionCall(callId, name, clonedArgs));
+            }
+            return;
+        }
+
+        // Support Interactions API model_output container: { "type": "model_output", "content": [ ... ] }
+        if (item.TryGetProperty("content", out var contentEl) && contentEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in contentEl.EnumerateArray())
+            {
+                ExtractInteractionOutputItem(child, ref idx, textParts, calls);
+            }
+        }
     }
 
     private static GeminiTurnResult ParseGenerateContentResponse(string rawJson)
