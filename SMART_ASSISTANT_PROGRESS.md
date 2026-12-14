@@ -1,8 +1,8 @@
 # MediCare Smart Dental Assistant — Implementation Progress
 
-**Status:** COMPLETED & VERIFIED (Base Smart Assistant + `gemini-3.5-flash-lite` Upgrade + Role-Aware Patient/Doctor/Guest Upgrade)  
-**Branch:** `main`  
-**Last Updated:** 2026-12-14  
+- **Status:** COMPLETED & VERIFIED (Base Smart Assistant + `gemini-3.5-flash-lite` Upgrade + Role-Aware Patient/Doctor/Guest Upgrade)
+- **Branch:** `main`
+- **Last Updated:** 2026-12-14
 
 ---
 

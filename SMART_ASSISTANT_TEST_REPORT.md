@@ -1,7 +1,7 @@
 # MediCare Smart Dental Assistant — Verification & Test Report
 
-**Test Date:** 2026-12-14 (Role-Aware Assistant Upgrade + Live `gemini-3.5-flash-lite` Interactions API Verification)  
-**Environment:** Windows (.NET 10.0, SQL Server LocalDB `(localdb)\MSSQLLocalDB`, React 19 / Vite 6, Real Google Chrome via Playwright Core, Live Google Gemini `gemini-3.5-flash-lite` Interactions API via User Secrets)
+- **Test Date:** 2026-12-14 (Role-Aware Assistant Upgrade + Live `gemini-3.5-flash-lite` Interactions API Verification)
+- **Environment:** Windows (.NET 10.0, SQL Server LocalDB `(localdb)\MSSQLLocalDB`, React 19 / Vite 6, Real Google Chrome via Playwright Core, Live Google Gemini `gemini-3.5-flash-lite` Interactions API via User Secrets)
 
 ---
 
@@ -18,7 +18,7 @@
 | **Real Chrome E2E — Existing Dental Portal Regression (`verify-dental-patient-booking.mjs`)** | **29** | **29** | **0** | **0** | **PASS** |
 | **Total Real Browser E2E Checks** | **65** | **65** | **0** | **0** | **PASS** |
 
-> **Live Gemini API Verification Confirmed:**  
+> **Live Gemini API Verification Confirmed:**
 > Live `GET http://localhost:5265/api/chat/health` returned `{"geminiConfigured":true,"model":"gemini-3.5-flash-lite","apiMode":"Interactions","fallbackAvailable":true}`. All real Chrome E2E tests ran directly against Google's live `POST https://generativelanguage.googleapis.com/v1beta/interactions` endpoint (`HTTP 200 OK`) with observed runtime modes: `Guest:gemini`, `Doctor:gemini`, `Doctor:deterministic`, `Patient:gemini`.
 
 ---

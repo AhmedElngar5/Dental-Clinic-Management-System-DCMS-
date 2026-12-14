@@ -20,9 +20,21 @@ coverage/
 .env
 .env.*
 !.env.example
+secrets.json
 appsettings.Local.json
 appsettings.*.Local.json
 SecureStorage/
+*.pfx
+*.pem
+*.key
+
+# Local database files
+*.mdf
+*.ldf
+*.ndf
+*.db
+*.sqlite
+*.sqlite3
 
 # Node / Frontend
 frontend/node_modules/
