@@ -9,9 +9,9 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace DentalClinic.API.Controllers;
 
 /// <summary>
-/// MediCare Smart Dental Assistant HTTP API.
-/// Publicly accessible for dentist discovery and clinic FAQ, while booking and
-/// appointment status checks strictly enforce authenticated Patient ClaimsPrincipal identity.
+/// MediCare Role-Aware Smart Dental Assistant HTTP API.
+/// Server resolves the active mode (Guest, Patient, Doctor, or Disabled) strictly from
+/// the verified JWT ClaimsPrincipal — never from frontend parameters or request bodies.
 /// </summary>
 [ApiController]
 [Route("api/chat")]
@@ -31,6 +31,12 @@ public sealed class ChatController : ControllerBase
     public ActionResult<ChatHealthDto> Health()
     {
         return Ok(_assistant.GetHealth());
+    }
+
+    [HttpGet("session-info")]
+    public ActionResult<ChatSessionInfoDto> SessionInfo([FromQuery] string? lang = null)
+    {
+        return Ok(_assistant.GetSessionInfo(lang));
     }
 
     [HttpPost("message")]

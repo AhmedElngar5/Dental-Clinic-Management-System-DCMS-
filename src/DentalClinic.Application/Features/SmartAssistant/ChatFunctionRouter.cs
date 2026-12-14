@@ -114,9 +114,34 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
         _logger = logger;
     }
 
-    public IReadOnlyList<GeminiFunctionDeclaration> GetApprovedToolDeclarations() =>
-    [
-        new GeminiFunctionDeclaration(
+    public IReadOnlyList<GeminiFunctionDeclaration> GetApprovedToolDeclarations(AssistantRoleMode roleMode)
+    {
+        return roleMode switch
+        {
+            AssistantRoleMode.Guest =>
+            [
+                BuildSearchDentistsDeclaration(),
+                BuildGetAvailableSlotsDeclaration()
+            ],
+            AssistantRoleMode.Patient =>
+            [
+                BuildSearchDentistsDeclaration(),
+                BuildGetAvailableSlotsDeclaration(),
+                BuildCreateAppointmentDeclaration(),
+                BuildGetMyAppointmentStatusDeclaration()
+            ],
+            AssistantRoleMode.Doctor =>
+            [
+                BuildGetMyScheduleDeclaration(),
+                BuildGetMyAppointmentsDeclaration(),
+                BuildGetMyAppointmentDetailsDeclaration()
+            ],
+            _ => []
+        };
+    }
+
+    private static GeminiFunctionDeclaration BuildSearchDentistsDeclaration() =>
+        new(
             AssistantToolNames.SearchDentists,
             "Search active and approved dentists in MediCare Dental Clinic by dentist name or dental specialty (e.g., Orthodontics, Endodontics, Oral Surgery, General Dentistry, Prosthodontics, Periodontics, Pediatric Dentistry, Cosmetic Dentistry).",
             new
@@ -127,9 +152,10 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                     searchTerm = new { type = "string", description = "Optional dentist name or keyword to search." },
                     specialty = new { type = "string", description = "Optional dental specialty filter in English or Arabic." }
                 }
-            }),
+            });
 
-        new GeminiFunctionDeclaration(
+    private static GeminiFunctionDeclaration BuildGetAvailableSlotsDeclaration() =>
+        new(
             AssistantToolNames.GetAvailableSlots,
             "Retrieve real available appointment time slots for a specific active dentist on a specific future clinic date (YYYY-MM-DD). Never invent slots.",
             new
@@ -142,9 +168,10 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                     durationMinutes = new { type = "integer", description = "Optional duration in minutes (default 30)." }
                 },
                 required = new[] { "dentistId", "date" }
-            }),
+            });
 
-        new GeminiFunctionDeclaration(
+    private static GeminiFunctionDeclaration BuildCreateAppointmentDeclaration() =>
+        new(
             AssistantToolNames.CreateAppointment,
             "Stage a booking summary for confirmation OR create the appointment ONLY after the patient has explicitly confirmed the booking summary. Patient identity is ALWAYS resolved securely from server authentication.",
             new
@@ -159,9 +186,10 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                     service = new { type = "string", description = "Dental service / reason for visit (e.g., Dental Examination, Root Canal Treatment, Teeth Cleaning)." },
                     notes = new { type = "string", description = "Optional short non-sensitive scheduling note (max 300 chars)." }
                 }
-            }),
+            });
 
-        new GeminiFunctionDeclaration(
+    private static GeminiFunctionDeclaration BuildGetMyAppointmentStatusDeclaration() =>
+        new(
             AssistantToolNames.GetMyAppointmentStatus,
             "Retrieve the authenticated patient's own dental appointments and current status (Scheduled, Confirmed, Checked In, Completed, Cancelled, Rejected). Never pass a patientId.",
             new
@@ -171,25 +199,93 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                 {
                     includeHistory = new { type = "boolean", description = "Set true to include past/completed/cancelled appointments." }
                 }
-            })
-    ];
+            });
+
+    private static GeminiFunctionDeclaration BuildGetMyScheduleDeclaration() =>
+        new(
+            AssistantToolNames.GetMySchedule,
+            "Read-only: Retrieve the currently authenticated dentist's own appointment schedule and daily workload summary for a clinic date (defaults to today). Never pass a dentistId.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    date = new { type = "string", description = "Optional clinic date in YYYY-MM-DD format (defaults to today)." }
+                }
+            });
+
+    private static GeminiFunctionDeclaration BuildGetMyAppointmentsDeclaration() =>
+        new(
+            AssistantToolNames.GetMyAppointments,
+            "Read-only: Retrieve the currently authenticated dentist's own appointments filtered by today, tomorrow, upcoming, pending, confirmed, or completed. Never pass a dentistId.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    filter = new { type = "string", description = "One of: today, tomorrow, upcoming, pending, confirmed, completed, all." },
+                    date = new { type = "string", description = "Optional specific clinic date in YYYY-MM-DD format." }
+                }
+            });
+
+    private static GeminiFunctionDeclaration BuildGetMyAppointmentDetailsDeclaration() =>
+        new(
+            AssistantToolNames.GetMyAppointmentDetails,
+            "Read-only: Retrieve scheduling details for a single appointment owned by the currently authenticated dentist. Ownership is verified strictly server-side.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    appointmentId = new { type = "integer", description = "The numeric AppointmentId belonging to the authenticated dentist." }
+                },
+                required = new[] { "appointmentId" }
+            });
 
     public async Task<ToolExecutionOutcome> ExecuteAsync(
         string toolName,
         JsonElement arguments,
         ConversationSession session,
+        AssistantRoleMode roleMode,
         bool explicitUserConfirmation,
         string? clientIdempotencyKey,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(toolName) || !AssistantToolNames.Allowlist.Contains(toolName))
         {
-            _logger.LogWarning("Rejected unauthorized or unknown assistant tool call: {ToolName}", toolName);
+            _logger.LogWarning("Rejected unauthorized or unknown assistant tool call: {ToolName} (RoleMode: {RoleMode})", toolName, roleMode);
             return new ToolExecutionOutcome(
                 false,
                 toolName ?? "Unknown",
                 "tool_not_allowed",
                 JsonSerializer.Serialize(new { status = "error", code = "tool_not_allowed", message = "Requested tool is not permitted." }));
+        }
+
+        // Strict server-side per-role allowlist enforcement (NEVER rely on frontend or Gemini prompts!)
+        var allowedForRole = AssistantToolNames.GetAllowlistForRole(roleMode);
+        if (!allowedForRole.Contains(toolName))
+        {
+            // Friendly UX redirect when an unauthenticated guest requests booking or personal appointment status
+            if (roleMode == AssistantRoleMode.Guest &&
+                toolName is AssistantToolNames.CreateAppointment or AssistantToolNames.GetMyAppointmentStatus)
+            {
+                return new ToolExecutionOutcome(
+                    Succeeded: false,
+                    ToolName: toolName,
+                    StatusCode: "requires_login",
+                    ResultJsonForModel: JsonSerializer.Serialize(new { status = "error", code = "requires_login", message = "Sign in or register as a patient first." }),
+                    RequiresLogin: true,
+                    FallbackNavigationUrl: "/login");
+            }
+
+            _logger.LogWarning("Blocked cross-role assistant tool call: {ToolName} for RoleMode={RoleMode}, UserId={UserId}",
+                toolName, roleMode, _currentUser.UserId);
+            return new ToolExecutionOutcome(
+                Succeeded: false,
+                ToolName: toolName,
+                StatusCode: "tool_not_allowed_for_role",
+                ResultJsonForModel: JsonSerializer.Serialize(new { status = "error", code = "tool_not_allowed_for_role", message = "This tool is not authorized for your current role." }),
+                FallbackNavigationUrl: roleMode == AssistantRoleMode.Doctor ? "/appointments" : "/find-dentist");
         }
 
         return toolName switch
@@ -198,6 +294,9 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
             AssistantToolNames.GetAvailableSlots => await ExecuteGetAvailableSlotsAsync(arguments, session, ct),
             AssistantToolNames.CreateAppointment => await ExecuteCreateAppointmentAsync(arguments, session, explicitUserConfirmation, clientIdempotencyKey, ct),
             AssistantToolNames.GetMyAppointmentStatus => await ExecuteGetMyAppointmentStatusAsync(arguments, session, ct),
+            AssistantToolNames.GetMySchedule => await ExecuteGetMyScheduleAsync(arguments, session, ct),
+            AssistantToolNames.GetMyAppointments => await ExecuteGetMyAppointmentsAsync(arguments, session, ct),
+            AssistantToolNames.GetMyAppointmentDetails => await ExecuteGetMyAppointmentDetailsAsync(arguments, session, ct),
             _ => new ToolExecutionOutcome(false, toolName, "tool_not_allowed", "{\"status\":\"error\",\"code\":\"tool_not_allowed\"}")
         };
     }
@@ -887,6 +986,451 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
             FallbackNavigationUrl: "/",
             Appointments: selected,
             DirectUserMessage: directReply);
+    }
+
+    // ── DOCTOR READ-ONLY TOOLS (Strictly Authenticated Doctor ClaimsPrincipal) ─
+
+    private async Task<ToolExecutionOutcome> ExecuteGetMyScheduleAsync(
+        JsonElement arguments,
+        ConversationSession session,
+        CancellationToken ct)
+    {
+        if (!_currentUser.UserId.HasValue || !_currentUser.IsInRole(ClinicRoles.Doctor) || !_currentUser.DoctorId.HasValue)
+        {
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMySchedule, "doctor_role_required",
+                JsonSerializer.Serialize(new { status = "error", code = "doctor_role_required", message = "Doctor authentication is required." }));
+        }
+
+        var ownDoctorId = _currentUser.DoctorId.Value;
+
+        // Hard security check: reject any injected dentistId / doctorId targeting another doctor
+        var requestedOtherId = GetIntArg(arguments, "dentistId") ?? GetIntArg(arguments, "doctorId");
+        if (requestedOtherId.HasValue && requestedOtherId.Value != ownDoctorId)
+        {
+            _logger.LogWarning("Doctor {OwnDoctorId} attempted to query schedule of DentistId={TargetId}.", ownDoctorId, requestedOtherId.Value);
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMySchedule, "doctor_ownership_violation",
+                JsonSerializer.Serialize(new { status = "error", code = "doctor_ownership_violation", message = "You can only view your own schedule." }),
+                FallbackNavigationUrl: "/appointments");
+        }
+
+        var snapshot = await _knowledgeBase.GetSnapshotAsync(ct);
+        var tz = ResolveClinicTimeZone(snapshot.TimeZoneId);
+        var todayClinic = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(_dateTime.UtcNow, tz));
+        var isAr = session.Language == "ar";
+        var culture = isAr ? CultureInfo.GetCultureInfo("ar-EG") : CultureInfo.GetCultureInfo("en-US");
+
+        var dateRaw = GetStringArg(arguments, "date");
+        var targetDate = !string.IsNullOrWhiteSpace(dateRaw) &&
+                         DateOnly.TryParseExact(dateRaw.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : todayClinic;
+
+        var (fromUtc, toUtc) = GetClinicDayUtcBounds(targetDate, tz);
+        var paged = await _appointmentService.ListAsync(
+            new PagedQuery { PageNumber = 1, PageSize = 50, SortDescending = false },
+            fromUtc: fromUtc,
+            toUtc: toUtc,
+            doctorId: ownDoctorId,
+            patientId: null,
+            operatoryId: null,
+            status: null,
+            ct: ct);
+
+        // Filter strictly to appointments whose clinic local date matches targetDate
+        var dayItems = paged.Items
+            .Where(a => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(a.StartAtUtc, tz)) == targetDate)
+            .OrderBy(a => a.StartAtUtc)
+            .Select(a => MapDoctorAppointmentItem(a, tz, culture))
+            .ToList();
+
+        IReadOnlyList<string> workingHours = [];
+        try
+        {
+            var doctor = await _doctorService.GetByIdAsync(ownDoctorId, ct);
+            workingHours = doctor.Schedules
+                .Where(s => s.IsActive && s.DayOfWeek == targetDate.DayOfWeek)
+                .OrderBy(s => s.StartTime)
+                .Select(s => $"{s.StartTime:HH\\:mm}–{s.EndTime:HH\\:mm}")
+                .ToList();
+        }
+        catch (NotFoundException)
+        {
+            // Keep empty workingHours
+        }
+
+        var clinicDateStr = targetDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var summary = new AssistantDoctorScheduleSummary(
+            ClinicDate: clinicDateStr,
+            TotalCount: dayItems.Count,
+            PendingCount: dayItems.Count(a => a.Status == AppointmentStatus.Scheduled),
+            ConfirmedCount: dayItems.Count(a => a.Status == AppointmentStatus.Confirmed),
+            CheckedInCount: dayItems.Count(a => a.Status == AppointmentStatus.CheckedIn),
+            CompletedCount: dayItems.Count(a => a.Status == AppointmentStatus.Completed),
+            CancelledCount: dayItems.Count(a => a.Status is AppointmentStatus.Cancelled or AppointmentStatus.Rejected or AppointmentStatus.NoShow),
+            WorkingHours: workingHours);
+
+        session.LastDoctorAppointmentIds = dayItems.Select(i => i.AppointmentId).ToList();
+        session.CurrentIntent = "DoctorSchedule";
+        session.Stage = "DoctorScheduleView";
+
+        var directReply = FormatDoctorScheduleReplyServerSide(summary, dayItems, isAr);
+
+        // Zero patient PII transmitted to Gemini — counts & non-PII summary only
+        var sanitizedModelJson = JsonSerializer.Serialize(new
+        {
+            status = "ok",
+            clinicDate = clinicDateStr,
+            total = summary.TotalCount,
+            pending = summary.PendingCount,
+            confirmed = summary.ConfirmedCount,
+            checkedIn = summary.CheckedInCount,
+            completed = summary.CompletedCount,
+            cancelled = summary.CancelledCount,
+            note = "Doctor schedule cards were formatted server-side for the authenticated dentist."
+        });
+
+        return new ToolExecutionOutcome(
+            Succeeded: true,
+            ToolName: AssistantToolNames.GetMySchedule,
+            StatusCode: "ok",
+            ResultJsonForModel: sanitizedModelJson,
+            FallbackNavigationUrl: "/appointments",
+            DirectUserMessage: directReply,
+            DoctorScheduleSummary: summary,
+            DoctorAppointments: dayItems);
+    }
+
+    private async Task<ToolExecutionOutcome> ExecuteGetMyAppointmentsAsync(
+        JsonElement arguments,
+        ConversationSession session,
+        CancellationToken ct)
+    {
+        if (!_currentUser.UserId.HasValue || !_currentUser.IsInRole(ClinicRoles.Doctor) || !_currentUser.DoctorId.HasValue)
+        {
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointments, "doctor_role_required",
+                JsonSerializer.Serialize(new { status = "error", code = "doctor_role_required", message = "Doctor authentication is required." }));
+        }
+
+        var ownDoctorId = _currentUser.DoctorId.Value;
+
+        var requestedOtherId = GetIntArg(arguments, "dentistId") ?? GetIntArg(arguments, "doctorId");
+        if (requestedOtherId.HasValue && requestedOtherId.Value != ownDoctorId)
+        {
+            _logger.LogWarning("Doctor {OwnDoctorId} attempted to query appointments of DentistId={TargetId}.", ownDoctorId, requestedOtherId.Value);
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointments, "doctor_ownership_violation",
+                JsonSerializer.Serialize(new { status = "error", code = "doctor_ownership_violation", message = "You can only access your own appointments." }),
+                FallbackNavigationUrl: "/appointments");
+        }
+
+        var snapshot = await _knowledgeBase.GetSnapshotAsync(ct);
+        var tz = ResolveClinicTimeZone(snapshot.TimeZoneId);
+        var nowUtc = _dateTime.UtcNow;
+        var todayClinic = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz));
+        var isAr = session.Language == "ar";
+        var culture = isAr ? CultureInfo.GetCultureInfo("ar-EG") : CultureInfo.GetCultureInfo("en-US");
+
+        var filter = (GetStringArg(arguments, "filter") ?? "upcoming").Trim().ToLowerInvariant();
+        var dateRaw = GetStringArg(arguments, "date");
+
+        DateTime? fromUtc = null;
+        DateTime? toUtc = null;
+        AppointmentStatus? statusFilter = null;
+        bool sortDesc = false;
+        DateOnly? exactClinicDate = null;
+
+        if (!string.IsNullOrWhiteSpace(dateRaw) &&
+            DateOnly.TryParseExact(dateRaw.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var explicitDate))
+        {
+            exactClinicDate = explicitDate;
+            (fromUtc, toUtc) = GetClinicDayUtcBounds(explicitDate, tz);
+        }
+        else
+        {
+            switch (filter)
+            {
+                case "today":
+                    exactClinicDate = todayClinic;
+                    (fromUtc, toUtc) = GetClinicDayUtcBounds(todayClinic, tz);
+                    break;
+                case "tomorrow":
+                    exactClinicDate = todayClinic.AddDays(1);
+                    (fromUtc, toUtc) = GetClinicDayUtcBounds(todayClinic.AddDays(1), tz);
+                    break;
+                case "pending":
+                case "scheduled":
+                    statusFilter = AppointmentStatus.Scheduled;
+                    fromUtc = nowUtc.AddDays(-1);
+                    break;
+                case "confirmed":
+                    statusFilter = AppointmentStatus.Confirmed;
+                    fromUtc = nowUtc.AddDays(-1);
+                    break;
+                case "completed":
+                    statusFilter = AppointmentStatus.Completed;
+                    sortDesc = true;
+                    break;
+                case "all":
+                    sortDesc = true;
+                    break;
+                default:
+                    filter = "upcoming";
+                    fromUtc = nowUtc.AddMinutes(-30);
+                    break;
+            }
+        }
+
+        var paged = await _appointmentService.ListAsync(
+            new PagedQuery { PageNumber = 1, PageSize = 30, SortDescending = sortDesc },
+            fromUtc: fromUtc,
+            toUtc: toUtc,
+            doctorId: ownDoctorId,
+            patientId: null,
+            operatoryId: null,
+            status: statusFilter,
+            ct: ct);
+
+        var filtered = paged.Items.AsEnumerable();
+        if (exactClinicDate.HasValue)
+        {
+            filtered = filtered.Where(a => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(a.StartAtUtc, tz)) == exactClinicDate.Value);
+        }
+        if (filter == "upcoming" && !exactClinicDate.HasValue)
+        {
+            filtered = filtered.Where(a => a.Status is AppointmentStatus.Scheduled or AppointmentStatus.Confirmed or AppointmentStatus.CheckedIn);
+        }
+
+        var mapped = filtered
+            .Take(15)
+            .Select(a => MapDoctorAppointmentItem(a, tz, culture))
+            .ToList();
+
+        session.LastDoctorAppointmentIds = mapped.Select(i => i.AppointmentId).ToList();
+        session.CurrentIntent = "DoctorAppointments";
+        session.Stage = "DoctorAppointmentsView";
+
+        var directReply = FormatDoctorAppointmentsReplyServerSide(filter, exactClinicDate, mapped, isAr);
+
+        var sanitizedModelJson = JsonSerializer.Serialize(new
+        {
+            status = mapped.Count > 0 ? "ok" : "empty",
+            filter,
+            count = mapped.Count,
+            note = "Doctor appointment list was formatted server-side for the authenticated dentist."
+        });
+
+        return new ToolExecutionOutcome(
+            Succeeded: true,
+            ToolName: AssistantToolNames.GetMyAppointments,
+            StatusCode: mapped.Count > 0 ? "ok" : "empty",
+            ResultJsonForModel: sanitizedModelJson,
+            FallbackNavigationUrl: "/appointments",
+            DirectUserMessage: directReply,
+            DoctorAppointments: mapped);
+    }
+
+    private async Task<ToolExecutionOutcome> ExecuteGetMyAppointmentDetailsAsync(
+        JsonElement arguments,
+        ConversationSession session,
+        CancellationToken ct)
+    {
+        if (!_currentUser.UserId.HasValue || !_currentUser.IsInRole(ClinicRoles.Doctor) || !_currentUser.DoctorId.HasValue)
+        {
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointmentDetails, "doctor_role_required",
+                JsonSerializer.Serialize(new { status = "error", code = "doctor_role_required", message = "Doctor authentication is required." }));
+        }
+
+        var ownDoctorId = _currentUser.DoctorId.Value;
+
+        var requestedOtherId = GetIntArg(arguments, "dentistId") ?? GetIntArg(arguments, "doctorId");
+        if (requestedOtherId.HasValue && requestedOtherId.Value != ownDoctorId)
+        {
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointmentDetails, "doctor_ownership_violation",
+                JsonSerializer.Serialize(new { status = "error", code = "doctor_ownership_violation", message = "You can only inspect your own appointments." }),
+                FallbackNavigationUrl: "/appointments");
+        }
+
+        var appointmentId = GetIntArg(arguments, "appointmentId");
+        if (!appointmentId.HasValue || appointmentId.Value <= 0)
+        {
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointmentDetails, "missing_appointment_id",
+                JsonSerializer.Serialize(new { status = "error", code = "missing_appointment_id", message = "A valid appointmentId is required." }),
+                FallbackNavigationUrl: "/appointments");
+        }
+
+        AppointmentDto appt;
+        try
+        {
+            appt = await _appointmentService.GetByIdAsync(appointmentId.Value, ct);
+        }
+        catch (NotFoundException)
+        {
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointmentDetails, "appointment_not_found",
+                JsonSerializer.Serialize(new { status = "error", code = "appointment_not_found", message = "Appointment was not found." }),
+                FallbackNavigationUrl: "/appointments");
+        }
+
+        // CRITICAL SERVER-SIDE OWNERSHIP VERIFICATION:
+        // Never expose another dentist's appointment even though AppointmentService.GetByIdAsync allows clinical staff reads!
+        if (appt.DoctorId != ownDoctorId)
+        {
+            _logger.LogWarning("Doctor {OwnDoctorId} blocked from reading Appointment #{AppointmentId} owned by Doctor {OwnerDoctorId}.",
+                ownDoctorId, appointmentId.Value, appt.DoctorId);
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointmentDetails, "appointment_access_denied",
+                JsonSerializer.Serialize(new { status = "error", code = "appointment_access_denied", message = "This appointment does not belong to your schedule." }),
+                FallbackNavigationUrl: "/appointments");
+        }
+
+        var snapshot = await _knowledgeBase.GetSnapshotAsync(ct);
+        var tz = ResolveClinicTimeZone(snapshot.TimeZoneId);
+        var isAr = session.Language == "ar";
+        var culture = isAr ? CultureInfo.GetCultureInfo("ar-EG") : CultureInfo.GetCultureInfo("en-US");
+
+        var localStart = TimeZoneInfo.ConvertTimeFromUtc(appt.StartAtUtc, tz);
+        var localEnd = TimeZoneInfo.ConvertTimeFromUtc(appt.EndAtUtc, tz);
+        var clinicDate = DateOnly.FromDateTime(localStart).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var detail = new AssistantDoctorAppointmentDetail(
+            AppointmentId: appt.Id,
+            ClinicDate: clinicDate,
+            StartTimeDisplay: localStart.ToString("hh:mm tt", culture),
+            EndTimeDisplay: localEnd.ToString("hh:mm tt", culture),
+            DurationMinutes: appt.DurationMinutes,
+            Status: appt.Status,
+            Service: appt.VisitType,
+            OperatoryName: appt.OperatoryName,
+            PatientDisplayName: appt.PatientName,
+            PatientCode: appt.PatientCode,
+            Notes: appt.Notes,
+            CancellationReason: appt.CancellationReason);
+
+        session.CurrentIntent = "DoctorAppointmentDetails";
+        session.Stage = "DoctorDetailView";
+
+        var statusLabel = FormatStatusLabel(detail.Status, isAr);
+        var directReply = isAr
+            ? $"تفاصيل الموعد رقم #{detail.AppointmentId} (للقراءة فقط):\n• المريض: {detail.PatientDisplayName} ({detail.PatientCode})\n• التاريخ: {detail.ClinicDate}\n• الوقت: {detail.StartTimeDisplay} – {detail.EndTimeDisplay} ({detail.DurationMinutes} دقيقة)\n• الخدمة: {detail.Service}\n• الحالة: {statusLabel}" +
+              (!string.IsNullOrWhiteSpace(detail.OperatoryName) ? $"\n• الغرفة: {detail.OperatoryName}" : string.Empty) +
+              (!string.IsNullOrWhiteSpace(detail.Notes) ? $"\n• ملاحظات الحجز: {detail.Notes}" : string.Empty)
+            : $"Appointment #{detail.AppointmentId} Details (Read-Only):\n• Patient: {detail.PatientDisplayName} ({detail.PatientCode})\n• Date: {detail.ClinicDate}\n• Time: {detail.StartTimeDisplay} – {detail.EndTimeDisplay} ({detail.DurationMinutes} min)\n• Service: {detail.Service}\n• Status: {statusLabel}" +
+              (!string.IsNullOrWhiteSpace(detail.OperatoryName) ? $"\n• Operatory: {detail.OperatoryName}" : string.Empty) +
+              (!string.IsNullOrWhiteSpace(detail.Notes) ? $"\n• Booking Notes: {detail.Notes}" : string.Empty);
+
+        var sanitizedModelJson = JsonSerializer.Serialize(new
+        {
+            status = "ok",
+            appointmentId = detail.AppointmentId,
+            appointmentStatus = detail.Status.ToString(),
+            note = "Authorized appointment details were formatted server-side for the authenticated dentist."
+        });
+
+        return new ToolExecutionOutcome(
+            Succeeded: true,
+            ToolName: AssistantToolNames.GetMyAppointmentDetails,
+            StatusCode: "ok",
+            ResultJsonForModel: sanitizedModelJson,
+            FallbackNavigationUrl: "/appointments",
+            DirectUserMessage: directReply,
+            DoctorAppointmentDetail: detail);
+    }
+
+    private static (DateTime FromUtc, DateTime ToUtc) GetClinicDayUtcBounds(DateOnly clinicDate, TimeZoneInfo tz)
+    {
+        var startLocal = clinicDate.ToDateTime(TimeOnly.MinValue);
+        var endLocal = clinicDate.ToDateTime(new TimeOnly(23, 59, 59));
+        var fromUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(startLocal, DateTimeKind.Unspecified), tz);
+        var toUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(endLocal, DateTimeKind.Unspecified), tz);
+        return (fromUtc, toUtc);
+    }
+
+    private static AssistantDoctorAppointmentItem MapDoctorAppointmentItem(AppointmentDto a, TimeZoneInfo tz, CultureInfo culture)
+    {
+        var localStart = TimeZoneInfo.ConvertTimeFromUtc(a.StartAtUtc, tz);
+        var localEnd = TimeZoneInfo.ConvertTimeFromUtc(a.EndAtUtc, tz);
+        return new AssistantDoctorAppointmentItem(
+            AppointmentId: a.Id,
+            ClinicDate: DateOnly.FromDateTime(localStart).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            StartTimeDisplay: localStart.ToString("hh:mm tt", culture),
+            EndTimeDisplay: localEnd.ToString("hh:mm tt", culture),
+            DurationMinutes: a.DurationMinutes,
+            Status: a.Status,
+            Service: a.VisitType,
+            OperatoryName: a.OperatoryName,
+            PatientDisplayName: a.PatientName,
+            HasNotes: !string.IsNullOrWhiteSpace(a.Notes));
+    }
+
+    private static string FormatDoctorScheduleReplyServerSide(
+        AssistantDoctorScheduleSummary summary,
+        IReadOnlyList<AssistantDoctorAppointmentItem> items,
+        bool isAr)
+    {
+        if (items.Count == 0)
+        {
+            var hoursNoteAr = summary.WorkingHours.Count > 0
+                ? $" ساعات عملك المسجلة في هذا اليوم: {string.Join("، ", summary.WorkingHours)}."
+                : " لا توجد ساعات عمل مجدولة لهذا اليوم.";
+            var hoursNoteEn = summary.WorkingHours.Count > 0
+                ? $" Your working hours for this day: {string.Join(", ", summary.WorkingHours)}."
+                : " No active working hours are scheduled for this day.";
+            return isAr
+                ? $"لا توجد مواعيد محجوزة في جدولك يوم {summary.ClinicDate}.{hoursNoteAr}"
+                : $"You have no appointments scheduled on {summary.ClinicDate}.{hoursNoteEn}";
+        }
+
+        if (isAr)
+        {
+            return $"ملخص جدولك ليوم {summary.ClinicDate}: إجمالي {summary.TotalCount} موعد ({summary.PendingCount} معلّق بانتظار التأكيد، {summary.ConfirmedCount} مؤكد، {summary.CompletedCount} مكتمل). يمكنك الضغط على «التفاصيل» لأي موعد أدناه أو إدارته من صفحة المواعيد.";
+        }
+
+        return $"Your schedule summary for {summary.ClinicDate}: {summary.TotalCount} total appointment(s) ({summary.PendingCount} pending confirmation, {summary.ConfirmedCount} confirmed, {summary.CompletedCount} completed). Click Details on any appointment below or manage actions on the Appointments page.";
+    }
+
+    private static string FormatDoctorAppointmentsReplyServerSide(
+        string filter,
+        DateOnly? exactDate,
+        IReadOnlyList<AssistantDoctorAppointmentItem> items,
+        bool isAr)
+    {
+        var labelAr = exactDate.HasValue ? $"يوم {exactDate:yyyy-MM-dd}" : filter switch
+        {
+            "today" => "اليوم",
+            "tomorrow" => "غداً",
+            "pending" or "scheduled" => "المعلّقة بانتظار التأكيد",
+            "confirmed" => "المؤكدة",
+            "completed" => "المكتملة",
+            "all" => "المسجلة",
+            _ => "القادمة"
+        };
+        var labelEn = exactDate.HasValue ? $"on {exactDate:yyyy-MM-dd}" : filter switch
+        {
+            "today" => "for today",
+            "tomorrow" => "for tomorrow",
+            "pending" or "scheduled" => "pending confirmation",
+            "confirmed" => "confirmed",
+            "completed" => "completed",
+            "all" => "recorded",
+            _ => "upcoming"
+        };
+
+        if (items.Count == 0)
+        {
+            return isAr
+                ? $"لا توجد مواعيد {labelAr} في جدولك حالياً."
+                : $"You have no {labelEn} appointments on your schedule right now.";
+        }
+
+        return isAr
+            ? $"لديك {items.Count} موعد {labelAr} في جدولك. يمكنك استعراض تفاصيل أي موعد أدناه (وضع قراءة فقط) أو فتح صفحة المواعيد لإجراء أي تعديل."
+            : $"You have {items.Count} appointment(s) {labelEn} on your schedule. Review details below (read-only) or open the Appointments page to manage statuses.";
     }
 
     private static string FormatPrivateStatusReplyServerSide(

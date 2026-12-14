@@ -5,8 +5,8 @@ using Microsoft.Extensions.Options;
 namespace DentalClinic.Application.Features.SmartAssistant;
 
 /// <summary>
-/// Server-side ownership-enforced conversation store backed by IMemoryCache.
-/// Isolates authenticated users and guest sessions, expires abandoned booking drafts,
+/// Server-side ownership- and role-enforced conversation store backed by IMemoryCache.
+/// Isolates authenticated users, guest sessions, and role modes; expires abandoned booking drafts;
 /// and tracks booking idempotency keys to prevent duplicate appointment creation on retries.
 /// </summary>
 public sealed class InMemoryChatConversationStore : IChatConversationStore
@@ -27,6 +27,7 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
         string? conversationId,
         int? ownerUserId,
         string? ownerGuestKey,
+        AssistantRoleMode roleMode,
         string defaultLanguage,
         DateTime utcNow)
     {
@@ -35,13 +36,22 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             var trimmed = conversationId.Trim();
             if (_cache.TryGetValue<ConversationSession>($"{ConvPrefix}{trimmed}", out var existing) && existing is not null)
             {
-                EnsureOwnership(existing, ownerUserId, ownerGuestKey);
+                EnsureOwnershipAndRole(existing, ownerUserId, ownerGuestKey, roleMode);
 
                 // Clean up expired slot offers & abandoned booking drafts automatically
                 existing.OfferedSlots.RemoveAll(s => s.ExpiresAtUtc <= utcNow);
                 if (existing.PendingBooking is not null && existing.PendingBooking.ExpiresAtUtc <= utcNow)
                 {
                     existing.PendingBooking = null;
+                    if (existing.Stage == "AwaitingConfirmation")
+                        existing.Stage = "Idle";
+                }
+
+                // Never permit stale booking drafts outside Patient mode
+                if (roleMode != AssistantRoleMode.Patient && existing.PendingBooking is not null)
+                {
+                    existing.PendingBooking = null;
+                    existing.OfferedSlots.Clear();
                     if (existing.Stage == "AwaitingConfirmation")
                         existing.Stage = "Idle";
                 }
@@ -55,6 +65,7 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             ConversationId = $"conv_{Guid.NewGuid():N}",
             OwnerUserId = ownerUserId,
             OwnerGuestKey = ownerUserId.HasValue ? null : ownerGuestKey,
+            RoleMode = roleMode,
             Language = defaultLanguage,
             CreatedAtUtc = utcNow,
             UpdatedAtUtc = utcNow
@@ -93,7 +104,7 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
         if (!_cache.TryGetValue<ConversationSession>(key, out var existing) || existing is null)
             return false;
 
-        EnsureOwnership(existing, ownerUserId, ownerGuestKey);
+        EnsureOwnershipOnly(existing, ownerUserId, ownerGuestKey);
         _cache.Remove(key);
         return true;
     }
@@ -122,7 +133,7 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             });
     }
 
-    private static void EnsureOwnership(ConversationSession session, int? ownerUserId, string? ownerGuestKey)
+    private static void EnsureOwnershipOnly(ConversationSession session, int? ownerUserId, string? ownerGuestKey)
     {
         if (session.OwnerUserId.HasValue)
         {
@@ -131,19 +142,53 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             return;
         }
 
-        // Anonymous session: if caller is another guest key, reject cross-session access
         if (!string.IsNullOrWhiteSpace(session.OwnerGuestKey) &&
             !ownerUserId.HasValue &&
             !string.Equals(session.OwnerGuestKey, ownerGuestKey, StringComparison.Ordinal))
         {
             throw new ForbiddenException("You are not authorized to access this conversation session.");
         }
+    }
 
-        // Upgrade guest session ownership cleanly when the same browser user signs in
+    private static void EnsureOwnershipAndRole(
+        ConversationSession session,
+        int? ownerUserId,
+        string? ownerGuestKey,
+        AssistantRoleMode currentRoleMode)
+    {
+        EnsureOwnershipOnly(session, ownerUserId, ownerGuestKey);
+
+        // Authenticated session MUST stay pinned to its original role mode (prevents Patient <-> Doctor state reuse!)
+        if (session.OwnerUserId.HasValue)
+        {
+            if (session.RoleMode != currentRoleMode)
+            {
+                throw new ForbiddenException("This conversation belongs to a different user role context.");
+            }
+            return;
+        }
+
+        // Anonymous session upgrading after sign-in: bind safely to authenticated user & role, wiping stale booking/guest context
         if (ownerUserId.HasValue && !session.OwnerUserId.HasValue)
         {
             session.OwnerUserId = ownerUserId.Value;
             session.OwnerGuestKey = null;
+            session.RoleMode = currentRoleMode;
+            session.PendingBooking = null;
+            session.OfferedSlots.Clear();
+            session.LastDoctorAppointmentIds.Clear();
+            session.GeminiPreviousInteractionId = null;
+
+            if (currentRoleMode != AssistantRoleMode.Patient)
+            {
+                session.LastDentistResults.Clear();
+                session.SelectedDentistId = null;
+                session.SelectedDentistName = null;
+                session.SelectedDentistSpecialty = null;
+                session.RequestedDate = null;
+                session.History.Clear();
+                session.Stage = "Idle";
+            }
         }
     }
 }

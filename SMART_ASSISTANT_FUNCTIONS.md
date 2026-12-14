@@ -1,8 +1,13 @@
 # MediCare Smart Dental Assistant — Function Calling & Tool Reference
 
-The assistant enforces a **strict 4-function server-side allowlist** defined in `AssistantToolNames.Allowlist` (`src/DentalClinic.Application/Features/SmartAssistant/SmartAssistantModels.cs`) and routed by `ChatFunctionRouter.cs`.
+The assistant enforces **strict server-side per-role function allowlists** defined in `AssistantToolNames` (`src/DentalClinic.Application/Features/SmartAssistant/SmartAssistantModels.cs`) and enforced by `ChatFunctionRouter.cs`:
 
-Any tool call outside this 4-item allowlist is immediately rejected with `status: "error", code: "tool_not_allowed"` and logged as a warning.
+- **Guest (`AssistantRoleMode.Guest`):** `SearchDentists`, `GetAvailableSlots` (public availability preview only).
+- **Patient (`AssistantRoleMode.Patient`):** `SearchDentists`, `GetAvailableSlots`, `CreateAppointment`, `GetMyAppointmentStatus`.
+- **Doctor (`AssistantRoleMode.Doctor` — Strictly Read-Only):** `GetMySchedule`, `GetMyAppointments`, `GetMyAppointmentDetails`.
+- **Disabled (`Admin`, `Receptionist`, `Accountant`):** Empty allowlist (`[]`).
+
+Any unknown tool is rejected with `tool_not_allowed`, and any cross-role tool call is rejected server-side with `tool_not_allowed_for_role` (or `requires_login` when a Guest attempts booking/personal status). See [SMART_ASSISTANT_ROLE_MATRIX.md](SMART_ASSISTANT_ROLE_MATRIX.md).
 
 ---
 
@@ -129,3 +134,57 @@ Any tool call outside this 4-item allowlist is immediately rejected with `status
 > - Enforces `Patient` role & `ClaimsPrincipal` identity (`requires_login` / `patient_role_required`).
 > - Queries exclusively `IAppointmentService.ListAsync(..., patientId: ownPatientId)`.
 > - Formats the human-readable Arabic/English response **directly on the server** (`DirectUserMessage`), returning it to the user without transmitting private appointment rows back to the Gemini API.
+
+---
+
+## 5. `GetMySchedule` *(Doctor Mode Only — Read-Only)*
+
+**Purpose:** Retrieve the currently authenticated dentist's daily schedule and workload counts for a clinic date (defaults to clinic today).
+
+### Parameters
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `date` | `string` | No | Clinic date in `YYYY-MM-DD` format (defaults to clinic today). |
+
+> **SECURITY:** Never accepts `dentistId`/`doctorId` to query another dentist. Doctor identity is resolved exclusively from `_currentUser.DoctorId` (`doctor_id` claim). Any injected foreign `dentistId` returns `doctor_ownership_violation`.
+
+### Backend Enforcement & Output
+- Reuses `IAppointmentService.ListAsync(..., doctorId: ownDoctorId)` and `IDoctorService.GetByIdAsync(ownDoctorId)` for working hours.
+- Returns `AssistantDoctorScheduleSummary` (total, pending, confirmed, checked-in, completed, cancelled, working hours) and `AssistantDoctorAppointmentItem[]` (time window, status, service, operatory, minimal patient display name).
+- Formats the Arabic/English summary **server-side** without transmitting patient names back to Gemini.
+
+---
+
+## 6. `GetMyAppointments` *(Doctor Mode Only — Read-Only)*
+
+**Purpose:** Retrieve the currently authenticated dentist's appointments filtered by `today`, `tomorrow`, `upcoming`, `pending`, `confirmed`, `completed`, or `all`.
+
+### Parameters
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `filter` | `string` | No | One of `today`, `tomorrow`, `upcoming`, `pending`, `confirmed`, `completed`, `all` (default: `upcoming`). |
+| `date` | `string` | No | Optional explicit `YYYY-MM-DD` clinic date filter. |
+
+### Backend Enforcement & Output
+- Strictly scoped to `doctorId: _currentUser.DoctorId.Value` via `IAppointmentService.ListAsync`.
+- Rejects any injected foreign `dentistId` (`doctor_ownership_violation`).
+- Returns up to 15 read-only `AssistantDoctorAppointmentItem` records and formats the reply server-side.
+
+---
+
+## 7. `GetMyAppointmentDetails` *(Doctor Mode Only — Read-Only)*
+
+**Purpose:** Retrieve read-only scheduling details for a single appointment owned by the authenticated dentist.
+
+### Parameters
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `appointmentId` | `integer` | Yes | Numeric `AppointmentId` belonging to the authenticated dentist. |
+
+### Backend Enforcement & Output
+- Fetches via `IAppointmentService.GetByIdAsync(appointmentId)`.
+- **Explicit Server-Side Ownership Check:** Verifies `appt.DoctorId == ownDoctorId`. If the appointment belongs to another dentist, strictly rejects with `code: "appointment_access_denied"` and returns zero details.
+- Returns read-only `AssistantDoctorAppointmentDetail` (patient display name, patient code, date, start/end time, duration, status, service, operatory, booking notes — never medical records or prescriptions) formatted server-side.

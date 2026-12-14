@@ -1,6 +1,6 @@
 # MediCare Smart Dental Assistant — Implementation Progress
 
-**Status:** COMPLETED & VERIFIED (All 15 Milestones Done)  
+**Status:** COMPLETED & VERIFIED (Base Smart Assistant + `gemini-3.5-flash-lite` Upgrade + Role-Aware Patient/Doctor/Guest Upgrade)  
 **Branch:** `main`  
 **Last Updated:** 2026-12-14  
 
@@ -9,70 +9,49 @@
 ## 1. Existing Architecture & Reused Services
 
 - **Stack:** ASP.NET Core 10 (`DentalClinic.API`, `Application`, `Infrastructure`, `Domain`) + EF Core + SQL Server LocalDB (`DentalClinicDb`) + React 19 / TypeScript / Tailwind CSS v4 (`Ceramic & Deep Cypress` bilingual EN LTR / AR RTL design system).
-- **Reused Domain Services (Zero Duplication):**
-  - `IDoctorService` (`ListAsync`, `GetByIdAsync`, `GetAvailabilityAsync`)
-  - `IAppointmentService` (`CreateAsync` with `sp_getapplock` + 3-way conflict validation + `AuditLogs`, `ListAsync`)
-  - `ICurrentUserService` (server-side JWT `ClaimsPrincipal` identity & roles)
-  - `IDateTimeProvider` & `IApplicationDbContext` (read-only snapshot of `ClinicSettings`, `Doctors`, `Procedures`)
+- **Zero New Database Migrations:** Reuses existing `IDoctorService`, `IAppointmentService`, `ICurrentUserService`, `IDateTimeProvider`, and `IApplicationDbContext`.
 
 ---
 
 ## 2. Completed Milestones
 
-- [x] **Milestone 1 — Project Inspection & Safe Configuration:** Inspected entire solution, initialized ASP.NET Core User Secrets (`UserSecretsId`), added placeholder `Gemini` config block to `appsettings.json` / `appsettings.Development.json`.
-- [x] **Milestone 2 — Hybrid Chatbot Architecture:** Designed strict AI-as-Interpreter / ASP.NET Core-as-Authority separation.
-- [x] **Milestone 3 — Gemini API Integration:** Implemented native C# `HttpClient` client (`GeminiChatClient.cs`) configured with active model **`gemini-3.5-flash-lite`** (upgraded from `gemini-2.5-flash` shut down Dec 1, 2026) over Google Gemini's synchronous **Interactions API** (`POST /v1beta/interactions`, zero `background` flag used) and optional **GenerateContent API**, `x-goog-api-key` header only, zero Google Search grounding, bounded timeouts, safe single transient retry (`429`/`503`), and zero secret logging.
-- [x] **Milestone 4 — Function Calling & 4-Tool Allowlist:** Implemented `ChatFunctionRouter.cs` enforcing exclusively `SearchDentists`, `GetAvailableSlots`, `CreateAppointment`, and `GetMyAppointmentStatus`.
-- [x] **Milestone 5 — Server-Side Multi-Turn Conversation State:** Implemented `InMemoryChatConversationStore.cs` with owner isolation (`403 Forbidden` on cross-user access), expiring `SlotToken`s & `PendingBookingDraft`s, and 15-min idempotency cache.
-- [x] **Milestone 6 — Bilingual Arabic & English Support:** Full English (LTR) and Egyptian/Modern Arabic (RTL) intent handling, specialty synonym mapping, localized UI strings, and natural conversational responses.
-- [x] **Milestone 7 — Clinic Knowledge Base:** Implemented `DentalKnowledgeBase.cs` (5-min cached real SQL Server clinic snapshot + approved FAQ matching).
-- [x] **Milestone 8 — Security, Medical Safety & Prompt-Injection Guardrails:** Server-side `ClaimsPrincipal` patient resolution, zero PII sent to Gemini on status checks, mandatory explicit booking confirmation gate, prompt-injection deflection, medical diagnosis/prescription refusal + urgent-care advisories, `chat-limit` rate limiter, and 32 KB request size cap.
-- [x] **Milestone 9 — Frontend Smart Dental Assistant Widget:** Built `SmartDentalAssistant.tsx` matching Ceramic & Deep Cypress tokens, mounted in `Layout.tsx`, `LoginPage.tsx`, and `RegisterPage.tsx`, with interactive dentist cards, inline date picker & slot pills, explicit Booking Confirmation Card, receipt cards, status cards, Escape/Reset handling, and `0px` mobile RTL overflow.
-- [x] **Milestone 10–14 — Automated Testing, Real Chrome E2E, SQL Persistence & Regression:**
-  - `dotnet test DentalClinic.slnx`: **55/55 passed** (40 existing + 6 Gemini HTTP unit tests + 9 real SQL Server integration tests).
-  - `npm run build` (`tsc -b && vite build`): **Passed** (`0` TS errors, `0` physical directional CSS, `0` leaked secrets).
-  - Real Chrome Playwright E2E (`verify-smart-assistant.mjs`): **20/20 passed** across EN LTR Guest, AR RTL Self-Registered Patient booking, status, medical safety, prompt injection, and `360×800` mobile RTL.
-  - Real Chrome Regression (`verify-dental-patient-booking.mjs`): **29/29 passed**.
-  - Direct SQL Server (`sqlcmd`) verification confirmed Appointment `#17` & AuditLog `#50202` in `DentalClinicDb`.
-- [x] **Milestone 15 — Complete Documentation & Clean Commit:** Created `SMART_ASSISTANT_ARCHITECTURE.md`, `SMART_ASSISTANT_SETUP.md`, `SMART_ASSISTANT_FUNCTIONS.md`, `SMART_ASSISTANT_TEST_REPORT.md`, and updated `SMART_ASSISTANT_PROGRESS.md`.
+- [x] **Milestones 1–15 (Core Smart Dental Assistant):** Full hybrid architecture, native C# `GeminiChatClient`, 4 Patient tools, conversation store, clinic knowledge base, bilingual React widget, automated tests, and documentation.
+- [x] **Model Upgrade (`gemini-3.5-flash-lite`):** Migrated from deprecated `gemini-2.5-flash` (shut down Dec 1, 2026) to `gemini-3.5-flash-lite` on synchronous Interactions API (`POST /v1beta/interactions`, zero `background` flag, hardened `model_output`/`tool_call` parsing).
+- [x] **Role-Aware Assistant Upgrade (Patient + Doctor + Guest + Admin Disabled):**
+  - Created [SMART_ASSISTANT_ROLE_MATRIX.md](SMART_ASSISTANT_ROLE_MATRIX.md).
+  - Implemented authoritative server-side `AssistantRoleMode` resolution strictly from JWT `ClaimsPrincipal` (`Guest`, `Patient`, `Doctor`, `Disabled`).
+  - Added `GET /api/chat/session-info` for server-driven role mode, welcome messages, and quick suggestions.
+  - Implemented 3 strictly read-only Doctor tools (`GetMySchedule`, `GetMyAppointments`, `GetMyAppointmentDetails`) with server-side `DoctorId` ownership verification and zero PII sent to Gemini.
+  - Implemented per-role tool allowlists (`GuestAllowlist`, `PatientAllowlist`, `DoctorAllowlist`, `DisabledAllowlist`) and cross-role `ConversationSession` isolation (`HTTP 403 Forbidden`).
+  - Implemented role-specific server-controlled system instructions and bilingual (EN + Egyptian Arabic) fallback routers.
+  - Adapted the single shared [SmartDentalAssistant.tsx](frontend/src/components/SmartDentalAssistant.tsx) widget for Patient, Doctor (read-only schedule summary/list/detail cards), Guest (public discovery + login/register CTAs), and Disabled (hidden for Admin/non-clinical staff).
+  - Verified live against Google Gemini `gemini-3.5-flash-lite` Interactions API: **60/60 xUnit tests passed**, **16/16 Role-Aware Chrome E2E passed**, **20/20 Patient Booking Chrome E2E passed**, **29/29 Existing Portal Regression E2E passed**, and **0px mobile RTL overflow**.
 
 ---
 
-## 3. Files Added & Modified
+## 3. Files Added & Modified in Role-Aware Upgrade
 
 ### Added
+- `SMART_ASSISTANT_ROLE_MATRIX.md`
+- `tests/DentalClinic.Tests/Integration/RoleAwareAssistantTests.cs`
+
+### Modified
 - `src/DentalClinic.Application/Features/SmartAssistant/SmartAssistantModels.cs`
 - `src/DentalClinic.Application/Features/SmartAssistant/InMemoryChatConversationStore.cs`
-- `src/DentalClinic.Application/Features/SmartAssistant/DentalKnowledgeBase.cs`
 - `src/DentalClinic.Application/Features/SmartAssistant/ChatFunctionRouter.cs`
 - `src/DentalClinic.Application/Features/SmartAssistant/SmartAssistantService.cs`
-- `src/DentalClinic.Infrastructure/Services/GeminiChatClient.cs`
 - `src/DentalClinic.API/Controllers/ChatController.cs`
+- `frontend/src/types/api.ts`
+- `frontend/src/i18n/translations.ts`
 - `frontend/src/components/SmartDentalAssistant.tsx`
-- `tests/DentalClinic.Tests/Unit/GeminiChatClientTests.cs`
-- `tests/DentalClinic.Tests/Integration/SmartAssistantTests.cs`
 - `SMART_ASSISTANT_ARCHITECTURE.md`
-- `SMART_ASSISTANT_SETUP.md`
 - `SMART_ASSISTANT_FUNCTIONS.md`
 - `SMART_ASSISTANT_TEST_REPORT.md`
 - `SMART_ASSISTANT_PROGRESS.md`
-
-### Modified
-- `src/DentalClinic.API/DentalClinic.API.csproj` (added `UserSecretsId`)
-- `src/DentalClinic.API/appsettings.json` (placeholder `Gemini` config)
-- `src/DentalClinic.API/appsettings.Development.json` (placeholder `Gemini` config)
-- `src/DentalClinic.API/Extensions/ServiceExtensions.cs` (`ChatRateLimitPolicy`)
-- `src/DentalClinic.Application/DependencyInjection.cs` (registered Smart Assistant services)
-- `src/DentalClinic.Infrastructure/DependencyInjection.cs` (registered `IMemoryCache`, `GeminiOptions`, `GeminiChatClient`)
-- `frontend/src/types/api.ts` (Smart Assistant TypeScript DTOs)
-- `frontend/src/i18n/translations.ts` (EN & AR `assistant.*` translations)
-- `frontend/src/components/Layout.tsx` (mounted `<SmartDentalAssistant />`)
-- `frontend/src/pages/LoginPage.tsx` (mounted `<SmartDentalAssistant />`)
-- `frontend/src/pages/RegisterPage.tsx` (mounted `<SmartDentalAssistant />`)
 
 ---
 
 ## 4. Current Blockers / Next Action
 
-- **Blockers:** None. (Live Gemini API calls require configuring a real `Gemini:ApiKey` via `dotnet user-secrets set "Gemini:ApiKey" "<KEY>" --project src/DentalClinic.API`; until configured, the assistant runs smoothly in bilingual deterministic/fallback mode against real SQL Server data.)
-- **Exact Next Action:** Complete! Ready for graduation project demo and deployment.
+- **Blockers:** None. All automated tests (60/60), live `gemini-3.5-flash-lite` Chrome E2E tests (65/65), and security checks passed with 0 errors.
+- **Git Status:** Committed locally on `main` (not pushed, awaiting user authorization to push if desired).

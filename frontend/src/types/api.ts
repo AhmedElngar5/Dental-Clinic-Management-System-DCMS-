@@ -549,7 +549,9 @@ export const ATTACHMENT_CATEGORIES: Record<number, string> = {
   7: 'Other'
 };
 
-// MediCare Smart Dental Assistant DTOs
+// MediCare Role-Aware Smart Dental Assistant DTOs
+export type AssistantRoleMode = 'Guest' | 'Patient' | 'Doctor' | 'Disabled';
+
 export interface ChatStructuredAction {
   type:
     | 'quick_search_dentists'
@@ -558,7 +560,10 @@ export interface ChatStructuredAction {
     | 'change_date'
     | 'select_slot'
     | 'confirm_booking'
-    | 'cancel_booking';
+    | 'cancel_booking'
+    | 'doctor_schedule'
+    | 'doctor_appointments'
+    | 'doctor_appointment_details';
   dentistId?: number;
   date?: string;
   slotToken?: string;
@@ -566,6 +571,8 @@ export interface ChatStructuredAction {
   notes?: string;
   specialty?: string;
   idempotencyKey?: string;
+  filter?: string;
+  appointmentId?: number;
 }
 
 export interface ChatTurnRequest {
@@ -627,6 +634,53 @@ export interface AssistantAppointmentItem {
   cancellationReason: string | null;
 }
 
+export interface AssistantDoctorScheduleSummary {
+  clinicDate: string;
+  totalCount: number;
+  pendingCount: number;
+  confirmedCount: number;
+  checkedInCount: number;
+  completedCount: number;
+  cancelledCount: number;
+  workingHours: string[];
+}
+
+export interface AssistantDoctorAppointmentItem {
+  appointmentId: number;
+  clinicDate: string;
+  startTimeDisplay: string;
+  endTimeDisplay: string;
+  durationMinutes: number;
+  status: number;
+  service: string;
+  operatoryName: string | null;
+  patientDisplayName: string;
+  hasNotes: boolean;
+}
+
+export interface AssistantDoctorAppointmentDetail {
+  appointmentId: number;
+  clinicDate: string;
+  startTimeDisplay: string;
+  endTimeDisplay: string;
+  durationMinutes: number;
+  status: number;
+  service: string;
+  operatoryName: string | null;
+  patientDisplayName: string;
+  patientCode: string;
+  notes: string | null;
+  cancellationReason: string | null;
+}
+
+export interface ChatSessionInfoDto {
+  roleMode: AssistantRoleMode;
+  isEnabled: boolean;
+  language: string;
+  welcomeMessage: string;
+  quickSuggestions: string[];
+}
+
 export interface ChatTurnResponse {
   conversationId: string;
   language: string;
@@ -642,4 +696,8 @@ export interface ChatTurnResponse {
   bookedAppointment: AssistantAppointmentItem | null;
   appointments: AssistantAppointmentItem[] | null;
   quickSuggestions: string[] | null;
+  roleMode: AssistantRoleMode;
+  doctorScheduleSummary: AssistantDoctorScheduleSummary | null;
+  doctorAppointments: AssistantDoctorAppointmentItem[] | null;
+  doctorAppointmentDetail: AssistantDoctorAppointmentDetail | null;
 }
