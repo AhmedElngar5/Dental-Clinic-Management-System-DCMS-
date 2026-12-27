@@ -7,7 +7,7 @@ The assistant enforces **strict server-side per-role function allowlists** defin
 - **Doctor (`AssistantRoleMode.Doctor` — Strictly Read-Only):** `GetMySchedule`, `GetMyAppointments`, `GetMyAppointmentDetails`.
 - **Disabled (`Admin`, `Receptionist`, `Accountant`):** Empty allowlist (`[]`).
 
-Any unknown tool is rejected with `tool_not_allowed`, and any cross-role tool call is rejected server-side with `tool_not_allowed_for_role` (or `requires_login` when a Guest attempts booking/personal status). See [SMART_ASSISTANT_ROLE_MATRIX.md](SMART_ASSISTANT_ROLE_MATRIX.md).
+Any unknown tool is rejected with `tool_not_allowed`, and any cross-role tool call is rejected server-side with `tool_not_allowed_for_role` (or `requires_login` when a Guest attempts booking/personal status). See [ROLE_MATRIX.md](ROLE_MATRIX.md).
 
 ---
 

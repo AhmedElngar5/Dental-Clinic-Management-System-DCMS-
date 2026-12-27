@@ -4,7 +4,7 @@
 
 **MediCare Smart Dental Assistant** (`مساعد ميدي كير الذكي لطب الأسنان`) is a secure, **role-aware**, bilingual (English LTR & Arabic RTL / Egyptian Arabic) hybrid AI assistant integrated directly into the existing **MediCare Dental Clinic Management System** (ASP.NET Core 10 + EF Core + SQL Server + React 19 / TypeScript).
 
-A single shared chatbot component and backend pipeline dynamically adapts to the authenticated user's **server-resolved role** (`Guest`, `Patient`, `Doctor`, or `Disabled` for Admin/non-clinical staff) using the verified JWT `ClaimsPrincipal`. See [SMART_ASSISTANT_ROLE_MATRIX.md](SMART_ASSISTANT_ROLE_MATRIX.md) for the complete permission matrix.
+A single shared chatbot component and backend pipeline dynamically adapts to the authenticated user's **server-resolved role** (`Guest`, `Patient`, `Doctor`, or `Disabled` for Admin/non-clinical staff) using the verified JWT `ClaimsPrincipal`. See [ROLE_MATRIX.md](ROLE_MATRIX.md) for the complete permission matrix.
 
 It does **not** bypass or duplicate existing domain services, database access, or security rules. Instead, it extends MediCare using a strict **AI-as-Interpreter / Backend-as-Authority** hybrid architecture.
 

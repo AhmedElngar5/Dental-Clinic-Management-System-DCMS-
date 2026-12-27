@@ -53,3 +53,7 @@ Thumbs.db
 ~$*
 logs/
 *.log
+
+# Local audit reports, screenshots & marketing media (keep local only)
+DCMS-Quality-Review/
+LinkedIn-Launch-Package/
