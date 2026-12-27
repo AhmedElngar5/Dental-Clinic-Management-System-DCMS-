@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using DentalClinic.API.Extensions;
 using DentalClinic.Application.Features.SmartAssistant;
+using DentalClinic.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -55,7 +56,9 @@ public sealed class ChatController : ControllerBase
     {
         var guestKey = ResolveGuestIsolationKey();
         var deleted = _assistant.ClearConversation(conversationId, guestKey);
-        return deleted ? NoContent() : NotFound();
+        if (!deleted)
+            throw new NotFoundException("Conversation", conversationId);
+        return NoContent();
     }
 
     private string ResolveGuestIsolationKey()

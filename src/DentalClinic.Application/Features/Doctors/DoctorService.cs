@@ -1,4 +1,5 @@
 using DentalClinic.Application.Common;
+using DentalClinic.Application.Features.SmartAssistant;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Entities;
@@ -82,8 +83,9 @@ public sealed class CreateDoctorRequestValidator : AbstractValidator<CreateDocto
         RuleFor(x => x.Specialization).NotEmpty().MaximumLength(100);
         RuleFor(x => x.LicenseNumber).NotEmpty().MaximumLength(50);
         RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
-        RuleFor(x => x.ConsultationFee).GreaterThanOrEqualTo(0m);
-        RuleFor(x => x.ColorHex).NotEmpty().MaximumLength(10);
+        RuleFor(x => x.ConsultationFee).GreaterThanOrEqualTo(0m).LessThanOrEqualTo(1_000_000m).PrecisionScale(18, 2, true);
+        RuleFor(x => x.ColorHex).NotEmpty().MaximumLength(10)
+            .Matches("^#[0-9A-Fa-f]{6}$").WithMessage("ColorHex must be a valid 6-digit hex color (e.g., #0D9488).");
     }
 }
 
@@ -107,6 +109,7 @@ public class DoctorService : IDoctorService
     private readonly ICurrentUserService _currentUser;
     private readonly IDateTimeProvider _dateTime;
     private readonly IAuditService _audit;
+    private readonly IDentalKnowledgeBase _knowledgeBase;
     private readonly IValidator<CreateDoctorRequest> _createValidator;
 
     public DoctorService(
@@ -115,6 +118,7 @@ public class DoctorService : IDoctorService
         ICurrentUserService currentUser,
         IDateTimeProvider dateTime,
         IAuditService audit,
+        IDentalKnowledgeBase knowledgeBase,
         IValidator<CreateDoctorRequest> createValidator)
     {
         _db = db;
@@ -122,6 +126,7 @@ public class DoctorService : IDoctorService
         _currentUser = currentUser;
         _dateTime = dateTime;
         _audit = audit;
+        _knowledgeBase = knowledgeBase;
         _createValidator = createValidator;
     }
 
@@ -188,7 +193,7 @@ public class DoctorService : IDoctorService
                 Specialization = request.Specialization.Trim(),
                 LicenseNumber = license,
                 Phone = request.Phone.Trim(),
-                ConsultationFee = request.ConsultationFee,
+                ConsultationFee = Math.Round(request.ConsultationFee, 2, MidpointRounding.AwayFromZero),
                 ColorHex = request.ColorHex.Trim(),
                 IsActive = true
             };
@@ -198,6 +203,7 @@ public class DoctorService : IDoctorService
             return entity;
         }, ct);
 
+        _knowledgeBase.Invalidate();
         await _audit.LogAsync("DoctorCreated", nameof(Doctor), createdId.Id.ToString(), null, new { createdId.DoctorCode, createdId.UserId }, ct: ct);
 
         return await GetByIdAsync(createdId.Id, ct);
@@ -213,10 +219,10 @@ public class DoctorService : IDoctorService
             throw new ValidationAppException("licenseNumber", "License number is required and cannot exceed 50 characters.");
         if (string.IsNullOrWhiteSpace(request.Phone) || request.Phone.Trim().Length > 30)
             throw new ValidationAppException("phone", "Phone is required and cannot exceed 30 characters.");
-        if (string.IsNullOrWhiteSpace(request.ColorHex) || request.ColorHex.Trim().Length > 10)
-            throw new ValidationAppException("colorHex", "Color hex is required and cannot exceed 10 characters.");
-        if (request.ConsultationFee < 0m)
-            throw new ValidationAppException("consultationFee", "Consultation fee cannot be negative.");
+        if (string.IsNullOrWhiteSpace(request.ColorHex) || !System.Text.RegularExpressions.Regex.IsMatch(request.ColorHex.Trim(), "^#[0-9A-Fa-f]{6}$"))
+            throw new ValidationAppException("colorHex", "ColorHex must be a valid 6-digit hex color (e.g., #0D9488).");
+        if (request.ConsultationFee < 0m || request.ConsultationFee > 1_000_000m || decimal.Round(request.ConsultationFee, 2) != request.ConsultationFee)
+            throw new ValidationAppException("consultationFee", "Consultation fee must be between 0 and 1,000,000 with at most 2 decimal places.");
 
         var doc = await _db.Doctors.FirstOrDefaultAsync(d => d.Id == id, ct)
             ?? throw new NotFoundException(nameof(Doctor), id);
@@ -228,19 +234,33 @@ public class DoctorService : IDoctorService
         if (await _db.Doctors.AnyAsync(d => d.Id != id && d.LicenseNumber == license, ct))
             throw new ConflictException($"License number '{license}' belongs to another doctor.");
 
-        doc.FullName = request.FullName.Trim();
-        doc.Specialization = request.Specialization.Trim();
         doc.Phone = request.Phone.Trim();
         doc.ColorHex = request.ColorHex.Trim();
 
         if (_currentUser.IsInRole(ClinicRoles.Admin))
         {
+            if (doc.IsActive && !request.IsActive)
+            {
+                var hasFutureBookings = await _db.Appointments.AnyAsync(a =>
+                    a.DoctorId == id &&
+                    a.StartAtUtc >= _dateTime.UtcNow &&
+                    a.Status != AppointmentStatus.Cancelled &&
+                    a.Status != AppointmentStatus.NoShow &&
+                    a.Status != AppointmentStatus.Rejected &&
+                    a.Status != AppointmentStatus.Completed, ct);
+                if (hasFutureBookings)
+                    throw new ConflictException("Cannot deactivate a doctor who has future active appointments. Reassign or cancel them first.");
+            }
+
+            doc.FullName = request.FullName.Trim();
+            doc.Specialization = request.Specialization.Trim();
             doc.LicenseNumber = license;
-            doc.ConsultationFee = request.ConsultationFee;
+            doc.ConsultationFee = Math.Round(request.ConsultationFee, 2, MidpointRounding.AwayFromZero);
             doc.IsActive = request.IsActive;
         }
 
         await _db.SaveChangesAsync(ct);
+        _knowledgeBase.Invalidate();
         await _audit.LogAsync("DoctorUpdated", nameof(Doctor), doc.Id.ToString(), ct: ct);
         return await GetByIdAsync(doc.Id, ct);
     }
@@ -250,11 +270,21 @@ public class DoctorService : IDoctorService
         ReplaceDoctorSchedulesRequest request,
         CancellationToken ct = default)
     {
-        var doctor = await _db.Doctors.Include(d => d.Schedules).FirstOrDefaultAsync(d => d.Id == doctorId, ct)
-            ?? throw new NotFoundException(nameof(Doctor), doctorId);
-
         if (request.Schedules is null)
             throw new ValidationAppException("schedules", "Schedules list is required.");
+
+        var requestedOpIds = request.Schedules
+            .Where(s => s.DefaultOperatoryId.HasValue)
+            .Select(s => s.DefaultOperatoryId!.Value)
+            .Distinct()
+            .ToList();
+
+        var validOpIds = requestedOpIds.Count == 0
+            ? new HashSet<int>()
+            : await _db.Operatories.AsNoTracking()
+                .Where(o => requestedOpIds.Contains(o.Id) && o.IsActive)
+                .Select(o => o.Id)
+                .ToHashSetAsync(ct);
 
         foreach (var item in request.Schedules)
         {
@@ -264,7 +294,7 @@ public class DoctorService : IDoctorService
             if (item.EndTime <= item.StartTime)
                 throw new ValidationAppException("schedules", $"End time must be after start time for {item.DayOfWeek}.");
 
-            if (item.DefaultOperatoryId.HasValue && !await _db.Operatories.AnyAsync(o => o.Id == item.DefaultOperatoryId.Value && o.IsActive, ct))
+            if (item.DefaultOperatoryId.HasValue && !validOpIds.Contains(item.DefaultOperatoryId.Value))
                 throw new NotFoundException(nameof(Operatory), item.DefaultOperatoryId.Value);
         }
 
@@ -279,21 +309,59 @@ public class DoctorService : IDoctorService
             }
         }
 
-        _db.DoctorSchedules.RemoveRange(doctor.Schedules);
-        foreach (var item in request.Schedules)
-        {
-            _db.DoctorSchedules.Add(new DoctorSchedule
-            {
-                DoctorId = doctorId,
-                DayOfWeek = item.DayOfWeek,
-                StartTime = item.StartTime,
-                EndTime = item.EndTime,
-                DefaultOperatoryId = item.DefaultOperatoryId,
-                IsActive = item.IsActive
-            });
-        }
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
 
-        await _db.SaveChangesAsync(ct);
+        await _db.ExecuteInTransactionAsync(async innerCt =>
+        {
+            await _db.AcquireBookingLockAsync(doctorId, null, innerCt);
+
+            var doctor = await _db.Doctors.Include(d => d.Schedules).FirstOrDefaultAsync(d => d.Id == doctorId, innerCt)
+                ?? throw new NotFoundException(nameof(Doctor), doctorId);
+
+            // Ensure no future active appointments are orphaned outside the new schedule windows
+            var futureAppts = await _db.Appointments.AsNoTracking()
+                .Where(a => a.DoctorId == doctorId &&
+                            a.StartAtUtc >= _dateTime.UtcNow &&
+                            a.Status != AppointmentStatus.Cancelled &&
+                            a.Status != AppointmentStatus.NoShow &&
+                            a.Status != AppointmentStatus.Rejected &&
+                            a.Status != AppointmentStatus.Completed)
+                .Select(a => new { a.Id, a.StartAtUtc, a.EndAtUtc })
+                .ToListAsync(innerCt);
+
+            foreach (var appt in futureAppts)
+            {
+                var startLocal = TimeZoneInfo.ConvertTimeFromUtc(appt.StartAtUtc, tz);
+                var endLocal = TimeZoneInfo.ConvertTimeFromUtc(appt.EndAtUtc, tz);
+                var st = TimeOnly.FromDateTime(startLocal);
+                var et = TimeOnly.FromDateTime(endLocal);
+                bool covered = request.Schedules.Any(s =>
+                    s.IsActive && s.DayOfWeek == startLocal.DayOfWeek && s.StartTime <= st && s.EndTime >= et);
+                if (!covered)
+                    throw new ConflictException($"Cannot update schedule: future active appointment #{appt.Id} on {startLocal:yyyy-MM-dd HH:mm} would fall outside working hours.");
+            }
+
+            _db.DoctorSchedules.RemoveRange(doctor.Schedules);
+            foreach (var item in request.Schedules)
+            {
+                _db.DoctorSchedules.Add(new DoctorSchedule
+                {
+                    DoctorId = doctorId,
+                    DayOfWeek = item.DayOfWeek,
+                    StartTime = item.StartTime,
+                    EndTime = item.EndTime,
+                    DefaultOperatoryId = item.DefaultOperatoryId,
+                    IsActive = item.IsActive
+                });
+            }
+
+            await _db.SaveChangesAsync(innerCt);
+            return true;
+        }, ct);
+
+        _knowledgeBase.Invalidate();
         await _audit.LogAsync("DoctorSchedulesUpdated", nameof(Doctor), doctorId.ToString(), ct: ct);
 
         return (await GetByIdAsync(doctorId, ct)).Schedules;
@@ -306,10 +374,14 @@ public class DoctorService : IDoctorService
 
         var q = _db.DoctorTimeOffs.AsNoTracking().Where(t => t.DoctorId == doctorId);
         if (fromUtc.HasValue)
-            q = q.Where(t => t.EndAtUtc >= fromUtc.Value);
+        {
+            var fromNorm = NormalizeUtc(fromUtc.Value);
+            q = q.Where(t => t.EndAtUtc >= fromNorm);
+        }
 
+        bool canSeeReason = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.DoctorId == doctorId;
         return await q.OrderBy(t => t.StartAtUtc)
-            .Select(t => new DoctorTimeOffDto(t.Id, t.DoctorId, t.StartAtUtc, t.EndAtUtc, t.Reason, t.IsApproved, t.CreatedAtUtc))
+            .Select(t => new DoctorTimeOffDto(t.Id, t.DoctorId, t.StartAtUtc, t.EndAtUtc, canSeeReason ? t.Reason : "Unavailable", t.IsApproved, t.CreatedAtUtc))
             .ToListAsync(ct);
     }
 
@@ -332,32 +404,49 @@ public class DoctorService : IDoctorService
         if (endUtc <= startUtc)
             throw new ValidationAppException("endAtUtc", "Time-off end time must be after start time.");
 
+        if (endUtc <= _dateTime.UtcNow)
+            throw new ValidationAppException("endAtUtc", "Time-off cannot be scheduled entirely in the past.");
+
         if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 250)
             throw new ValidationAppException("reason", "Time-off reason is required and cannot exceed 250 characters.");
 
-        var hasBookings = await _db.Appointments.AnyAsync(a =>
-            a.DoctorId == doctorId &&
-            a.Status != AppointmentStatus.Cancelled &&
-            a.Status != AppointmentStatus.NoShow &&
-            a.Status != AppointmentStatus.Rejected &&
-            a.StartAtUtc < endUtc &&
-            a.EndAtUtc > startUtc, ct);
-
-        if (hasBookings)
-            throw new ConflictException("Doctor has existing active appointments during the requested time-off window. Reschedule or cancel them first.");
-
-        var entity = new DoctorTimeOff
+        var entity = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
-            DoctorId = doctorId,
-            StartAtUtc = startUtc,
-            EndAtUtc = endUtc,
-            Reason = request.Reason.Trim(),
-            IsApproved = true,
-            CreatedAtUtc = _dateTime.UtcNow
-        };
+            await _db.AcquireBookingLockAsync(doctorId, null, innerCt);
 
-        _db.DoctorTimeOffs.Add(entity);
-        await _db.SaveChangesAsync(ct);
+            var hasOverlap = await _db.DoctorTimeOffs.AnyAsync(t =>
+                t.DoctorId == doctorId &&
+                t.StartAtUtc < endUtc &&
+                t.EndAtUtc > startUtc, innerCt);
+            if (hasOverlap)
+                throw new ConflictException("An overlapping time-off window already exists for this doctor.");
+
+            var hasBookings = await _db.Appointments.AnyAsync(a =>
+                a.DoctorId == doctorId &&
+                a.Status != AppointmentStatus.Cancelled &&
+                a.Status != AppointmentStatus.NoShow &&
+                a.Status != AppointmentStatus.Rejected &&
+                a.StartAtUtc < endUtc &&
+                a.EndAtUtc > startUtc, innerCt);
+
+            if (hasBookings)
+                throw new ConflictException("Doctor has existing active appointments during the requested time-off window. Reschedule or cancel them first.");
+
+            var created = new DoctorTimeOff
+            {
+                DoctorId = doctorId,
+                StartAtUtc = startUtc,
+                EndAtUtc = endUtc,
+                Reason = request.Reason.Trim(),
+                IsApproved = true,
+                CreatedAtUtc = _dateTime.UtcNow
+            };
+
+            _db.DoctorTimeOffs.Add(created);
+            await _db.SaveChangesAsync(innerCt);
+            return created;
+        }, ct);
+
         await _audit.LogAsync("DoctorTimeOffCreated", nameof(DoctorTimeOff), entity.Id.ToString(), ct: ct);
 
         return new DoctorTimeOffDto(entity.Id, entity.DoctorId, entity.StartAtUtc, entity.EndAtUtc, entity.Reason, entity.IsApproved, entity.CreatedAtUtc);
@@ -387,10 +476,13 @@ public class DoctorService : IDoctorService
             .FirstOrDefaultAsync(d => d.Id == doctorId && d.IsActive, ct)
             ?? throw new NotFoundException(nameof(Doctor), doctorId);
 
-        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstAsync(ct);
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
         int slotDuration = durationMinutes ?? settings.DefaultSlotMinutes;
         if (slotDuration is < 10 or > 480)
             throw new ValidationAppException("durationMinutes", "Duration must be between 10 and 480 minutes.");
+        if (slotDuration % 5 != 0)
+            throw new ValidationAppException("durationMinutes", "Duration must be a multiple of 5 minutes.");
 
         var tz = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
         var schedulesForDay = doctor.Schedules

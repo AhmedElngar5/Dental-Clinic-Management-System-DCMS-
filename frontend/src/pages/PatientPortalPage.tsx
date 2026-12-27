@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -48,28 +48,20 @@ import type {
   Prescription,
   TreatmentPlan
 } from '../types/api';
-
-interface OpenSlot {
-  startAtUtc: string;
-  endAtUtc: string;
-  suggestedOperatoryId: number | null;
-}
-
-function parseUtc(iso: string) {
-  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
-}
-
-function toLocalIsoDate(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
+import {
+  parseUtc,
+  toLocalIsoDate,
+  translateService as translateDentalService,
+  translateSpecialty as translateDentalSpecialty,
+  type OpenSlot
+} from '../utils/clinical';
 
 export function PatientDashboardPage() {
   const { user } = useAuth();
   const { t, formatDate, formatNumber, formatTime } = useLanguage();
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [totalAppointmentsCount, setTotalAppointmentsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'upcoming' | 'history' | 'all'>('upcoming');
   const [error, setError] = useState<string | null>(null);
@@ -77,44 +69,64 @@ export function PatientDashboardPage() {
 
   const [cancellingAppt, setCancellingAppt] = useState<Appointment | null>(null);
   const [reschedulingAppt, setReschedulingAppt] = useState<Appointment | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
   const [rescheduleSlots, setRescheduleSlots] = useState<OpenSlot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<OpenSlot | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const slotAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => {
+      window.clearInterval(id);
+      slotAbortRef.current?.abort();
+    };
+  }, []);
 
   const translateSpecialty = useCallback(
-    (spec?: string) => {
-      if (!spec) return '';
-      const key = `dentalSpecialty.${spec}` as TranslationKey;
-      const val = t(key);
-      return val === key ? spec : val;
-    },
+    (spec?: string) => translateDentalSpecialty(t, spec),
     [t]
   );
 
   const translateService = useCallback(
-    (svc: string) => {
-      const key = `dentalService.${svc}` as TranslationKey;
-      const val = t(key);
-      return val === key ? svc : val;
+    (svc: string) => translateDentalService(t, svc),
+    [t]
+  );
+
+  const loadAppointments = useCallback(
+    (signal?: AbortSignal) => {
+      setLoading(true);
+      apiFetch<PagedResult<Appointment>>('/api/appointments?pageSize=100&sortDescending=true', {
+        signal
+      })
+        .then((res) => {
+          if (signal?.aborted) return;
+          setAppointments(res.items);
+          setTotalAppointmentsCount(res.totalCount);
+          setNowMs(Date.now());
+        })
+        .catch((e) => {
+          if (!signal?.aborted) {
+            setError(e instanceof Error ? e.message : t('common.somethingWentWrong'));
+          }
+        })
+        .finally(() => {
+          if (!signal?.aborted) setLoading(false);
+        });
     },
     [t]
   );
 
-  const loadAppointments = useCallback(() => {
-    setLoading(true);
-    apiFetch<PagedResult<Appointment>>('/api/appointments?pageSize=100&sortDescending=true')
-      .then((res) => setAppointments(res.items))
-      .catch((e) => setError(e instanceof Error ? e.message : t('common.somethingWentWrong')))
-      .finally(() => setLoading(false));
-  }, [t]);
-
   useEffect(() => {
-    loadAppointments();
+    const controller = new AbortController();
+    loadAppointments(controller.signal);
+    return () => controller.abort();
   }, [loadAppointments]);
 
-  const nowMs = Date.now();
   const upcomingAppts = useMemo(
     () =>
       appointments
@@ -131,15 +143,16 @@ export function PatientDashboardPage() {
     [appointments, nowMs]
   );
 
-  const pendingCount = useMemo(() => appointments.filter((a) => a.status === 1).length, [appointments]);
-  const confirmedCount = useMemo(() => appointments.filter((a) => a.status === 2).length, [appointments]);
+  const pendingCount = useMemo(() => upcomingAppts.filter((a) => a.status === 1).length, [upcomingAppts]);
+  const confirmedCount = useMemo(() => upcomingAppts.filter((a) => a.status === 2).length, [upcomingAppts]);
   const completedCount = useMemo(() => appointments.filter((a) => a.status === 4).length, [appointments]);
 
   const visibleList = tab === 'upcoming' ? upcomingAppts : tab === 'history' ? historyAppts : appointments;
 
   const handleConfirmCancel = async (reason: string) => {
-    if (!cancellingAppt) return;
+    if (!cancellingAppt || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -151,7 +164,7 @@ export function PatientDashboardPage() {
       setSuccessMsg(t('patientPortal.cancelSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.cancelFailed'));
+      setModalError(err instanceof Error ? err.message : t('appts.cancelFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -160,21 +173,35 @@ export function PatientDashboardPage() {
   const fetchRescheduleSlots = useCallback(
     (doctorId: number, dateStr: string, duration: number) => {
       if (!dateStr) return;
+      slotAbortRef.current?.abort();
+      const controller = new AbortController();
+      slotAbortRef.current = controller;
       setLoadingSlots(true);
+      setSlotsError(null);
       setSelectedSlot(null);
       apiFetch<OpenSlot[]>(
-        `/api/doctors/${doctorId}/availability?date=${encodeURIComponent(dateStr)}&durationMinutes=${duration}`
+        `/api/doctors/${doctorId}/availability?date=${encodeURIComponent(dateStr)}&durationMinutes=${duration}`,
+        { signal: controller.signal }
       )
-        .then(setRescheduleSlots)
-        .catch(() => setRescheduleSlots([]))
-        .finally(() => setLoadingSlots(false));
+        .then((res) => {
+          if (!controller.signal.aborted) setRescheduleSlots(res);
+        })
+        .catch((e) => {
+          if (controller.signal.aborted) return;
+          setRescheduleSlots([]);
+          setSlotsError(e instanceof Error ? e.message : t('findDentist.slotsError'));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoadingSlots(false);
+        });
     },
-    []
+    [t]
   );
 
   const openReschedule = (appt: Appointment) => {
     const dt = parseUtc(appt.startAtUtc);
     const localDate = toLocalIsoDate(dt);
+    setModalError(null);
     setReschedulingAppt(appt);
     setRescheduleDate(localDate);
     setSelectedSlot(null);
@@ -185,6 +212,7 @@ export function PatientDashboardPage() {
     e.preventDefault();
     if (!reschedulingAppt || !selectedSlot || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -192,7 +220,7 @@ export function PatientDashboardPage() {
         method: 'PUT',
         body: JSON.stringify({
           doctorId: reschedulingAppt.doctorId,
-          operatoryId: null,
+          operatoryId: selectedSlot.suggestedOperatoryId ?? reschedulingAppt.operatoryId ?? null,
           startAtUtc: selectedSlot.startAtUtc,
           durationMinutes: reschedulingAppt.durationMinutes,
           visitType: reschedulingAppt.visitType,
@@ -205,7 +233,7 @@ export function PatientDashboardPage() {
       setSuccessMsg(t('patientPortal.rescheduleSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.rescheduleFailed'));
+      setModalError(err instanceof Error ? err.message : t('appts.rescheduleFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -298,6 +326,16 @@ export function PatientDashboardPage() {
         />
 
         <div className="mt-5">
+          {totalAppointmentsCount > appointments.length && (
+            <div className="mb-3">
+              <Alert variant="info">
+                {t('patientPortal.appointmentsOverflowHint', {
+                  shown: formatNumber(appointments.length),
+                  total: formatNumber(totalAppointmentsCount)
+                })}
+              </Alert>
+            </div>
+          )}
           {loading ? (
             <LoadingState label={t('common.loading')} />
           ) : visibleList.length === 0 ? (
@@ -408,7 +446,10 @@ export function PatientDashboardPage() {
                           size="xs"
                           variant="danger"
                           leftIcon={<XCircle className="w-3.5 h-3.5" />}
-                          onClick={() => setCancellingAppt(appt)}
+                          onClick={() => {
+                            setModalError(null);
+                            setCancellingAppt(appt);
+                          }}
                         >
                           {t('patientPortal.cancelBtn')}
                         </Button>
@@ -425,8 +466,14 @@ export function PatientDashboardPage() {
       {/* Cancel Appointment Modal */}
       <ConfirmReasonModal
         open={Boolean(cancellingAppt)}
-        onClose={() => !submitting && setCancellingAppt(null)}
+        onClose={() => {
+          if (!submitting) {
+            setCancellingAppt(null);
+            setModalError(null);
+          }
+        }}
         onConfirm={handleConfirmCancel}
+        error={modalError}
         title={t('appts.cancelModalTitle')}
         description={t('appts.cancelModalDesc')}
         reasonLabel={t('appts.cancelReasonLabel')}
@@ -439,10 +486,17 @@ export function PatientDashboardPage() {
       {/* Reschedule Appointment Modal */}
       <Modal
         open={Boolean(reschedulingAppt)}
-        onClose={() => !submitting && setReschedulingAppt(null)}
+        onClose={() => {
+          if (!submitting) {
+            setReschedulingAppt(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={
           reschedulingAppt
-            ? t('appts.rescheduleModalTitle', { patient: reschedulingAppt.doctorName })
+            ? t('patientPortal.rescheduleModalTitle', { doctor: reschedulingAppt.doctorName })
             : ''
         }
         description={t('appts.rescheduleModalDesc')}
@@ -473,6 +527,13 @@ export function PatientDashboardPage() {
       >
         {reschedulingAppt && (
           <form id="patient-reschedule-form" onSubmit={handleRescheduleSubmit} className="space-y-4">
+            <Alert variant="info">
+              {t('patientPortal.currentApptSummary', {
+                date: formatDate(parseUtc(reschedulingAppt.startAtUtc)),
+                time: formatTime(parseUtc(reschedulingAppt.startAtUtc)),
+                service: translateService(reschedulingAppt.visitType)
+              })}
+            </Alert>
             <FormField label={t('appts.fieldDate')} htmlFor="resched-date" required>
               <Input
                 id="resched-date"
@@ -492,6 +553,8 @@ export function PatientDashboardPage() {
               <div className="text-xs font-bold text-ink-700">{t('findDentist.step2Slot')}</div>
               {loadingSlots ? (
                 <div className="text-xs text-ink-500 py-3">{t('findDentist.loadingSlots')}</div>
+              ) : slotsError ? (
+                <Alert variant="danger">{slotsError}</Alert>
               ) : rescheduleSlots.length === 0 ? (
                 <Alert variant="warning">{t('findDentist.noSlotsForDate')}</Alert>
               ) : (
@@ -538,22 +601,37 @@ export function PatientRecordsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!patientId) return;
+    if (!patientId) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
     setLoading(true);
-    Promise.all([
-      apiFetch<MedicalRecord[]>(`/api/patients/${patientId}/medical-records`),
-      apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`),
-      apiFetch<Prescription[]>(`/api/patients/${patientId}/prescriptions`),
-      apiFetch<{ currencyCode?: string }>('/api/clinic/settings').catch(() => ({ currencyCode: 'EGP' }))
+    setError(null);
+    Promise.allSettled([
+      apiFetch<MedicalRecord[]>(`/api/patients/${patientId}/medical-records`, { signal: controller.signal }),
+      apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`, { signal: controller.signal }),
+      apiFetch<Prescription[]>(`/api/patients/${patientId}/prescriptions`, { signal: controller.signal }),
+      apiFetch<{ currencyCode?: string }>('/api/clinic/settings', { signal: controller.signal })
     ])
-      .then(([recs, planRes, rxs, settings]) => {
-        setRecords(recs);
-        setPlans(planRes.items);
-        setPrescriptions(rxs);
-        if (settings.currencyCode) setCurrency(settings.currencyCode);
+      .then(([recsRes, plansRes, rxsRes, settingsRes]) => {
+        if (controller.signal.aborted) return;
+        const errors: string[] = [];
+        if (recsRes.status === 'fulfilled') setRecords(recsRes.value);
+        else errors.push(recsRes.reason instanceof Error ? recsRes.reason.message : t('common.loadFailed'));
+        if (plansRes.status === 'fulfilled') setPlans(plansRes.value.items);
+        else errors.push(plansRes.reason instanceof Error ? plansRes.reason.message : t('common.loadFailed'));
+        if (rxsRes.status === 'fulfilled') setPrescriptions(rxsRes.value);
+        else errors.push(rxsRes.reason instanceof Error ? rxsRes.reason.message : t('common.loadFailed'));
+        if (settingsRes.status === 'fulfilled' && settingsRes.value.currencyCode) {
+          setCurrency(settingsRes.value.currencyCode);
+        }
+        if (errors.length > 0) setError(errors[0]);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : t('common.somethingWentWrong')))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [patientId, t]);
 
   if (!patientId) {
@@ -602,7 +680,7 @@ export function PatientRecordsPage() {
         />
 
         <div className="mt-5">
-          {tab === 'chart' && <FdiOdontogram patientId={patientId} canEdit={false} />}
+          {tab === 'chart' && <FdiOdontogram patientId={patientId} canEdit={false} currency={currency} />}
 
           {tab === 'records' &&
             (loading ? (
@@ -789,6 +867,7 @@ export function PatientRecordsPage() {
       <Modal
         open={Boolean(printRx)}
         onClose={() => setPrintRx(null)}
+        printable
         title={printRx ? `${t('patientPortal.printRx')} — ${printRx.prescriptionNumber}` : ''}
         size="md"
         footer={
@@ -812,7 +891,7 @@ export function PatientRecordsPage() {
             <div className="flex flex-wrap justify-between gap-2 pb-3 border-b border-porcelain-200">
               <div>
                 <div className="font-bold text-ink-950">{t('app.name')}</div>
-                <div className="text-xs text-ink-500">{printRx.doctorName} · {printRx.doctorSpecialization}</div>
+                <div className="text-xs text-ink-500">{printRx.doctorName} · {translateDentalSpecialty(t, printRx.doctorSpecialization)}</div>
               </div>
               <div className="text-end text-xs">
                 <CodePill code={printRx.prescriptionNumber} />
@@ -867,10 +946,15 @@ export function PatientProfileViewPage() {
   });
 
   useEffect(() => {
-    if (!patientId) return;
+    if (!patientId) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
     setLoading(true);
-    apiFetch<PatientDetail>(`/api/patients/${patientId}`)
+    apiFetch<PatientDetail>(`/api/patients/${patientId}`, { signal: controller.signal })
       .then((p) => {
+        if (controller.signal.aborted) return;
         setDetail(p);
         setForm({
           firstName: p.firstName,
@@ -885,8 +969,15 @@ export function PatientProfileViewPage() {
           emergencyContactPhone: p.emergencyContactPhone ?? ''
         });
       })
-      .catch((e) => setError(e instanceof Error ? e.message : t('p360.loadFailed')))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setError(e instanceof Error ? e.message : t('p360.loadFailed'));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [patientId, t]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -930,6 +1021,14 @@ export function PatientProfileViewPage() {
     return (
       <Card>
         <LoadingState />
+      </Card>
+    );
+  }
+
+  if (!patientId) {
+    return (
+      <Card>
+        <Alert variant="warning">{t('p360.unavailableTitle')}</Alert>
       </Card>
     );
   }
@@ -987,6 +1086,7 @@ export function PatientProfileViewPage() {
               <Input
                 id="mp-dob"
                 type="date"
+                max={toLocalIsoDate()}
                 required
                 value={form.dateOfBirth}
                 onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
@@ -1034,9 +1134,10 @@ export function PatientProfileViewPage() {
                 onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })}
               />
             </FormField>
-            <FormField label={`${t('p360.fieldEmergencyContact')} (${t('patients.fieldPhone')})`} htmlFor="mp-ec-phone">
+            <FormField label={t('p360.fieldEmergencyPhone')} htmlFor="mp-ec-phone">
               <Input
                 id="mp-ec-phone"
+                type="tel"
                 dir="ltr"
                 value={form.emergencyContactPhone}
                 onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })}

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Exceptions;
 
 namespace DentalClinic.API.Services;
 
@@ -25,7 +26,7 @@ public class CurrentUserService : ICurrentUserService
     }
 
     public int UserIdRequired =>
-        UserId ?? throw new UnauthorizedAccessException("Authenticated user identifier claim is missing.");
+        UserId ?? throw new UnauthorizedException("Authenticated user identifier claim is missing.");
 
     public string? Email =>
         Principal?.FindFirstValue(ClaimTypes.Email) ?? Principal?.FindFirstValue("email");

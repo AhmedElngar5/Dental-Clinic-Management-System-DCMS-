@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -29,6 +29,7 @@ import {
   EmptyState,
   LoadingState,
   PageHeader,
+  SegmentedControl,
   StatCard,
   Table,
   TableBody,
@@ -48,6 +49,14 @@ import type {
   PagedResult,
   RevenueReport
 } from '../types/api';
+import {
+  DAY_KEYS,
+  parseUtc,
+  toLocalIsoDate,
+  translateService,
+  translateSpecialty,
+  type OpenSlot
+} from '../utils/clinical';
 
 const PAYMENT_METHOD_KEYS: Record<number, TranslationKey> = {
   1: 'status.paymentMethod.1',
@@ -57,26 +66,6 @@ const PAYMENT_METHOD_KEYS: Record<number, TranslationKey> = {
   5: 'status.paymentMethod.5',
   6: 'status.paymentMethod.6'
 };
-
-const DAY_KEYS: TranslationKey[] = [
-  'days.0',
-  'days.1',
-  'days.2',
-  'days.3',
-  'days.4',
-  'days.5',
-  'days.6'
-];
-
-interface OpenSlot {
-  startAtUtc: string;
-  endAtUtc: string;
-  suggestedOperatoryId: number | null;
-}
-
-function parseUtc(iso: string) {
-  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
-}
 
 export function DashboardPage() {
   const { user, hasRole } = useAuth();
@@ -98,10 +87,26 @@ export function DashboardPage() {
   const [todayQueue, setTodayQueue] = useState<Appointment[]>([]);
   const [upcomingQueue, setUpcomingQueue] = useState<Appointment[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [revenueError, setRevenueError] = useState<string | null>(null);
+  const [docPerfError, setDocPerfError] = useState<string | null>(null);
   const [myDoctor, setMyDoctor] = useState<Doctor | null>(null);
   const [todaySlots, setTodaySlots] = useState<OpenSlot[]>([]);
   const [rejectingApptId, setRejectingApptId] = useState<number | null>(null);
   const [rejectSubmitting, setRejectSubmitting] = useState(false);
+  const [rejectError, setRejectError] = useState<string | null>(null);
+  const [busyApptIds, setBusyApptIds] = useState<Set<number>>(() => new Set());
+  const queueInitializedRef = useRef(false);
+  const queueAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      queueAbortRef.current?.abort();
+    };
+  }, []);
 
   const canSeeRevenue = hasRole('Admin', 'Accountant');
   const canSeeDocPerf = hasRole('Admin', 'Doctor');
@@ -109,44 +114,60 @@ export function DashboardPage() {
 
   const loadRoleQueueData = useCallback(() => {
     if (!isDoctorWorkspace && !isReceptionWorkspace) return;
+    queueAbortRef.current?.abort();
+    const controller = new AbortController();
+    queueAbortRef.current = controller;
     setLoadingQueue(true);
+    setQueueError(null);
 
-    const now = new Date();
-    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-      now.getDate()
-    ).padStart(2, '0')}`;
-    const todayStartIso = new Date(`${localDate}T00:00:00`).toISOString();
-    const todayEndIso = new Date(`${localDate}T23:59:59`).toISOString();
+    const localDate = toLocalIsoDate(new Date());
+    const todayStartIso = new Date(`${localDate}T00:00:00.000`).toISOString();
+    const todayEndIso = new Date(`${localDate}T23:59:59.999`).toISOString();
 
     if (isDoctorWorkspace && user?.doctorId) {
       Promise.all([
         apiFetch<PagedResult<Appointment>>(
           `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
             todayStartIso
-          )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=50`
+          )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=100`,
+          { signal: controller.signal }
         ),
         apiFetch<PagedResult<Appointment>>(
           `/api/appointments?doctorId=${user.doctorId}&fromUtc=${encodeURIComponent(
             todayStartIso
-          )}&pageSize=50`
+          )}&pageSize=100`,
+          { signal: controller.signal }
         ),
-        apiFetch<Doctor>(`/api/doctors/${user.doctorId}`),
+        apiFetch<Doctor>(`/api/doctors/${user.doctorId}`, { signal: controller.signal }),
         apiFetch<OpenSlot[]>(
-          `/api/doctors/${user.doctorId}/availability?date=${localDate}&durationMinutes=30`
+          `/api/doctors/${user.doctorId}/availability?date=${localDate}&durationMinutes=30`,
+          { signal: controller.signal }
         )
       ])
         .then(([todayRes, upRes, docProfile, slots]) => {
+          if (controller.signal.aborted || !isMountedRef.current) return;
           const activeUpcoming = upRes.items.filter((a) => a.status <= 3);
           setTodayQueue(todayRes.items);
           setUpcomingQueue(activeUpcoming);
           setMyDoctor(docProfile);
           setTodaySlots(slots);
-          if (todayRes.items.length === 0 && activeUpcoming.length > 0) {
-            setQueueMode('upcoming');
+          if (!queueInitializedRef.current) {
+            queueInitializedRef.current = true;
+            if (todayRes.items.length === 0 && activeUpcoming.length > 0) {
+              setQueueMode('upcoming');
+            }
           }
         })
-        .catch(() => {})
-        .finally(() => setLoadingQueue(false));
+        .catch((e) => {
+          if (!controller.signal.aborted && isMountedRef.current) {
+            setQueueError(e instanceof Error ? e.message : t('common.loadFailed'));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted && isMountedRef.current) {
+            setLoadingQueue(false);
+          }
+        });
       return;
     }
 
@@ -155,24 +176,38 @@ export function DashboardPage() {
         apiFetch<PagedResult<Appointment>>(
           `/api/appointments?fromUtc=${encodeURIComponent(
             todayStartIso
-          )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=50`
+          )}&toUtc=${encodeURIComponent(todayEndIso)}&pageSize=100`,
+          { signal: controller.signal }
         ),
         apiFetch<PagedResult<Appointment>>(
-          `/api/appointments?fromUtc=${encodeURIComponent(todayStartIso)}&pageSize=20`
+          `/api/appointments?fromUtc=${encodeURIComponent(todayStartIso)}&pageSize=100`,
+          { signal: controller.signal }
         )
       ])
         .then(([todayRes, upRes]) => {
+          if (controller.signal.aborted || !isMountedRef.current) return;
           const activeUpcoming = upRes.items.filter((a) => a.status <= 3);
           setTodayQueue(todayRes.items);
           setUpcomingQueue(activeUpcoming);
-          if (todayRes.items.length === 0 && activeUpcoming.length > 0) {
-            setQueueMode('upcoming');
+          if (!queueInitializedRef.current) {
+            queueInitializedRef.current = true;
+            if (todayRes.items.length === 0 && activeUpcoming.length > 0) {
+              setQueueMode('upcoming');
+            }
           }
         })
-        .catch(() => {})
-        .finally(() => setLoadingQueue(false));
+        .catch((e) => {
+          if (!controller.signal.aborted && isMountedRef.current) {
+            setQueueError(e instanceof Error ? e.message : t('common.loadFailed'));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted && isMountedRef.current) {
+            setLoadingQueue(false);
+          }
+        });
     }
-  }, [isDoctorWorkspace, isReceptionWorkspace, user?.doctorId]);
+  }, [isDoctorWorkspace, isReceptionWorkspace, user?.doctorId, t]);
 
   useEffect(() => {
     let active = true;
@@ -186,16 +221,17 @@ export function DashboardPage() {
 
     if (canSeeDocPerf) {
       setLoadingDocPerf(true);
+      setDocPerfError(null);
       apiFetch<DoctorPerformance[]>('/api/reports/doctors')
         .then((dp) => active && setDocPerf(dp))
-        .catch(() => {})
+        .catch((e) => active && setDocPerfError(e instanceof Error ? e.message : t('common.loadFailed')))
         .finally(() => active && setLoadingDocPerf(false));
     }
 
     return () => {
       active = false;
     };
-  }, [canSeeDocPerf]);
+  }, [canSeeDocPerf, t]);
 
   useEffect(() => {
     loadRoleQueueData();
@@ -204,34 +240,51 @@ export function DashboardPage() {
   useEffect(() => {
     let active = true;
     if (canSeeRevenue) {
+      setRevenueError(null);
       apiFetch<RevenueReport>(`/api/reports/revenue?groupBy=${groupBy}`)
         .then((r) => active && setRevenue(r))
-        .catch(() => {});
+        .catch((e) => active && setRevenueError(e instanceof Error ? e.message : t('common.loadFailed')));
     }
     return () => {
       active = false;
     };
-  }, [canSeeRevenue, groupBy]);
+  }, [canSeeRevenue, groupBy, t]);
 
   const handleDoctorQueueStatus = async (appointmentId: number, newStatus: number) => {
+    if (busyApptIds.has(appointmentId)) return;
     setError(null);
     setSuccessMsg(null);
+    setBusyApptIds((prev) => new Set(prev).add(appointmentId));
     try {
       await apiFetch(`/api/appointments/${appointmentId}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ newStatus, cancellationReason: null })
       });
+      if (!isMountedRef.current) return;
       setSuccessMsg(t('appts.statusUpdatedSuccess'));
       loadRoleQueueData();
-      apiFetch<DashboardSummary>('/api/reports/dashboard').then(setSummary).catch(() => {});
+      apiFetch<DashboardSummary>('/api/reports/dashboard')
+        .then((s) => isMountedRef.current && setSummary(s))
+        .catch(() => {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+      if (isMountedRef.current) {
+        setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyApptIds((prev) => {
+          const next = new Set(prev);
+          next.delete(appointmentId);
+          return next;
+        });
+      }
     }
   };
 
   const handleConfirmDoctorReject = async (reason: string) => {
     if (!rejectingApptId || rejectSubmitting) return;
     setError(null);
+    setRejectError(null);
     setSuccessMsg(null);
     setRejectSubmitting(true);
     try {
@@ -244,7 +297,7 @@ export function DashboardPage() {
       loadRoleQueueData();
       apiFetch<DashboardSummary>('/api/reports/dashboard').then(setSummary).catch(() => {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+      setRejectError(err instanceof Error ? err.message : t('appts.statusFailed'));
     } finally {
       setRejectSubmitting(false);
     }
@@ -474,34 +527,29 @@ export function DashboardPage() {
                       : t('desk.queueSubtitleUpcoming')
                   }
                   action={
-                    <div className="inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200">
-                      <button
-                        type="button"
-                        onClick={() => setQueueMode('today')}
-                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
-                          queueMode === 'today'
-                            ? 'bg-cypress-900 text-white shadow-xs'
-                            : 'text-ink-700 hover:text-ink-950'
-                        }`}
-                      >
-                        {t('docDash.todayMode')} ({formatNumber(todayQueue.length)})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setQueueMode('upcoming')}
-                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
-                          queueMode === 'upcoming'
-                            ? 'bg-cypress-900 text-white shadow-xs'
-                            : 'text-ink-700 hover:text-ink-950'
-                        }`}
-                      >
-                        {t('docDash.upcomingMode')} ({formatNumber(upcomingQueue.length)})
-                      </button>
-                    </div>
+                    <SegmentedControl
+                      ariaLabel={t('desk.queueTitle')}
+                      size="xs"
+                      value={queueMode}
+                      onChange={setQueueMode}
+                      options={[
+                        { id: 'today', label: `${t('docDash.todayMode')} (${formatNumber(todayQueue.length)})` },
+                        { id: 'upcoming', label: `${t('docDash.upcomingMode')} (${formatNumber(upcomingQueue.length)})` }
+                      ]}
+                    />
                   }
                 />
 
-                {loadingQueue ? (
+                {queueError ? (
+                  <Alert variant="danger">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>{queueError}</span>
+                      <Button size="xs" variant="outline" onClick={loadRoleQueueData}>
+                        {t('common.retry')}
+                      </Button>
+                    </div>
+                  </Alert>
+                ) : loadingQueue ? (
                   <LoadingState />
                 ) : activeQueue.length === 0 ? (
                   <EmptyState
@@ -530,7 +578,7 @@ export function DashboardPage() {
                               <div className="text-xs font-bold text-ink-950 dcms-tabular">
                                 {formatTime(startDt)}
                               </div>
-                              <div className="text-[10px] text-ink-500 dcms-tabular">
+                              <div className="text-[11px] text-ink-500 dcms-tabular">
                                 {queueMode === 'upcoming'
                                   ? formatDate(startDt, { month: 'short', day: 'numeric' })
                                   : t('common.minutesShort', {
@@ -561,7 +609,7 @@ export function DashboardPage() {
                               <div className="text-xs text-ink-500 flex flex-wrap items-center gap-2">
                                 <span className="font-medium text-ink-700">{appt.doctorName}</span>
                                 <span>·</span>
-                                <span>{appt.visitType}</span>
+                                <span>{translateService(t, appt.visitType)}</span>
                                 <span>·</span>
                                 <span>{appt.operatoryName ?? t('appts.unassignedChair')}</span>
                                 <AppointmentStatusBadge status={appt.status} />
@@ -574,6 +622,7 @@ export function DashboardPage() {
                               <Button
                                 size="xs"
                                 variant="secondary"
+                                disabled={busyApptIds.has(appt.id)}
                                 onClick={() => void handleDoctorQueueStatus(appt.id, 2)}
                               >
                                 {t('appts.actionConfirm')}
@@ -583,6 +632,7 @@ export function DashboardPage() {
                               <Button
                                 size="xs"
                                 variant="warning"
+                                disabled={busyApptIds.has(appt.id)}
                                 onClick={() => void handleDoctorQueueStatus(appt.id, 3)}
                               >
                                 {t('appts.actionCheckIn')}
@@ -658,34 +708,29 @@ export function DashboardPage() {
                       : t('docDash.queueSubtitleUpcoming')
                   }
                   action={
-                    <div className="inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200">
-                      <button
-                        type="button"
-                        onClick={() => setQueueMode('today')}
-                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
-                          queueMode === 'today'
-                            ? 'bg-cypress-900 text-white shadow-xs'
-                            : 'text-ink-700 hover:text-ink-950'
-                        }`}
-                      >
-                        {t('docDash.todayMode')} ({formatNumber(todayQueue.length)})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setQueueMode('upcoming')}
-                        className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
-                          queueMode === 'upcoming'
-                            ? 'bg-cypress-900 text-white shadow-xs'
-                            : 'text-ink-700 hover:text-ink-950'
-                        }`}
-                      >
-                        {t('docDash.upcomingMode')} ({formatNumber(upcomingQueue.length)})
-                      </button>
-                    </div>
+                    <SegmentedControl
+                      ariaLabel={t('docDash.queueTitle')}
+                      size="xs"
+                      value={queueMode}
+                      onChange={setQueueMode}
+                      options={[
+                        { id: 'today', label: `${t('docDash.todayMode')} (${formatNumber(todayQueue.length)})` },
+                        { id: 'upcoming', label: `${t('docDash.upcomingMode')} (${formatNumber(upcomingQueue.length)})` }
+                      ]}
+                    />
                   }
                 />
 
-                {loadingQueue ? (
+                {queueError ? (
+                  <Alert variant="danger">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>{queueError}</span>
+                      <Button size="xs" variant="outline" onClick={loadRoleQueueData}>
+                        {t('common.retry')}
+                      </Button>
+                    </div>
+                  </Alert>
+                ) : loadingQueue ? (
                   <LoadingState />
                 ) : activeQueue.length === 0 ? (
                   <EmptyState
@@ -707,7 +752,7 @@ export function DashboardPage() {
                               <div className="text-xs font-bold text-ink-950 dcms-tabular">
                                 {formatTime(startDt)}
                               </div>
-                              <div className="text-[10px] text-ink-500 dcms-tabular">
+                              <div className="text-[11px] text-ink-500 dcms-tabular">
                                 {queueMode === 'upcoming'
                                   ? formatDate(startDt, { month: 'short', day: 'numeric' })
                                   : t('common.minutesShort', {
@@ -736,7 +781,7 @@ export function DashboardPage() {
                                 )}
                               </div>
                               <div className="text-xs text-ink-500 flex flex-wrap items-center gap-2">
-                                <span>{appt.visitType}</span>
+                                <span>{translateService(t, appt.visitType)}</span>
                                 <span>·</span>
                                 <span>{appt.operatoryName ?? t('appts.unassignedChair')}</span>
                                 <AppointmentStatusBadge status={appt.status} />
@@ -749,6 +794,7 @@ export function DashboardPage() {
                               <Button
                                 size="xs"
                                 variant="secondary"
+                                disabled={busyApptIds.has(appt.id)}
                                 leftIcon={<Check className="w-3 h-3" />}
                                 onClick={() => void handleDoctorQueueStatus(appt.id, 2)}
                               >
@@ -759,6 +805,7 @@ export function DashboardPage() {
                               <Button
                                 size="xs"
                                 variant="warning"
+                                disabled={busyApptIds.has(appt.id)}
                                 onClick={() => void handleDoctorQueueStatus(appt.id, 3)}
                               >
                                 {t('appts.actionCheckIn')}
@@ -768,6 +815,7 @@ export function DashboardPage() {
                               <Button
                                 size="xs"
                                 variant="success"
+                                disabled={busyApptIds.has(appt.id)}
                                 leftIcon={<Check className="w-3 h-3" />}
                                 onClick={() => void handleDoctorQueueStatus(appt.id, 4)}
                               >
@@ -779,6 +827,7 @@ export function DashboardPage() {
                                 <Button
                                   size="xs"
                                   variant="danger"
+                                  disabled={busyApptIds.has(appt.id)}
                                   leftIcon={<XCircle className="w-3 h-3" />}
                                   onClick={() => setRejectingApptId(appt.id)}
                                 >
@@ -787,6 +836,7 @@ export function DashboardPage() {
                                 <Button
                                   size="xs"
                                   variant="outline"
+                                  disabled={busyApptIds.has(appt.id)}
                                   onClick={() => void handleDoctorQueueStatus(appt.id, 6)}
                                 >
                                   {t('appts.actionNoShow')}
@@ -820,7 +870,7 @@ export function DashboardPage() {
                   <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200 flex items-start justify-between gap-2.5 text-xs">
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-ink-950 leading-snug break-words">
-                        {myDoctor.specialization}
+                        {translateSpecialty(t, myDoctor.specialization)}
                       </div>
                       <div className="text-ink-500 mt-1 dcms-tabular">
                         {formatCurrency(myDoctor.consultationFee, currency)}
@@ -923,6 +973,12 @@ export function DashboardPage() {
         </>
       )}
 
+      {revenueError && (
+        <Alert variant="danger" dismissible onDismiss={() => setRevenueError(null)}>
+          {revenueError}
+        </Alert>
+      )}
+
       {revenue && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <Card>
@@ -940,30 +996,16 @@ export function DashboardPage() {
                       {t('dash.collectionRate')}: {formatPercent(collectionRate)}
                     </Badge>
                   )}
-                  <div className="inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200">
-                    <button
-                      type="button"
-                      onClick={() => setGroupBy('month')}
-                      className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
-                        groupBy === 'month'
-                          ? 'bg-cypress-900 text-white shadow-xs'
-                          : 'text-ink-700 hover:text-ink-950'
-                      }`}
-                    >
-                      {t('dash.groupMonthly')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGroupBy('year')}
-                      className={`px-2.5 py-1 rounded-[7px] text-xs font-semibold transition-colors cursor-pointer ${
-                        groupBy === 'year'
-                          ? 'bg-cypress-900 text-white shadow-xs'
-                          : 'text-ink-700 hover:text-ink-950'
-                      }`}
-                    >
-                      {t('dash.groupYearly')}
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    ariaLabel={t('dash.revenueTitle')}
+                    size="xs"
+                    value={groupBy}
+                    onChange={setGroupBy}
+                    options={[
+                      { id: 'month', label: t('dash.groupMonthly') },
+                      { id: 'year', label: t('dash.groupYearly') }
+                    ]}
+                  />
                 </div>
               }
             />
@@ -994,12 +1036,12 @@ export function DashboardPage() {
                 </div>
 
                 <div className="space-y-3">
-                  {revenue.series.map((pt) => {
+                  {(() => {
                     const maxVal = Math.max(
                       ...revenue.series.map((s) => Math.max(s.billedAmount, s.collectedAmount)),
                       1
                     );
-                    return (
+                    return revenue.series.map((pt) => (
                       <div key={pt.period} className="space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span dir="ltr" className="font-mono font-semibold text-ink-900">
@@ -1016,7 +1058,7 @@ export function DashboardPage() {
                             </strong>
                           </span>
                         </div>
-                        <div className="space-y-1">
+                        <div className="space-y-1" aria-hidden="true">
                           <div className="h-2 bg-porcelain-100 rounded-full overflow-hidden">
                             <div
                               className="bg-blue-600 h-full rounded-full transition-all duration-300"
@@ -1031,8 +1073,8 @@ export function DashboardPage() {
                           </div>
                         </div>
                       </div>
-                    );
-                  })}
+                    ));
+                  })()}
                 </div>
               </div>
             )}
@@ -1076,7 +1118,7 @@ export function DashboardPage() {
                           {formatCurrency(m.totalAmount, currency)}
                         </div>
                       </div>
-                      <div className="h-1.5 bg-porcelain-200 rounded-full overflow-hidden">
+                      <div className="h-1.5 bg-porcelain-200 rounded-full overflow-hidden" aria-hidden="true">
                         <div
                           className="h-full bg-clinical-600 rounded-full"
                           style={{ width: `${Math.min(100, share)}%` }}
@@ -1110,6 +1152,58 @@ export function DashboardPage() {
             </>
           }
         >
+          {/* Mobile Doctor Productivity Cards (< md) */}
+          <div className="md:hidden divide-y divide-porcelain-200/80">
+            {docPerfError ? (
+              <div className="p-4">
+                <Alert variant="danger">{docPerfError}</Alert>
+              </div>
+            ) : loadingDocPerf ? (
+              <div className="p-4">
+                <LoadingState label={t('dash.loading')} />
+              </div>
+            ) : docPerf.length === 0 ? (
+              <div className="px-4 py-10 text-center text-sm text-ink-500">
+                {t('dash.doctorPerfEmpty')}
+              </div>
+            ) : (
+              docPerf.map((d) => (
+                <div key={d.doctorId} className="p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-bold text-sm text-ink-950 truncate">{d.doctorName}</div>
+                      <div className="text-ink-500 truncate">{translateSpecialty(t, d.specialization)}</div>
+                    </div>
+                    <CodePill code={d.doctorCode} />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-porcelain-50 border border-porcelain-200 p-2.5 dcms-tabular">
+                    <div>
+                      <div className="text-[11px] text-ink-500">{t('dash.colAppointments')}</div>
+                      <div className="font-bold text-ink-950">{formatNumber(d.totalAppointments)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-ink-500">{t('dash.colCompleted')}</div>
+                      <div className="font-bold text-healthy-700">{formatNumber(d.completedAppointments)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-ink-500">{t('dash.colNoShowRate')}</div>
+                      <div className="font-bold">{formatPercent(d.noShowRatePercent)}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <span className="text-ink-500">
+                      {t('dash.colProceduresDone')}: <strong className="text-ink-900">{formatNumber(d.completedProcedures)}</strong>
+                    </span>
+                    <span className="font-bold text-ink-950 dcms-tabular">
+                      {formatCurrency(d.completedTreatmentValue, currency)}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block">
           <Table>
             <TableHead>
               <tr>
@@ -1123,7 +1217,13 @@ export function DashboardPage() {
               </tr>
             </TableHead>
             <TableBody>
-              {loadingDocPerf ? (
+              {docPerfError ? (
+                <TableRow interactive={false}>
+                  <TableCell colSpan={7}>
+                    <Alert variant="danger">{docPerfError}</Alert>
+                  </TableCell>
+                </TableRow>
+              ) : loadingDocPerf ? (
                 <TableRow interactive={false}>
                   <TableCell colSpan={7}>
                     <LoadingState label={t('dash.loading')} />
@@ -1140,7 +1240,7 @@ export function DashboardPage() {
                         <span className="font-semibold text-ink-950">{d.doctorName}</span>
                       </div>
                     </TableCell>
-                    <TableCell muted>{d.specialization}</TableCell>
+                    <TableCell muted>{translateSpecialty(t, d.specialization)}</TableCell>
                     <TableCell align="center" numeric>
                       {formatNumber(d.totalAppointments)}
                     </TableCell>
@@ -1168,13 +1268,20 @@ export function DashboardPage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </DataTableContainer>
       )}
 
       <ConfirmReasonModal
         open={rejectingApptId !== null}
-        onClose={() => setRejectingApptId(null)}
+        onClose={() => {
+          if (!rejectSubmitting) {
+            setRejectingApptId(null);
+            setRejectError(null);
+          }
+        }}
         onConfirm={handleConfirmDoctorReject}
+        error={rejectError}
         title={t('appts.rejectModalTitle')}
         description={t('appts.rejectModalDesc')}
         reasonLabel={t('appts.rejectReasonLabel')}

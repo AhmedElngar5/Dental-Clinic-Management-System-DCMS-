@@ -14,18 +14,28 @@ namespace DentalClinic.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        string? environmentName = null)
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("Connection string 'DefaultConnection' is not configured.");
 
-        var fieldEncryptor = AesGcmFieldEncryptor.CreateFromConfiguration(configuration);
+        var fieldEncryptor = AesGcmFieldEncryptor.CreateFromConfiguration(configuration, environmentName);
         services.AddSingleton<IFieldEncryptor>(fieldEncryptor);
 
         services.AddDbContext<ApplicationDbContext>(options =>
         {
             options.UseSqlServer(connectionString, sql =>
-                sql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName));
+            {
+                sql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName);
+                sql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
+                sql.EnableRetryOnFailure(
+                    maxRetryCount: 3,
+                    maxRetryDelay: TimeSpan.FromSeconds(5),
+                    errorNumbersToAdd: null);
+            });
             options.ReplaceService<IModelCacheKeyFactory, EncryptedModelCacheKeyFactory>();
         });
 
@@ -57,7 +67,10 @@ public static class DependencyInjection
         services.Configure<FileStorageOptions>(configuration.GetSection(FileStorageOptions.SectionName));
         services.Configure<GeminiOptions>(configuration.GetSection(GeminiOptions.SectionName));
 
-        services.AddMemoryCache();
+        services.AddMemoryCache(options =>
+        {
+            options.SizeLimit = 10_000;
+        });
         services.AddHttpClient<IGeminiChatClient, GeminiChatClient>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(65);

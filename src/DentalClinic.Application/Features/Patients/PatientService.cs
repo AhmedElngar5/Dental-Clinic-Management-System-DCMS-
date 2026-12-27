@@ -238,7 +238,7 @@ public class PatientService : IPatientService
             .Select(p => new PatientSummaryDto(
                 p.Id,
                 p.PatientCode,
-                p.FirstName + " " + p.LastName,
+                p.LastName == "-" || p.LastName == "" ? p.FirstName : p.FirstName + " " + p.LastName,
                 p.DateOfBirth,
                 p.Gender,
                 p.Phone,
@@ -265,11 +265,21 @@ public class PatientService : IPatientService
             ?? throw new NotFoundException(nameof(Patient), id);
 
         var now = _dateTime.UtcNow;
-        var totalAppts = await _db.Appointments.CountAsync(a => a.PatientId == id, ct);
-        var upcomingAppts = await _db.Appointments.CountAsync(a =>
-            a.PatientId == id && a.StartAtUtc >= now &&
-            (a.Status == AppointmentStatus.Scheduled || a.Status == AppointmentStatus.Confirmed), ct);
-        var completedVisits = await _db.Appointments.CountAsync(a => a.PatientId == id && a.Status == AppointmentStatus.Completed, ct);
+        var apptStats = await _db.Appointments.AsNoTracking()
+            .Where(a => a.PatientId == id)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Total = g.Count(),
+                Upcoming = g.Count(a => a.StartAtUtc >= now &&
+                    (a.Status == AppointmentStatus.Scheduled || a.Status == AppointmentStatus.Confirmed)),
+                Completed = g.Count(a => a.Status == AppointmentStatus.Completed)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var totalAppts = apptStats?.Total ?? 0;
+        var upcomingAppts = apptStats?.Upcoming ?? 0;
+        var completedVisits = apptStats?.Completed ?? 0;
 
         var activePlans = await _db.TreatmentPlans.CountAsync(tp =>
             tp.PatientId == id &&
@@ -331,9 +341,15 @@ public class PatientService : IPatientService
                 Address = request.Address?.Trim(),
                 EmergencyContactName = request.EmergencyContactName?.Trim(),
                 EmergencyContactPhone = request.EmergencyContactPhone?.Trim(),
-                Allergies = request.Allergies?.Trim(),
-                ChronicConditions = request.ChronicConditions?.Trim(),
-                MedicalNotes = request.MedicalNotes?.Trim(),
+                Allergies = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.IsInRole(ClinicRoles.Doctor)
+                    ? NormalizeAlertField(request.Allergies)
+                    : null,
+                ChronicConditions = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.IsInRole(ClinicRoles.Doctor)
+                    ? NormalizeAlertField(request.ChronicConditions)
+                    : null,
+                MedicalNotes = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.IsInRole(ClinicRoles.Doctor)
+                    ? NormalizeOptionalField(request.MedicalNotes)
+                    : null,
                 IsActive = true
             };
 
@@ -358,33 +374,47 @@ public class PatientService : IPatientService
         if (request.RowVersion is { Length: > 0 } && !entity.RowVersion.SequenceEqual(request.RowVersion))
             throw new ConflictException("Patient record was modified by another user. Refresh and try again.");
 
-        var nationalId = string.IsNullOrWhiteSpace(request.NationalId) ? null : request.NationalId.Trim();
-        if (nationalId is not null && await _db.Patients.AnyAsync(p => p.Id != id && p.NationalId == nationalId, ct))
-            throw new ConflictException($"Another patient already has National ID '{nationalId}'.");
+        bool isAdmin = _currentUser.IsInRole(ClinicRoles.Admin);
+        bool isDoctor = _currentUser.IsInRole(ClinicRoles.Doctor);
+        bool isReceptionist = _currentUser.IsInRole(ClinicRoles.Receptionist);
+        bool isPatientOnly = _currentUser.IsInRole(ClinicRoles.Patient) && !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
+        bool isDoctorOnly = isDoctor && !isAdmin && !isReceptionist;
 
-        entity.FirstName = request.FirstName.Trim();
-        entity.LastName = request.LastName.Trim();
-        entity.DateOfBirth = request.DateOfBirth;
-        entity.Gender = request.Gender;
-        entity.Phone = request.Phone.Trim();
-        entity.AlternatePhone = request.AlternatePhone?.Trim();
-        entity.Email = request.Email?.Trim();
-        entity.NationalId = nationalId;
-        entity.Address = request.Address?.Trim();
-        entity.EmergencyContactName = request.EmergencyContactName?.Trim();
-        entity.EmergencyContactPhone = request.EmergencyContactPhone?.Trim();
+        if (!isDoctorOnly)
+        {
+            var nationalId = string.IsNullOrWhiteSpace(request.NationalId) ? null : request.NationalId.Trim();
+            if (!isPatientOnly && nationalId is not null && await _db.Patients.AnyAsync(p => p.Id != id && p.NationalId == nationalId, ct))
+                throw new ConflictException($"Another patient already has National ID '{nationalId}'.");
 
-        if (_currentUser.IsInRole(ClinicRoles.Admin))
+            entity.FirstName = request.FirstName.Trim();
+            entity.LastName = request.LastName.Trim();
+            entity.Phone = request.Phone.Trim();
+            entity.AlternatePhone = request.AlternatePhone?.Trim();
+            entity.Address = request.Address?.Trim();
+            entity.EmergencyContactName = request.EmergencyContactName?.Trim();
+            entity.EmergencyContactPhone = request.EmergencyContactPhone?.Trim();
+
+            // Patients cannot self-modify identity-bound fields (NationalId, Login Email, DateOfBirth, Gender)
+            if (!isPatientOnly)
+            {
+                entity.DateOfBirth = request.DateOfBirth;
+                entity.Gender = request.Gender;
+                entity.Email = request.Email?.Trim();
+                entity.NationalId = nationalId;
+            }
+        }
+
+        if (isAdmin)
         {
             entity.IsActive = request.IsActive;
         }
 
-        // Only Doctors or Admin can update clinical allergy/chronic medical alerts; Receptionists update demographics only
-        if (_currentUser.IsInRole(ClinicRoles.Doctor) || _currentUser.IsInRole(ClinicRoles.Admin))
+        // Only Doctors or Admin can update clinical allergy/chronic medical alerts; Receptionists & Patients cannot
+        if (isDoctor || isAdmin)
         {
-            entity.Allergies = request.Allergies?.Trim();
-            entity.ChronicConditions = request.ChronicConditions?.Trim();
-            entity.MedicalNotes = request.MedicalNotes?.Trim();
+            entity.Allergies = NormalizeAlertField(request.Allergies);
+            entity.ChronicConditions = NormalizeAlertField(request.ChronicConditions);
+            entity.MedicalNotes = NormalizeOptionalField(request.MedicalNotes);
         }
 
         try
@@ -451,6 +481,16 @@ public class PatientService : IPatientService
             if (!mrExists)
                 throw new NotFoundException("MedicalRecord", medicalRecordId.Value);
         }
+
+        // Enforce per-patient attachment quota (100 MB total / 100 active files)
+        const long maxPatientTotalBytes = 100L * 1024 * 1024;
+        var existingStats = await _db.PatientAttachments.AsNoTracking()
+            .Where(a => a.PatientId == patientId && !a.IsDeleted)
+            .GroupBy(_ => 1)
+            .Select(g => new { Count = g.Count(), Bytes = g.Sum(x => x.FileSizeBytes) })
+            .FirstOrDefaultAsync(ct);
+        if (existingStats is not null && (existingStats.Count >= 100 || existingStats.Bytes + length > maxPatientTotalBytes))
+            throw new ValidationAppException("file", "Patient attachment storage quota exceeded (max 100 files / 100 MB).");
 
         var stored = await _fileStorage.SaveValidatedPatientFileAsync(patientId, fileName, contentType, stream, length, ct);
 
@@ -530,14 +570,34 @@ public class PatientService : IPatientService
             throw new ForbiddenException("Patients may only access their own profile and records.");
     }
 
+    private static string? NormalizeOptionalField(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? NormalizeAlertField(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (trimmed.Equals("none", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("n/a", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("nil", StringComparison.OrdinalIgnoreCase)
+            || trimmed == "-")
+            return null;
+        return trimmed;
+    }
+
     private PatientDetailDto MapDetailDto(Patient p)
     {
         bool isAdminOrDoctor = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.IsInRole(ClinicRoles.Doctor);
         bool isReceptionist = _currentUser.IsInRole(ClinicRoles.Receptionist);
+        bool isAccountantOnly = _currentUser.IsInRole(ClinicRoles.Accountant) && !isAdminOrDoctor && !isReceptionist;
+        bool isOwnPatient = _currentUser.IsInRole(ClinicRoles.Patient) &&
+                            !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r)) &&
+                            _currentUser.PatientId == p.Id;
 
-        // Accountants never receive clinical alerts or notes; Receptionists receive safety alert banner (Allergies/Chronic) but not clinical medical notes
-        string? allergies = (isAdminOrDoctor || isReceptionist) ? p.Allergies : null;
-        string? chronic = (isAdminOrDoctor || isReceptionist) ? p.ChronicConditions : null;
+        // Accountants never receive clinical alerts, notes, or non-billing PII (NationalId / emergency contacts).
+        // Patients viewing their own profile DO see their own Allergies / ChronicConditions / HasMedicalAlerts safety banner.
+        string? allergies = (isAdminOrDoctor || isReceptionist || isOwnPatient) ? p.Allergies : null;
+        string? chronic = (isAdminOrDoctor || isReceptionist || isOwnPatient) ? p.ChronicConditions : null;
         string? medicalNotes = isAdminOrDoctor ? p.MedicalNotes : null;
 
         return new PatientDetailDto(
@@ -548,16 +608,16 @@ public class PatientService : IPatientService
             p.DateOfBirth,
             p.Gender,
             p.Phone,
-            p.AlternatePhone,
+            isAccountantOnly ? null : p.AlternatePhone,
             p.Email,
-            p.NationalId,
+            isAccountantOnly ? null : p.NationalId,
             p.Address,
-            p.EmergencyContactName,
-            p.EmergencyContactPhone,
+            isAccountantOnly ? null : p.EmergencyContactName,
+            isAccountantOnly ? null : p.EmergencyContactPhone,
             allergies,
             chronic,
             medicalNotes,
-            (isAdminOrDoctor || isReceptionist) && p.HasMedicalAlerts,
+            (isAdminOrDoctor || isReceptionist || isOwnPatient) && p.HasMedicalAlerts,
             p.IsActive,
             p.RowVersion,
             p.CreatedAtUtc);

@@ -4,26 +4,48 @@ using DentalClinic.Domain.Exceptions;
 using DentalClinic.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace DentalClinic.Infrastructure.Identity;
 
 public class IdentityService : IIdentityService
 {
+    private const string GenericInvalidCredentialsMessage = "Invalid email or password.";
+
+    // Precomputed dummy password hash (IdentityV3, 210k PBKDF2-HMAC-SHA512) used when user is not found
+    // to equalize verification latency and reduce timing-based account enumeration.
+    private static readonly ApplicationUser DummyUser = new() { Id = -1, UserName = "dummy@invalid.local", Email = "dummy@invalid.local" };
+    private static readonly Lazy<string> DummyPasswordHash = new(() =>
+    {
+        var hasher = new PasswordHasher<ApplicationUser>(Microsoft.Extensions.Options.Options.Create(new PasswordHasherOptions
+        {
+            CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV3,
+            IterationCount = 210_000
+        }));
+        return hasher.HashPassword(DummyUser, Guid.NewGuid().ToString("N"));
+    });
+
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly RoleManager<ApplicationRole> _roleManager;
+    private readonly IPasswordHasher<ApplicationUser> _passwordHasher;
     private readonly ApplicationDbContext _db;
     private readonly IDateTimeProvider _dateTime;
+    private readonly ILogger<IdentityService> _logger;
 
     public IdentityService(
         UserManager<ApplicationUser> userManager,
         RoleManager<ApplicationRole> roleManager,
+        IPasswordHasher<ApplicationUser> passwordHasher,
         ApplicationDbContext db,
-        IDateTimeProvider dateTime)
+        IDateTimeProvider dateTime,
+        ILogger<IdentityService> logger)
     {
         _userManager = userManager;
         _roleManager = roleManager;
+        _passwordHasher = passwordHasher;
         _db = db;
         _dateTime = dateTime;
+        _logger = logger;
     }
 
     public async Task<(bool Succeeded, IdentityUserSummary? User, string? Error)> ValidateCredentialsAsync(
@@ -33,19 +55,31 @@ public class IdentityService : IIdentityService
     {
         var user = await _userManager.FindByEmailAsync(email.Trim());
         if (user is null)
-            return (false, null, "Invalid email or password.");
+        {
+            // Timing equalization: perform PBKDF2 verification even when the email does not exist
+            _ = _passwordHasher.VerifyHashedPassword(DummyUser, DummyPasswordHash.Value, password);
+            return (false, null, GenericInvalidCredentialsMessage);
+        }
 
         if (!user.IsActive)
-            return (false, null, "Your account is deactivated. Contact the clinic administrator.");
+        {
+            _ = _passwordHasher.VerifyHashedPassword(DummyUser, DummyPasswordHash.Value, password);
+            _logger.LogWarning("Rejected login attempt for deactivated user Id={UserId}", user.Id);
+            return (false, null, GenericInvalidCredentialsMessage);
+        }
 
         if (await _userManager.IsLockedOutAsync(user))
-            return (false, null, "Account temporarily locked due to repeated failed attempts. Try again later.");
+        {
+            _ = _passwordHasher.VerifyHashedPassword(DummyUser, DummyPasswordHash.Value, password);
+            _logger.LogWarning("Rejected login attempt for locked-out user Id={UserId}", user.Id);
+            return (false, null, GenericInvalidCredentialsMessage);
+        }
 
         var valid = await _userManager.CheckPasswordAsync(user, password);
         if (!valid)
         {
             await _userManager.AccessFailedAsync(user);
-            return (false, null, "Invalid email or password.");
+            return (false, null, GenericInvalidCredentialsMessage);
         }
 
         await _userManager.ResetAccessFailedCountAsync(user);
@@ -80,9 +114,10 @@ public class IdentityService : IIdentityService
         var users = await query.OrderBy(u => u.FullName).ToListAsync(ct);
         var userIds = users.Select(u => u.Id).ToList();
         var doctorLookup = await _db.Doctors.AsNoTracking()
+            .Where(d => userIds.Contains(d.UserId))
             .ToDictionaryAsync(d => d.UserId, d => (int?)d.Id, ct);
         var patientLookup = await _db.Patients.AsNoTracking()
-            .Where(p => p.UserId != null)
+            .Where(p => p.UserId != null && userIds.Contains(p.UserId.Value))
             .ToDictionaryAsync(p => p.UserId!.Value, p => (int?)p.Id, ct);
 
         var roleRows = await (
@@ -132,9 +167,15 @@ public class IdentityService : IIdentityService
         if (roleList.Count == 0)
             throw new ValidationAppException("roles", "At least one role must be assigned.");
 
+        var existingRoleNames = (await _roleManager.Roles.AsNoTracking()
+            .Where(r => r.Name != null)
+            .Select(r => r.Name!)
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         foreach (var r in roleList)
         {
-            if (!await _roleManager.RoleExistsAsync(r))
+            if (!existingRoleNames.Contains(r))
                 throw new ValidationAppException("roles", $"Role '{r}' does not exist.");
         }
 
@@ -179,6 +220,9 @@ public class IdentityService : IIdentityService
 
         if (!isActive)
         {
+            // Rotate security stamp so all existing JWTs are invalidated immediately
+            await _userManager.UpdateSecurityStampAsync(user);
+
             var activeTokens = await _db.RefreshTokens
                 .Where(t => t.UserId == userId && t.RevokedAtUtc == null)
                 .ToListAsync(ct);
@@ -204,9 +248,15 @@ public class IdentityService : IIdentityService
         if (requestedRoles.Count == 0)
             throw new ValidationAppException("roles", "At least one role is required.");
 
+        var existingRoleNames = (await _roleManager.Roles.AsNoTracking()
+            .Where(r => r.Name != null)
+            .Select(r => r.Name!)
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         foreach (var r in requestedRoles)
         {
-            if (!await _roleManager.RoleExistsAsync(r))
+            if (!existingRoleNames.Contains(r))
                 throw new ValidationAppException("roles", $"Role '{r}' does not exist.");
         }
 
@@ -240,8 +290,20 @@ public class IdentityService : IIdentityService
         var user = await _userManager.FindByIdAsync(userId.ToString())
             ?? throw new NotFoundException(nameof(ApplicationUser), userId);
 
+        if (await _userManager.IsLockedOutAsync(user))
+            throw new UnauthorizedException("Account temporarily locked due to repeated failed attempts. Try again later.");
+
         var result = await _userManager.ChangePasswordAsync(user, currentPassword, newPassword);
-        EnsureIdentitySucceeded(result);
+        if (!result.Succeeded)
+        {
+            if (result.Errors.Any(e => string.Equals(e.Code, "PasswordMismatch", StringComparison.Ordinal)))
+            {
+                await _userManager.AccessFailedAsync(user);
+            }
+            EnsureIdentitySucceeded(result);
+        }
+
+        await _userManager.ResetAccessFailedCountAsync(user);
 
         var activeTokens = await _db.RefreshTokens
             .Where(t => t.UserId == userId && t.RevokedAtUtc == null)

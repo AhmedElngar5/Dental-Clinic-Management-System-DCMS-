@@ -46,7 +46,7 @@ public sealed class DentalKnowledgeBase : IDentalKnowledgeBase
             .OrderBy(p => p.Category)
             .ThenBy(p => p.Name)
             .Select(p => p.Name)
-            .Take(25)
+            .Take(100)
             .ToListAsync(ct);
 
         var snapshot = new ClinicKnowledgeSnapshot(
@@ -60,9 +60,15 @@ public sealed class DentalKnowledgeBase : IDentalKnowledgeBase
             ActiveProcedureNames: activeProcedures,
             LoadedAtUtc: _dateTime.UtcNow);
 
-        _cache.Set(CacheKey, snapshot, TimeSpan.FromMinutes(5));
+        _cache.Set(CacheKey, snapshot, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5),
+            Size = 1
+        });
         return snapshot;
     }
+
+    public void Invalidate() => _cache.Remove(CacheKey);
 
     public string BuildApprovedKnowledgeContext(ClinicKnowledgeSnapshot snapshot, string language)
     {
@@ -106,9 +112,12 @@ public sealed class DentalKnowledgeBase : IDentalKnowledgeBase
             var specs = snapshot.ActiveSpecialties.Count > 0
                 ? string.Join("، ", snapshot.ActiveSpecialties)
                 : string.Join("، ", DentalDomainCatalog.Specialties);
+            var enSpecs = snapshot.ActiveSpecialties.Count > 0
+                ? string.Join(", ", snapshot.ActiveSpecialties)
+                : string.Join(", ", DentalDomainCatalog.Specialties);
             return isAr
                 ? $"عيادة {snapshot.ClinicName} متخصصة بالكامل في طب الأسنان، والتخصصات النشطة حالياً لدينا: {specs}. ونقدم خدمات مثل: فحص الأسنان، تنظيف الجير، الحشو، علاج الجذور، الخلع، التيجان والجسور، التقويم، زراعة الأسنان، وتبييض الأسنان. تحب أبحث لك عن دكتور في تخصص معين؟"
-                : $"{snapshot.ClinicName} is dedicated exclusively to dentistry. Active specialties currently available: {string.Join(", ", snapshot.ActiveSpecialties)}. Services include dental examination, teeth cleaning, fillings, root canal treatment, extractions, crowns/bridges, orthodontics, implants, and whitening. Would you like me to search for a dentist?";
+                : $"{snapshot.ClinicName} is dedicated exclusively to dentistry. Active specialties currently available: {enSpecs}. Services include dental examination, teeth cleaning, fillings, root canal treatment, extractions, crowns/bridges, orthodontics, implants, and whitening. Would you like me to search for a dentist?";
         }
 
         // Cancellation / rescheduling policy FAQ

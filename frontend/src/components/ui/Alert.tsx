@@ -80,7 +80,7 @@ export function Alert({
           type="button"
           onClick={onDismiss}
           aria-label={resolvedDismissLabel}
-          className="shrink-0 p-1 rounded-md opacity-75 hover:opacity-100 hover:bg-black/5 transition-colors cursor-pointer"
+          className="shrink-0 w-8 h-8 max-md:w-9 max-md:h-9 -my-1 -me-1 inline-flex items-center justify-center rounded-md opacity-75 hover:opacity-100 hover:bg-black/5 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -130,7 +130,7 @@ export function MedicalSafetyBanner({
           <ShieldAlert className="w-4 h-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="text-xs font-bold uppercase tracking-wider text-alert-700">
+          <div className="text-xs font-bold ltr:uppercase ltr:tracking-wider text-alert-700">
             {resolvedTitle}
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-900">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CreditCard,
@@ -12,11 +12,13 @@ import {
 import { apiFetch } from '../api/client';
 import {
   Alert,
+  AsyncPatientCombobox,
   Badge,
   Button,
   Card,
   Checkbox,
   CodePill,
+  ConfirmDialog,
   ConfirmReasonModal,
   DataTableContainer,
   FormField,
@@ -43,10 +45,10 @@ import { useLanguage, type TranslationKey } from '../i18n';
 import type {
   Invoice,
   PagedResult,
-  PatientSummary,
   Payment,
   TreatmentPlan
 } from '../types/api';
+import { useDebouncedValue } from '../utils/clinical';
 
 interface PrintableInvoice {
   clinicName: string;
@@ -95,20 +97,26 @@ export function BillingPage() {
   const [paymentTotalCount, setPaymentTotalCount] = useState(0);
 
   const [currency, setCurrency] = useState('EGP');
+  const [taxRatePercent, setTaxRatePercent] = useState(0);
   const [invoiceSearch, setInvoiceSearch] = useState('');
+  const debouncedInvoiceSearch = useDebouncedValue(invoiceSearch, 250);
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('');
-  const [patients, setPatients] = useState<PatientSummary[]>([]);
   const [selectedPatientPlans, setSelectedPatientPlans] = useState<TreatmentPlan[]>([]);
+  const [loadingPlans, setLoadingPlans] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
+  const [issuingInvoice, setIssuingInvoice] = useState<Invoice | null>(null);
   const [voidingInvoice, setVoidingInvoice] = useState<Invoice | null>(null);
   const [reversingPayment, setReversingPayment] = useState<Payment | null>(null);
   const [printable, setPrintable] = useState<PrintableInvoice | null>(null);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const planAbortRef = useRef<AbortController | null>(null);
 
   const [newInv, setNewInv] = useState({
     patientId: '',
@@ -126,64 +134,131 @@ export function BillingPage() {
     notes: ''
   });
 
-  const load = useCallback(
-    (
-      searchTerm = invoiceSearch,
-      statusTerm = invoiceStatusFilter,
-      invPage = invoicePage,
-      payPage = paymentPage
-    ) => {
+  const loadInvoices = useCallback(
+    (signal?: AbortSignal) => {
       setLoadingInvoices(true);
-      const q = new URLSearchParams({ pageNumber: String(invPage), pageSize: '20' });
-      if (searchTerm.trim()) q.set('search', searchTerm.trim());
-      if (statusTerm) q.set('status', statusTerm);
-      apiFetch<PagedResult<Invoice>>(`/api/invoices?${q.toString()}`)
+      const q = new URLSearchParams({ pageNumber: String(invoicePage), pageSize: '20' });
+      if (debouncedInvoiceSearch.trim()) q.set('search', debouncedInvoiceSearch.trim());
+      if (invoiceStatusFilter) q.set('status', invoiceStatusFilter);
+      apiFetch<PagedResult<Invoice>>(`/api/invoices?${q.toString()}`, { signal })
         .then((res) => {
+          if (signal?.aborted) return;
           setInvoices(res.items);
           setInvoiceTotalPages(Math.max(1, res.totalPages));
           setInvoiceTotalCount(res.totalCount);
         })
-        .catch((e) => setError(e.message))
-        .finally(() => setLoadingInvoices(false));
-
-      if (canManageBilling) {
-        setLoadingPayments(true);
-        apiFetch<PagedResult<Payment>>(`/api/payments?pageNumber=${payPage}&pageSize=20`)
-          .then((res) => {
-            setPayments(res.items);
-            setPaymentTotalPages(Math.max(1, res.totalPages));
-            setPaymentTotalCount(res.totalCount);
-          })
-          .catch(() => {})
-          .finally(() => setLoadingPayments(false));
-      }
+        .catch((e) => {
+          if (!signal?.aborted) setError(e instanceof Error ? e.message : t('common.loadFailed'));
+        })
+        .finally(() => {
+          if (!signal?.aborted) setLoadingInvoices(false);
+        });
     },
-    [invoiceSearch, invoiceStatusFilter, invoicePage, paymentPage, canManageBilling]
+    [debouncedInvoiceSearch, invoiceStatusFilter, invoicePage, t]
   );
 
+  const loadPayments = useCallback(
+    (signal?: AbortSignal) => {
+      if (!canManageBilling) return;
+      setLoadingPayments(true);
+      setPaymentsError(null);
+      apiFetch<PagedResult<Payment>>(`/api/payments?pageNumber=${paymentPage}&pageSize=20`, {
+        signal
+      })
+        .then((res) => {
+          if (signal?.aborted) return;
+          setPayments(res.items);
+          setPaymentTotalPages(Math.max(1, res.totalPages));
+          setPaymentTotalCount(res.totalCount);
+        })
+        .catch((e) => {
+          if (!signal?.aborted) {
+            setPaymentsError(e instanceof Error ? e.message : t('common.loadFailed'));
+          }
+        })
+        .finally(() => {
+          if (!signal?.aborted) setLoadingPayments(false);
+        });
+    },
+    [paymentPage, canManageBilling, t]
+  );
+
+  const reloadAll = useCallback(() => {
+    loadInvoices();
+    loadPayments();
+  }, [loadInvoices, loadPayments]);
+
   useEffect(() => {
-    apiFetch<PagedResult<PatientSummary>>('/api/patients?pageSize=100')
-      .then((r) => setPatients(r.items))
+    const controller = new AbortController();
+    apiFetch<{ currencyCode?: string; defaultTaxRatePercent?: number }>('/api/clinic/settings', {
+      signal: controller.signal
+    })
+      .then((s) => {
+        if (controller.signal.aborted) return;
+        if (s.currencyCode) setCurrency(s.currencyCode);
+        if (typeof s.defaultTaxRatePercent === 'number') setTaxRatePercent(s.defaultTaxRatePercent);
+      })
       .catch(() => {});
-    apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
-      .then((s) => s.currencyCode && setCurrency(s.currencyCode))
-      .catch(() => {});
+    return () => {
+      controller.abort();
+      planAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
-    load(invoiceSearch, invoiceStatusFilter, invoicePage, paymentPage);
-  }, [invoiceSearch, invoiceStatusFilter, invoicePage, paymentPage, load]);
+    const controller = new AbortController();
+    loadInvoices(controller.signal);
+    return () => controller.abort();
+  }, [loadInvoices]);
 
-  const handlePatientSelect = (pid: string) => {
-    setNewInv({ ...newInv, patientId: pid, selectedItemIds: [] });
-    if (!pid) {
+  useEffect(() => {
+    const controller = new AbortController();
+    loadPayments(controller.signal);
+    return () => controller.abort();
+  }, [loadPayments]);
+
+  const handlePatientSelect = useCallback(
+    async (pid: string) => {
+      planAbortRef.current?.abort();
+      setNewInv((prev) => ({ ...prev, patientId: pid, selectedItemIds: [] }));
       setSelectedPatientPlans([]);
-      return;
-    }
-    apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${pid}&pageSize=20`)
-      .then((r) => setSelectedPatientPlans(r.items))
-      .catch(() => {});
-  };
+      if (!pid) {
+        setLoadingPlans(false);
+        return;
+      }
+      const controller = new AbortController();
+      planAbortRef.current = controller;
+      setLoadingPlans(true);
+      setModalError(null);
+      try {
+        const allPlans: TreatmentPlan[] = [];
+        let pageNum = 1;
+        let totalPages = 1;
+        do {
+          const res = await apiFetch<PagedResult<TreatmentPlan>>(
+            `/api/treatment-plans?patientId=${encodeURIComponent(pid)}&pageNumber=${pageNum}&pageSize=50`,
+            { signal: controller.signal }
+          );
+          allPlans.push(...res.items);
+          totalPages = Math.max(1, res.totalPages);
+          pageNum += 1;
+        } while (pageNum <= totalPages && pageNum <= 10 && !controller.signal.aborted);
+
+        if (!controller.signal.aborted) {
+          setSelectedPatientPlans(allPlans);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setModalError(err instanceof Error ? err.message : t('common.loadFailed'));
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingPlans(false);
+        }
+      }
+    },
+    [t]
+  );
 
   const toggleItem = (itemId: number) => {
     setNewInv((prev) => ({
@@ -194,11 +269,56 @@ export function BillingPage() {
     }));
   };
 
+  const unbilledItems = useMemo(
+    () =>
+      selectedPatientPlans.flatMap((tp) =>
+        tp.items.filter((i) => !i.isInvoiced && i.status !== 4)
+      ),
+    [selectedPatientPlans]
+  );
+
+  const invoiceEstimate = useMemo(() => {
+    const itemsSum = unbilledItems
+      .filter((i) => newInv.selectedItemIds.includes(i.id))
+      .reduce((sum, i) => sum + i.netPrice, 0);
+    const customPriceNum = newInv.customDesc.trim() ? Number(newInv.customPrice) : 0;
+    const customSum = Number.isFinite(customPriceNum) && customPriceNum > 0 ? customPriceNum : 0;
+    const subTotal = Math.round((itemsSum + customSum) * 100) / 100;
+    const rawDiscount = Number(newInv.discountAmount || 0);
+    const discount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? rawDiscount : 0;
+    const taxable = Math.max(0, subTotal - discount);
+    const tax = Math.round(taxable * (taxRatePercent / 100) * 100) / 100;
+    const total = Math.round((taxable + tax) * 100) / 100;
+    return { subTotal, discount, tax, total };
+  }, [unbilledItems, newInv.selectedItemIds, newInv.customDesc, newInv.customPrice, newInv.discountAmount, taxRatePercent]);
+
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    if (!newInv.patientId) {
+      setModalError(t('billing.selectPatient'));
+      return;
+    }
+    const hasCustom = Boolean(newInv.customDesc.trim());
+    if (newInv.selectedItemIds.length === 0 && !hasCustom) {
+      setModalError(t('billing.validationNoLine'));
+      return;
+    }
+    if (hasCustom) {
+      const parsedPrice = Number(newInv.customPrice);
+      if (newInv.customPrice.trim() === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        setModalError(t('billing.validationCustomPrice'));
+        return;
+      }
+    }
+    const discountNum = Number(newInv.discountAmount || 0);
+    if (!Number.isFinite(discountNum) || discountNum < 0 || discountNum > invoiceEstimate.subTotal) {
+      setModalError(t('billing.validationDiscount'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch('/api/invoices', {
@@ -207,17 +327,17 @@ export function BillingPage() {
           patientId: Number(newInv.patientId),
           treatmentPlanId: null,
           treatmentItemIds: newInv.selectedItemIds.length > 0 ? newInv.selectedItemIds : null,
-          customLines: newInv.customDesc.trim()
+          customLines: hasCustom
             ? [
                 {
                   procedureId: null,
-                  description: newInv.customDesc,
+                  description: newInv.customDesc.trim(),
                   quantity: 1,
-                  unitPrice: Number(newInv.customPrice || 0)
+                  unitPrice: Number(newInv.customPrice)
                 }
               ]
             : null,
-          discountAmount: Number(newInv.discountAmount || 0),
+          discountAmount: discountNum,
           applyClinicTax: true,
           issueImmediately: newInv.issueImmediately,
           dueDate: null,
@@ -235,23 +355,29 @@ export function BillingPage() {
       });
       setSelectedPatientPlans([]);
       setSuccessMsg(t('billing.createdSuccess'));
-      load();
+      reloadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('billing.createFailed'));
+      setModalError(err instanceof Error ? err.message : t('billing.createFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleIssueDraft = async (invId: number) => {
+  const handleConfirmIssueDraft = async () => {
+    if (!issuingInvoice || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/invoices/${invId}/issue`, { method: 'POST' });
+      await apiFetch(`/api/invoices/${issuingInvoice.id}/issue`, { method: 'POST' });
+      setIssuingInvoice(null);
       setSuccessMsg(t('billing.issuedSuccess'));
-      load();
+      reloadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('billing.issueFailed'));
+      setModalError(err instanceof Error ? err.message : t('billing.issueFailed'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -259,6 +385,7 @@ export function BillingPage() {
     e.preventDefault();
     if (!payingInvoice || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -276,9 +403,9 @@ export function BillingPage() {
       setPayingInvoice(null);
       setPayForm({ amount: '', paymentMethod: 1, referenceNumber: '', notes: '' });
       setSuccessMsg(t('billing.paidSuccess'));
-      load();
+      reloadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('billing.payFailed'));
+      setModalError(err instanceof Error ? err.message : t('billing.payFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -287,6 +414,7 @@ export function BillingPage() {
   const handleConfirmReversePayment = async (reason: string) => {
     if (!reversingPayment || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -296,9 +424,9 @@ export function BillingPage() {
       });
       setReversingPayment(null);
       setSuccessMsg(t('billing.reversedSuccess'));
-      load();
+      reloadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('billing.reverseFailed'));
+      setModalError(err instanceof Error ? err.message : t('billing.reverseFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -317,6 +445,7 @@ export function BillingPage() {
   const handleConfirmVoid = async (reason: string) => {
     if (!voidingInvoice || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -326,17 +455,14 @@ export function BillingPage() {
       });
       setVoidingInvoice(null);
       setSuccessMsg(t('billing.voidedSuccess'));
-      load();
+      reloadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('billing.voidFailed'));
+      setModalError(err instanceof Error ? err.message : t('billing.voidFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const unbilledItems = selectedPatientPlans.flatMap((tp) =>
-    tp.items.filter((i) => !i.isInvoiced && i.status !== 4)
-  );
   const hasFilters = Boolean(invoiceSearch.trim() || invoiceStatusFilter);
 
   return (
@@ -351,7 +477,10 @@ export function BillingPage() {
                 variant="primary"
                 size="sm"
                 leftIcon={<Plus className="w-4 h-4" />}
-                onClick={() => setShowCreate(true)}
+                onClick={() => {
+                  setModalError(null);
+                  setShowCreate(true);
+                }}
               >
                 {t('billing.newInvoiceBtn')}
               </Button>
@@ -376,109 +505,22 @@ export function BillingPage() {
         </Alert>
       )}
 
-      {/* Printable Clinic Invoice Sheet */}
-      {printable && (
-        <Card className="border-2 border-ink-400/40 p-6 sm:p-8 space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-porcelain-200 pb-4">
-            <div className="space-y-1">
-              <Badge variant="primary" size="xs">
-                {t('billing.printHeaderTitle')}
-              </Badge>
-              <h2 className="text-xl font-bold text-ink-950">{printable.clinicName}</h2>
-              <p className="text-xs text-ink-500">
-                {printable.clinicAddress} · <span dir="ltr">{printable.clinicPhone}</span>
-              </p>
-              {printable.taxRegistrationNumber && (
-                <p className="text-xs text-ink-400 dcms-tabular">
-                  {t('billing.printTaxId', { taxId: printable.taxRegistrationNumber })}
-                </p>
-              )}
-            </div>
-            <div className="text-end space-y-1">
-              <CodePill code={printable.invoice.invoiceNumber} />
-              <div className="text-sm font-bold text-ink-900">
-                {printable.invoice.patientName}{' '}
-                <span className="text-xs font-normal text-ink-500">
-                  ({printable.invoice.patientCode})
-                </span>
-              </div>
-              <div dir="ltr" className="text-xs text-ink-500 dcms-tabular">
-                {printable.patientPhone}
-              </div>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHead>
-                <TableRow interactive={false}>
-                  <TableHeaderCell>{t('billing.printColDesc')}</TableHeaderCell>
-                  <TableHeaderCell align="end">{t('billing.printColQty')}</TableHeaderCell>
-                  <TableHeaderCell align="end">{t('billing.printColUnitPrice')}</TableHeaderCell>
-                  <TableHeaderCell align="end">{t('billing.printColLineTotal')}</TableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {printable.invoice.items.map((it) => (
-                  <TableRow key={it.id} interactive={false}>
-                    <TableCell className="font-medium text-ink-900">{it.description}</TableCell>
-                    <TableCell align="end" numeric>
-                      {formatNumber(it.quantity)}
-                    </TableCell>
-                    <TableCell align="end" numeric>
-                      {formatCurrency(it.unitPrice, printable.currencyCode)}
-                    </TableCell>
-                    <TableCell align="end" numeric className="font-bold text-ink-950">
-                      {formatCurrency(it.lineTotal, printable.currencyCode)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          <div className="flex justify-end">
-            <div className="w-full sm:w-72 space-y-1.5 text-sm p-4 rounded-[12px] bg-porcelain-50 border border-porcelain-200">
-              <div className="flex justify-between gap-2 text-ink-700">
-                <span>{t('billing.printSubtotal')}:</span>
-                <span className="dcms-tabular">
-                  {formatCurrency(printable.invoice.subTotal, printable.currencyCode)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 text-ink-700">
-                <span>{t('billing.printDiscount')}:</span>
-                <span className="dcms-tabular">
-                  -{formatCurrency(printable.invoice.discountAmount, printable.currencyCode)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 text-ink-700">
-                <span>{t('billing.printTax')}:</span>
-                <span className="dcms-tabular">
-                  {formatCurrency(printable.invoice.taxAmount, printable.currencyCode)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 font-bold text-base text-ink-950 border-t border-porcelain-200 pt-2">
-                <span>{t('billing.colTotal')}:</span>
-                <span className="dcms-tabular">
-                  {formatCurrency(printable.invoice.totalAmount, printable.currencyCode)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 text-healthy-700 font-medium">
-                <span>{t('billing.colPaid')}:</span>
-                <span className="dcms-tabular">
-                  {formatCurrency(printable.invoice.paidAmount, printable.currencyCode)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 font-bold text-caution-700">
-                <span>{t('billing.colBalance')}:</span>
-                <span className="dcms-tabular">
-                  {formatCurrency(printable.invoice.balanceDue, printable.currencyCode)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="no-print flex flex-wrap justify-end gap-2">
+      {/* Printable Clinic Invoice Modal */}
+      <Modal
+        open={Boolean(printable)}
+        onClose={() => setPrintable(null)}
+        printable
+        size="xl"
+        title={
+          printable
+            ? `${t('billing.printHeaderTitle')} — ${printable.invoice.invoiceNumber}`
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setPrintable(null)}>
+              {t('billing.closePreviewBtn')}
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -487,12 +529,115 @@ export function BillingPage() {
             >
               {t('billing.printBtn')}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setPrintable(null)}>
-              {t('billing.closePreviewBtn')}
-            </Button>
+          </>
+        }
+      >
+        {printable && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-porcelain-200 pb-4">
+              <div className="space-y-1">
+                <Badge variant="primary" size="xs">
+                  {t('billing.printHeaderTitle')}
+                </Badge>
+                <h2 className="text-xl font-bold text-ink-950">{printable.clinicName}</h2>
+                <p className="text-xs text-ink-500">
+                  {printable.clinicAddress} · <span dir="ltr">{printable.clinicPhone}</span>
+                </p>
+                {printable.taxRegistrationNumber && (
+                  <p className="text-xs text-ink-400 dcms-tabular">
+                    {t('billing.printTaxId', { taxId: printable.taxRegistrationNumber })}
+                  </p>
+                )}
+              </div>
+              <div className="text-end space-y-1">
+                <CodePill code={printable.invoice.invoiceNumber} />
+                <div className="text-sm font-bold text-ink-900">
+                  {printable.invoice.patientName}{' '}
+                  <span className="text-xs font-normal text-ink-500">
+                    ({printable.invoice.patientCode})
+                  </span>
+                </div>
+                <div dir="ltr" className="text-xs text-ink-500 dcms-tabular">
+                  {printable.patientPhone}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHead>
+                  <TableRow interactive={false}>
+                    <TableHeaderCell>{t('billing.printColDesc')}</TableHeaderCell>
+                    <TableHeaderCell align="end">{t('billing.printColQty')}</TableHeaderCell>
+                    <TableHeaderCell align="end">{t('billing.printColUnitPrice')}</TableHeaderCell>
+                    <TableHeaderCell align="end">{t('billing.printColLineTotal')}</TableHeaderCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {printable.invoice.items.map((it) => (
+                    <TableRow key={it.id} interactive={false}>
+                      <TableCell className="font-medium text-ink-900">{it.description}</TableCell>
+                      <TableCell align="end" numeric>
+                        {formatNumber(it.quantity)}
+                      </TableCell>
+                      <TableCell align="end" numeric>
+                        {formatCurrency(it.unitPrice, printable.currencyCode)}
+                      </TableCell>
+                      <TableCell align="end" numeric className="font-bold text-ink-950">
+                        {formatCurrency(it.lineTotal, printable.currencyCode)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+
+            <div className="flex justify-end dcms-print-block">
+              <div className="w-full sm:w-72 space-y-1.5 text-sm p-4 rounded-[12px] bg-porcelain-50 border border-porcelain-200">
+                <div className="flex justify-between gap-2 text-ink-700">
+                  <span>{t('billing.printSubtotal')}:</span>
+                  <span className="dcms-tabular">
+                    {formatCurrency(printable.invoice.subTotal, printable.currencyCode)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 text-ink-700">
+                  <span>{t('billing.printDiscount')}:</span>
+                  <span className="dcms-tabular">
+                    -{formatCurrency(printable.invoice.discountAmount, printable.currencyCode)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 text-ink-700">
+                  <span>{t('billing.printTax')}:</span>
+                  <span className="dcms-tabular">
+                    {formatCurrency(printable.invoice.taxAmount, printable.currencyCode)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 font-bold text-base text-ink-950 border-t border-porcelain-200 pt-2">
+                  <span>{t('billing.colTotal')}:</span>
+                  <span className="dcms-tabular">
+                    {formatCurrency(printable.invoice.totalAmount, printable.currencyCode)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 text-healthy-700 font-medium">
+                  <span>{t('billing.colPaid')}:</span>
+                  <span className="dcms-tabular">
+                    {formatCurrency(printable.invoice.paidAmount, printable.currencyCode)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 font-bold text-caution-700">
+                  <span>{t('billing.colBalance')}:</span>
+                  <span className="dcms-tabular">
+                    {formatCurrency(
+                      printable.invoice.status === 5 ? 0 : printable.invoice.balanceDue,
+                      printable.currencyCode
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
-        </Card>
-      )}
+        )}
+      </Modal>
 
       {canManageBilling && (
         <div className="no-print">
@@ -525,6 +670,7 @@ export function BillingPage() {
           <Card padding="sm">
             <div className="flex flex-wrap items-center gap-3">
               <SearchInput
+                aria-label={t('billing.searchPlaceholder')}
                 value={invoiceSearch}
                 onChange={(e) => {
                   setInvoiceSearch(e.target.value);
@@ -538,6 +684,7 @@ export function BillingPage() {
                 className="w-full sm:w-80"
               />
               <Select
+                aria-label={t('billing.allStatuses')}
                 value={invoiceStatusFilter}
                 onChange={(e) => {
                   setInvoiceStatusFilter(e.target.value);
@@ -615,21 +762,21 @@ export function BillingPage() {
 
                     <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-porcelain-50/80 border border-porcelain-200/80 p-2.5 text-xs dcms-tabular">
                       <div>
-                        <div className="text-[10px] text-ink-500">{t('billing.colTotal')}</div>
-                        <div className="font-bold text-ink-950 mt-0.5">
+                        <div className="text-[11px] text-ink-500">{t('billing.colTotal')}</div>
+                        <div className={`font-bold mt-0.5 ${inv.status === 5 ? 'text-ink-400 line-through' : 'text-ink-950'}`}>
                           {formatCurrency(inv.totalAmount, currency)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-ink-500">{t('billing.colPaid')}</div>
+                        <div className="text-[11px] text-ink-500">{t('billing.colPaid')}</div>
                         <div className="font-bold text-healthy-700 mt-0.5">
                           {formatCurrency(inv.paidAmount, currency)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-ink-500">{t('billing.colBalance')}</div>
-                        <div className="font-bold text-caution-700 mt-0.5">
-                          {formatCurrency(inv.balanceDue, currency)}
+                        <div className="text-[11px] text-ink-500">{t('billing.colBalance')}</div>
+                        <div className={`font-bold mt-0.5 ${inv.status === 5 ? 'text-ink-400' : 'text-caution-700'}`}>
+                          {inv.status === 5 ? '—' : formatCurrency(inv.balanceDue, currency)}
                         </div>
                       </div>
                     </div>
@@ -640,7 +787,10 @@ export function BillingPage() {
                           size="xs"
                           variant="primary"
                           leftIcon={<Send className="w-3 h-3" />}
-                          onClick={() => void handleIssueDraft(inv.id)}
+                          onClick={() => {
+                            setModalError(null);
+                            setIssuingInvoice(inv);
+                          }}
                         >
                           {t('billing.actionIssue')}
                         </Button>
@@ -651,6 +801,7 @@ export function BillingPage() {
                           variant="success"
                           leftIcon={<CreditCard className="w-3 h-3" />}
                           onClick={() => {
+                            setModalError(null);
                             setPayingInvoice(inv);
                             setPayForm({
                               amount: String(inv.balanceDue),
@@ -676,7 +827,10 @@ export function BillingPage() {
                           size="xs"
                           variant="danger"
                           leftIcon={<RotateCcw className="w-3 h-3" />}
-                          onClick={() => setVoidingInvoice(inv)}
+                          onClick={() => {
+                            setModalError(null);
+                            setVoidingInvoice(inv);
+                          }}
                         >
                           {t('billing.actionVoid')}
                         </Button>
@@ -723,14 +877,22 @@ export function BillingPage() {
                           <CodePill code={inv.patientCode} />
                         </div>
                       </TableCell>
-                      <TableCell align="end" numeric className="font-semibold text-ink-900">
+                      <TableCell
+                        align="end"
+                        numeric
+                        className={`font-semibold ${inv.status === 5 ? 'text-ink-400 line-through' : 'text-ink-900'}`}
+                      >
                         {formatCurrency(inv.totalAmount, currency)}
                       </TableCell>
                       <TableCell align="end" numeric className="text-healthy-700 font-medium">
                         {formatCurrency(inv.paidAmount, currency)}
                       </TableCell>
-                      <TableCell align="end" numeric className="font-bold text-caution-700">
-                        {formatCurrency(inv.balanceDue, currency)}
+                      <TableCell
+                        align="end"
+                        numeric
+                        className={`font-bold ${inv.status === 5 ? 'text-ink-400' : 'text-caution-700'}`}
+                      >
+                        {inv.status === 5 ? '—' : formatCurrency(inv.balanceDue, currency)}
                       </TableCell>
                       <TableCell>
                         <InvoiceStatusBadge status={inv.status} />
@@ -742,7 +904,10 @@ export function BillingPage() {
                               size="xs"
                               variant="primary"
                               leftIcon={<Send className="w-3 h-3" />}
-                              onClick={() => void handleIssueDraft(inv.id)}
+                              onClick={() => {
+                                setModalError(null);
+                                setIssuingInvoice(inv);
+                              }}
                             >
                               {t('billing.actionIssue')}
                             </Button>
@@ -753,6 +918,7 @@ export function BillingPage() {
                               variant="success"
                               leftIcon={<CreditCard className="w-3 h-3" />}
                               onClick={() => {
+                                setModalError(null);
                                 setPayingInvoice(inv);
                                 setPayForm({
                                   amount: String(inv.balanceDue),
@@ -778,7 +944,10 @@ export function BillingPage() {
                               size="xs"
                               variant="danger"
                               leftIcon={<RotateCcw className="w-3 h-3" />}
-                              onClick={() => setVoidingInvoice(inv)}
+                              onClick={() => {
+                                setModalError(null);
+                                setVoidingInvoice(inv);
+                              }}
                             >
                               {t('billing.actionVoid')}
                             </Button>
@@ -797,7 +966,17 @@ export function BillingPage() {
         /* ====================================================================
             PAYMENTS LEDGER TABLE
            ==================================================================== */
-        <div className="no-print">
+        <div className="no-print space-y-4">
+          {paymentsError && (
+            <Alert variant="danger">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{paymentsError}</span>
+                <Button size="xs" variant="outline" onClick={() => loadPayments()}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            </Alert>
+          )}
           <DataTableContainer
             footer={
               <PaginationBar
@@ -846,13 +1025,16 @@ export function BillingPage() {
                       </span>
                       <span className="dcms-tabular">{formatDateTime(p.paidAtUtc)}</span>
                     </div>
-                    {!p.isReversal && !payments.some((r) => r.reversedPaymentId === p.id) && (
+                    {!p.isReversal && !(p.isAlreadyReversed ?? payments.some((r) => r.reversedPaymentId === p.id)) && (
                       <div className="pt-1">
                         <Button
                           size="xs"
                           variant="danger"
                           leftIcon={<RotateCcw className="w-3 h-3" />}
-                          onClick={() => setReversingPayment(p)}
+                          onClick={() => {
+                            setModalError(null);
+                            setReversingPayment(p);
+                          }}
                         >
                           {t('billing.actionReverse')}
                         </Button>
@@ -912,12 +1094,15 @@ export function BillingPage() {
                         {formatDateTime(p.paidAtUtc)}
                       </TableCell>
                       <TableCell align="end" className="whitespace-nowrap">
-                        {!p.isReversal && !payments.some((r) => r.reversedPaymentId === p.id) && (
+                        {!p.isReversal && !(p.isAlreadyReversed ?? payments.some((r) => r.reversedPaymentId === p.id)) && (
                           <Button
                             size="xs"
                             variant="danger"
                             leftIcon={<RotateCcw className="w-3 h-3" />}
-                            onClick={() => setReversingPayment(p)}
+                            onClick={() => {
+                              setModalError(null);
+                              setReversingPayment(p);
+                            }}
                           >
                             {t('billing.actionReverse')}
                           </Button>
@@ -938,13 +1123,20 @@ export function BillingPage() {
          ==================================================================== */}
       <Modal
         open={showCreate && canManageBilling}
-        onClose={() => setShowCreate(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreate(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('billing.createModalTitle')}
         description={t('billing.createModalDesc')}
         size="lg"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowCreate(false)}>
+            <Button variant="outline" size="sm" disabled={submitting} onClick={() => setShowCreate(false)}>
               {t('common.cancel')}
             </Button>
             <Button
@@ -962,19 +1154,13 @@ export function BillingPage() {
         <form id="billing-create-form" onSubmit={handleCreateInvoice} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <FormField label={t('billing.fieldPatient')} htmlFor="inv-patient" required>
-              <Select
+              <AsyncPatientCombobox
                 id="inv-patient"
                 required
                 value={newInv.patientId}
-                onChange={(e) => handlePatientSelect(e.target.value)}
-              >
-                <option value="">{t('billing.selectPatient')}</option>
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.patientCode} — {p.fullName}
-                  </option>
-                ))}
-              </Select>
+                onChange={(pid) => void handlePatientSelect(pid)}
+                placeholder={t('billing.selectPatient')}
+              />
             </FormField>
 
             <FormField
@@ -991,6 +1177,10 @@ export function BillingPage() {
               />
             </FormField>
           </div>
+
+          {loadingPlans && (
+            <div className="text-xs text-ink-500">{t('common.loading')}</div>
+          )}
 
           {unbilledItems.length > 0 && (
             <div className="space-y-2 p-3.5 rounded-[12px] bg-porcelain-50 border border-porcelain-200">
@@ -1048,6 +1238,26 @@ export function BillingPage() {
             </FormField>
           </div>
 
+          <div className="p-3.5 rounded-[12px] bg-porcelain-50 border border-porcelain-200 space-y-1.5 text-xs">
+            <div className="font-bold text-ink-900 mb-1">{t('billing.estimateTitle')}</div>
+            <div className="flex justify-between text-ink-700">
+              <span>{t('billing.printSubtotal')}</span>
+              <span className="dcms-tabular font-semibold">{formatCurrency(invoiceEstimate.subTotal, currency)}</span>
+            </div>
+            <div className="flex justify-between text-ink-700">
+              <span>{t('billing.printDiscount')}</span>
+              <span className="dcms-tabular">-{formatCurrency(invoiceEstimate.discount, currency)}</span>
+            </div>
+            <div className="flex justify-between text-ink-700">
+              <span>{t('billing.printTax')} ({formatNumber(taxRatePercent)}%)</span>
+              <span className="dcms-tabular">{formatCurrency(invoiceEstimate.tax, currency)}</span>
+            </div>
+            <div className="flex justify-between text-sm font-bold text-ink-950 border-t border-porcelain-200 pt-1.5">
+              <span>{t('billing.colTotal')}</span>
+              <span className="dcms-tabular text-clinical-700">{formatCurrency(invoiceEstimate.total, currency)}</span>
+            </div>
+          </div>
+
           <Checkbox
             checked={newInv.issueImmediately}
             onChange={(e) => setNewInv({ ...newInv, issueImmediately: e.target.checked })}
@@ -1062,7 +1272,14 @@ export function BillingPage() {
          ==================================================================== */}
       <Modal
         open={Boolean(payingInvoice)}
-        onClose={() => setPayingInvoice(null)}
+        onClose={() => {
+          if (!submitting) {
+            setPayingInvoice(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={
           payingInvoice ? t('billing.payModalTitle', { invoice: payingInvoice.invoiceNumber }) : ''
         }
@@ -1152,10 +1369,33 @@ export function BillingPage() {
       {/* ====================================================================
           AUDITED VOID INVOICE & REVERSE PAYMENT MODALS
          ==================================================================== */}
+      <ConfirmDialog
+        open={Boolean(issuingInvoice)}
+        onClose={() => {
+          if (!submitting) {
+            setIssuingInvoice(null);
+            setModalError(null);
+          }
+        }}
+        onConfirm={handleConfirmIssueDraft}
+        title={issuingInvoice ? `${t('billing.actionIssue')} — ${issuingInvoice.invoiceNumber}` : ''}
+        description={t('billing.issueImmediatelyHint')}
+        confirmLabel={t('billing.actionIssue')}
+        confirmVariant="primary"
+        submitting={submitting}
+        error={modalError}
+      />
+
       <ConfirmReasonModal
         open={Boolean(voidingInvoice)}
-        onClose={() => setVoidingInvoice(null)}
+        onClose={() => {
+          if (!submitting) {
+            setVoidingInvoice(null);
+            setModalError(null);
+          }
+        }}
         onConfirm={(reason) => void handleConfirmVoid(reason)}
+        error={modalError}
         title={
           voidingInvoice ? t('billing.voidTitle', { invoice: voidingInvoice.invoiceNumber }) : ''
         }
@@ -1169,8 +1409,14 @@ export function BillingPage() {
 
       <ConfirmReasonModal
         open={Boolean(reversingPayment)}
-        onClose={() => setReversingPayment(null)}
+        onClose={() => {
+          if (!submitting) {
+            setReversingPayment(null);
+            setModalError(null);
+          }
+        }}
         onConfirm={(reason) => void handleConfirmReversePayment(reason)}
+        error={modalError}
         title={
           reversingPayment
             ? t('billing.reverseTitle', { payment: reversingPayment.paymentNumber })

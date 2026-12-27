@@ -15,13 +15,15 @@ builder.Host.UseSerilog((ctx, services, lc) => lc
     .WriteTo.Console());
 
 builder.Services.AddApplication();
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.EnvironmentName);
 builder.Services.AddApiServices(builder.Configuration);
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
 app.UseSerilogRequestLogging();
 app.UseRequestLocalization();
+app.UseCors(ServiceExtensions.CorsPolicyName);
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())
@@ -49,9 +51,20 @@ app.Use(async (context, next) =>
         context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
         context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
         context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
-        if (context.Request.IsHttps)
+        context.Response.Headers.TryAdd("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+        context.Response.Headers.TryAdd("Cross-Origin-Opener-Policy", "same-origin");
+        context.Response.Headers.TryAdd("Cross-Origin-Resource-Policy", "same-origin");
+
+        // Keep Scalar / OpenAPI docs functional in Development; enforce strict CSP everywhere else
+        var path = context.Request.Path.Value ?? string.Empty;
+        var isDevDocs = app.Environment.IsDevelopment() &&
+                        (path.StartsWith("/scalar", StringComparison.OrdinalIgnoreCase) ||
+                         path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase));
+        if (!isDevDocs)
         {
-            context.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+            context.Response.Headers.TryAdd(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
         }
         return Task.CompletedTask;
     });
@@ -66,9 +79,8 @@ if (hasSpaIndex)
     app.UseStaticFiles();
 }
 
-app.UseCors(ServiceExtensions.CorsPolicyName);
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
@@ -76,8 +88,19 @@ app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "DentalClinic.API" }))
    .AllowAnonymous();
 
-// Return clean JSON 404 for unmatched /api/* endpoints instead of falling through to SPA HTML
-app.Map("/api/{**slug}", () => Results.NotFound(new { title = "API endpoint not found.", status = 404 }))
+// Return clean JSON 404 (application/json ProblemDetails shape) for unmatched /api/* endpoints instead of SPA HTML
+app.Map("/api/{**slug}", (HttpContext ctx) => Results.Json(
+        new
+        {
+            type = "https://httpstatuses.io/404",
+            title = "API endpoint not found.",
+            status = StatusCodes.Status404NotFound,
+            detail = "The requested API endpoint does not exist.",
+            instance = ctx.Request.Path.Value,
+            traceId = ctx.TraceIdentifier
+        },
+        contentType: "application/json",
+        statusCode: StatusCodes.Status404NotFound))
    .AllowAnonymous();
 
 if (hasSpaIndex)
@@ -89,7 +112,7 @@ if (hasSpaIndex)
 if (!app.Environment.IsEnvironment("Testing"))
 {
     var autoMigrate = app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup");
-    var autoSeed = app.Environment.IsDevelopment() || app.Configuration.GetValue("Database:AutoSeedOnStartup", true);
+    var autoSeed = app.Configuration.GetValue("Database:AutoSeedOnStartup", app.Environment.IsDevelopment());
 
     if (autoMigrate)
     {

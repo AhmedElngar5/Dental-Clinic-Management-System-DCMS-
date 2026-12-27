@@ -430,6 +430,7 @@ public class ComprehensiveQaAuditTests : IClassFixture<ClinicApiFactory>
                 builder.UseSetting("ConnectionStrings:DefaultConnection",
                     $"Server=(localdb)\\MSSQLLocalDB;Database={dbName};Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True");
                 builder.UseSetting("Jwt:SigningKey", "Prod-Seed-Test-256Bit-Jwt-Key-Do-Not-Use-In-Real-Prod-2026!");
+                builder.UseSetting("Security:DataEncryptionKey", Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
                 builder.UseSetting("Database:AutoMigrateOnStartup", "true");
                 builder.UseSetting("Database:AutoSeedOnStartup", "true");
                 builder.UseSetting("Seed:EnableDemoUsers", "false");

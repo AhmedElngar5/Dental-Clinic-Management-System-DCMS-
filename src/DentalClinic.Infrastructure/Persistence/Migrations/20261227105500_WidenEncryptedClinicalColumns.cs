@@ -120,6 +120,44 @@ namespace DentalClinic.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // Safety guard (DCMS-029 / DB-002): prevent silent truncation or GCM tag corruption if encrypted
+            // ciphertext or values longer than the legacy plaintext max lengths exist in any widened column.
+            migrationBuilder.Sql(
+                """
+                IF EXISTS (
+                    SELECT 1 FROM [Patients]
+                    WHERE ([Allergies] IS NOT NULL AND ([Allergies] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([Allergies]) > 1000))
+                       OR ([ChronicConditions] IS NOT NULL AND ([ChronicConditions] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([ChronicConditions]) > 1000))
+                       OR ([MedicalNotes] IS NOT NULL AND ([MedicalNotes] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([MedicalNotes]) > 2000))
+                )
+                OR EXISTS (
+                    SELECT 1 FROM [MedicalRecords]
+                    WHERE ([ChiefComplaint] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([ChiefComplaint]) > 1000)
+                       OR ([MedicalHistoryUpdate] IS NOT NULL AND ([MedicalHistoryUpdate] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([MedicalHistoryUpdate]) > 2000))
+                       OR ([ExaminationFindings] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([ExaminationFindings]) > 4000)
+                       OR ([ClinicalNotes] IS NOT NULL AND ([ClinicalNotes] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([ClinicalNotes]) > 8000))
+                )
+                OR EXISTS (
+                    SELECT 1 FROM [MedicalRecordAddenda]
+                    WHERE [AddendumNote] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([AddendumNote]) > 4000
+                )
+                OR EXISTS (
+                    SELECT 1 FROM [Diagnoses]
+                    WHERE [Description] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([Description]) > 1000
+                )
+                OR EXISTS (
+                    SELECT 1 FROM [ToothConditions]
+                    WHERE [Notes] IS NOT NULL AND ([Notes] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([Notes]) > 1000)
+                )
+                OR EXISTS (
+                    SELECT 1 FROM [Prescriptions]
+                    WHERE [Notes] IS NOT NULL AND ([Notes] LIKE N'enc:v1:%' COLLATE Latin1_General_BIN2 OR DATALENGTH([Notes]) > 1000)
+                )
+                BEGIN
+                    ;THROW 50001, 'Decrypt encrypted clinical columns before downgrading column lengths.', 1;
+                END
+                """);
+
             migrationBuilder.AlterColumn<string>(
                 name: "Allergies",
                 table: "Patients",

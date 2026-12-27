@@ -647,7 +647,11 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                 DateOnly.TryParseExact(argDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate) &&
                 TryParseClockTime(argTime.Trim(), out var parsedTime))
             {
-                var liveSlots = await _doctorService.GetAvailabilityAsync(argDentistId.Value, parsedDate, snapshot.DefaultSlotMinutes, ct);
+                var dateKey = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                var offeredDuration = session.OfferedSlots
+                    .FirstOrDefault(s => s.DentistId == argDentistId.Value && s.ClinicDate == dateKey && s.ExpiresAtUtc > nowUtc)
+                    ?.DurationMinutes ?? snapshot.DefaultSlotMinutes;
+                var liveSlots = await _doctorService.GetAvailabilityAsync(argDentistId.Value, parsedDate, offeredDuration, ct);
                 var culture = session.Language == "ar" ? CultureInfo.GetCultureInfo("ar-EG") : CultureInfo.GetCultureInfo("en-US");
                 foreach (var ls in liveSlots)
                 {
@@ -660,8 +664,8 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                             DentistId = argDentistId.Value,
                             StartAtUtc = ls.StartAtUtc,
                             EndAtUtc = ls.EndAtUtc,
-                            DurationMinutes = snapshot.DefaultSlotMinutes,
-                            ClinicDate = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                            DurationMinutes = offeredDuration,
+                            ClinicDate = dateKey,
                             DisplayTime = localStart.ToString("hh:mm tt", culture),
                             ExpiresAtUtc = nowUtc.AddMinutes(10)
                         };
@@ -917,9 +921,16 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
         var includeHistory = GetBoolArg(arguments, "includeHistory") ?? false;
         var ownPatientId = _currentUser.PatientId.Value;
 
-        var paged = await _appointmentService.ListAsync(
-            new PagedQuery { PageNumber = 1, PageSize = 15, SortDescending = true },
-            fromUtc: null,
+        var snapshot = await _knowledgeBase.GetSnapshotAsync(ct);
+        var tz = ResolveClinicTimeZone(snapshot.TimeZoneId);
+        var nowUtc = _dateTime.UtcNow;
+        var isAr = session.Language == "ar";
+        var culture = isAr ? CultureInfo.GetCultureInfo("ar-EG") : CultureInfo.GetCultureInfo("en-US");
+
+        // Fetch upcoming ascending separately so nearest visit is never truncated by history or far-future rows
+        var upcomingPaged = await _appointmentService.ListAsync(
+            new PagedQuery { PageNumber = 1, PageSize = 50, SortDescending = false },
+            fromUtc: nowUtc.AddMinutes(-30),
             toUtc: null,
             doctorId: null,
             patientId: ownPatientId,
@@ -927,41 +938,49 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
             status: null,
             ct: ct);
 
-        var snapshot = await _knowledgeBase.GetSnapshotAsync(ct);
-        var tz = ResolveClinicTimeZone(snapshot.TimeZoneId);
-        var nowUtc = _dateTime.UtcNow;
-        var isAr = session.Language == "ar";
-        var culture = isAr ? CultureInfo.GetCultureInfo("ar-EG") : CultureInfo.GetCultureInfo("en-US");
+        AssistantAppointmentItem MapApptItem(AppointmentDto a)
+        {
+            var localStart = TimeZoneInfo.ConvertTimeFromUtc(a.StartAtUtc, tz);
+            return new AssistantAppointmentItem(
+                AppointmentId: a.Id,
+                DentistId: a.DoctorId,
+                DentistName: a.DoctorName,
+                DentalSpecialty: a.DoctorSpecialization,
+                StartAtUtc: a.StartAtUtc,
+                EndAtUtc: a.EndAtUtc,
+                DurationMinutes: a.DurationMinutes,
+                ClinicDate: DateOnly.FromDateTime(localStart).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                DisplayTime: localStart.ToString("hh:mm tt", culture),
+                Status: a.Status,
+                Service: a.VisitType,
+                CancellationReason: a.CancellationReason);
+        }
 
-        var mapped = paged.Items
-            .Select(a =>
-            {
-                var localStart = TimeZoneInfo.ConvertTimeFromUtc(a.StartAtUtc, tz);
-                return new AssistantAppointmentItem(
-                    AppointmentId: a.Id,
-                    DentistId: a.DoctorId,
-                    DentistName: a.DoctorName,
-                    DentalSpecialty: a.DoctorSpecialization,
-                    StartAtUtc: a.StartAtUtc,
-                    EndAtUtc: a.EndAtUtc,
-                    DurationMinutes: a.DurationMinutes,
-                    ClinicDate: DateOnly.FromDateTime(localStart).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    DisplayTime: localStart.ToString("hh:mm tt", culture),
-                    Status: a.Status,
-                    Service: a.VisitType,
-                    CancellationReason: a.CancellationReason);
-            })
-            .ToList();
-
-        var upcoming = mapped
+        var upcoming = upcomingPaged.Items
             .Where(a => a.Status is AppointmentStatus.Scheduled or AppointmentStatus.Confirmed or AppointmentStatus.CheckedIn
                         && a.EndAtUtc >= nowUtc.AddMinutes(-30))
             .OrderBy(a => a.StartAtUtc)
+            .Select(MapApptItem)
             .ToList();
 
-        var selected = includeHistory || upcoming.Count == 0
-            ? mapped.Take(6).ToList()
-            : upcoming.Take(6).ToList();
+        List<AssistantAppointmentItem> selected;
+        if (includeHistory || upcoming.Count == 0)
+        {
+            var historyPaged = await _appointmentService.ListAsync(
+                new PagedQuery { PageNumber = 1, PageSize = 15, SortDescending = true },
+                fromUtc: null,
+                toUtc: null,
+                doctorId: null,
+                patientId: ownPatientId,
+                operatoryId: null,
+                status: null,
+                ct: ct);
+            selected = historyPaged.Items.Select(MapApptItem).Take(6).ToList();
+        }
+        else
+        {
+            selected = upcoming.Take(6).ToList();
+        }
 
         session.CurrentIntent = "CheckStatus";
         session.Stage = "StatusView";
@@ -1028,18 +1047,27 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
             : todayClinic;
 
         var (fromUtc, toUtc) = GetClinicDayUtcBounds(targetDate, tz);
-        var paged = await _appointmentService.ListAsync(
-            new PagedQuery { PageNumber = 1, PageSize = 50, SortDescending = false },
-            fromUtc: fromUtc,
-            toUtc: toUtc,
-            doctorId: ownDoctorId,
-            patientId: null,
-            operatoryId: null,
-            status: null,
-            ct: ct);
+        var allDayDtos = new List<AppointmentDto>();
+        int pageNum = 1;
+        while (true)
+        {
+            var paged = await _appointmentService.ListAsync(
+                new PagedQuery { PageNumber = pageNum, PageSize = 100, SortDescending = false },
+                fromUtc: fromUtc,
+                toUtc: toUtc,
+                doctorId: ownDoctorId,
+                patientId: null,
+                operatoryId: null,
+                status: null,
+                ct: ct);
+            allDayDtos.AddRange(paged.Items);
+            if (pageNum >= paged.TotalPages || paged.Items.Count == 0 || pageNum >= 5)
+                break;
+            pageNum++;
+        }
 
         // Filter strictly to appointments whose clinic local date matches targetDate
-        var dayItems = paged.Items
+        var dayItems = allDayDtos
             .Where(a => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(a.StartAtUtc, tz)) == targetDate)
             .OrderBy(a => a.StartAtUtc)
             .Select(a => MapDoctorAppointmentItem(a, tz, culture))
@@ -1184,7 +1212,7 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
         }
 
         var paged = await _appointmentService.ListAsync(
-            new PagedQuery { PageNumber = 1, PageSize = 30, SortDescending = sortDesc },
+            new PagedQuery { PageNumber = 1, PageSize = 100, SortDescending = sortDesc },
             fromUtc: fromUtc,
             toUtc: toUtc,
             doctorId: ownDoctorId,
@@ -1276,6 +1304,15 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
                 JsonSerializer.Serialize(new { status = "error", code = "appointment_not_found", message = "Appointment was not found." }),
                 FallbackNavigationUrl: "/appointments");
         }
+        catch (ForbiddenException)
+        {
+            _logger.LogWarning("Doctor {OwnDoctorId} blocked from reading Appointment #{AppointmentId} owned by another doctor.",
+                ownDoctorId, appointmentId.Value);
+            return new ToolExecutionOutcome(
+                false, AssistantToolNames.GetMyAppointmentDetails, "appointment_access_denied",
+                JsonSerializer.Serialize(new { status = "error", code = "appointment_access_denied", message = "This appointment does not belong to your schedule." }),
+                FallbackNavigationUrl: "/appointments");
+        }
 
         // CRITICAL SERVER-SIDE OWNERSHIP VERIFICATION:
         // Never expose another dentist's appointment even though AppointmentService.GetByIdAsync allows clinical staff reads!
@@ -1344,10 +1381,16 @@ public sealed class ChatFunctionRouter : IChatFunctionRouter
 
     private static (DateTime FromUtc, DateTime ToUtc) GetClinicDayUtcBounds(DateOnly clinicDate, TimeZoneInfo tz)
     {
-        var startLocal = clinicDate.ToDateTime(TimeOnly.MinValue);
-        var endLocal = clinicDate.ToDateTime(new TimeOnly(23, 59, 59));
-        var fromUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(startLocal, DateTimeKind.Unspecified), tz);
-        var toUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(endLocal, DateTimeKind.Unspecified), tz);
+        var startLocal = DateTime.SpecifyKind(clinicDate.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(startLocal))
+            startLocal = startLocal.AddHours(1);
+
+        var nextStartLocal = DateTime.SpecifyKind(clinicDate.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(nextStartLocal))
+            nextStartLocal = nextStartLocal.AddHours(1);
+
+        var fromUtc = TimeZoneInfo.ConvertTimeToUtc(startLocal, tz);
+        var toUtc = TimeZoneInfo.ConvertTimeToUtc(nextStartLocal, tz).AddTicks(-1);
         return (fromUtc, toUtc);
     }
 

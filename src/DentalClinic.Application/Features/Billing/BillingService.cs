@@ -1,5 +1,6 @@
 using DentalClinic.Application.Common;
 using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Entities;
 using DentalClinic.Domain.Enums;
 using DentalClinic.Domain.Exceptions;
@@ -29,7 +30,8 @@ public sealed record PaymentDto(
     bool IsReversal,
     int? ReversedPaymentId,
     DateTime PaidAtUtc,
-    string? Notes);
+    string? Notes,
+    bool IsAlreadyReversed = false);
 
 public sealed record InvoiceDto(
     int Id,
@@ -94,10 +96,31 @@ public sealed class CreatePaymentValidator : AbstractValidator<CreatePaymentRequ
     public CreatePaymentValidator()
     {
         RuleFor(x => x.InvoiceId).GreaterThan(0);
-        RuleFor(x => x.Amount).GreaterThan(0m);
+        RuleFor(x => x.Amount).GreaterThan(0m).LessThanOrEqualTo(10_000_000m)
+            .PrecisionScale(18, 2, true)
+            .WithMessage("Payment amount must be greater than 0 and have at most 2 decimal places.");
         RuleFor(x => x.PaymentMethod).IsInEnum();
         RuleFor(x => x.ReferenceNumber).MaximumLength(100);
         RuleFor(x => x.Notes).MaximumLength(300);
+    }
+}
+
+public sealed class CreateInvoiceRequestValidator : AbstractValidator<CreateInvoiceRequest>
+{
+    public CreateInvoiceRequestValidator()
+    {
+        RuleFor(x => x.PatientId).GreaterThan(0);
+        RuleFor(x => x.DiscountAmount).GreaterThanOrEqualTo(0m).LessThanOrEqualTo(10_000_000m)
+            .PrecisionScale(18, 2, true)
+            .WithMessage("Discount amount must be non-negative and have at most 2 decimal places.");
+        RuleFor(x => x.Notes).MaximumLength(500);
+        RuleForEach(x => x.CustomLines).ChildRules(l =>
+        {
+            l.RuleFor(i => i.Description).NotEmpty().MaximumLength(200);
+            l.RuleFor(i => i.Quantity).InclusiveBetween(1, 1000);
+            l.RuleFor(i => i.UnitPrice).GreaterThanOrEqualTo(0m).LessThanOrEqualTo(10_000_000m)
+                .PrecisionScale(18, 2, true);
+        });
     }
 }
 
@@ -122,19 +145,22 @@ public class BillingService : IBillingService
     private readonly IDateTimeProvider _dateTime;
     private readonly IAuditService _audit;
     private readonly IValidator<CreatePaymentRequest> _paymentValidator;
+    private readonly IValidator<CreateInvoiceRequest> _invoiceValidator;
 
     public BillingService(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
         IDateTimeProvider dateTime,
         IAuditService audit,
-        IValidator<CreatePaymentRequest> paymentValidator)
+        IValidator<CreatePaymentRequest> paymentValidator,
+        IValidator<CreateInvoiceRequest> invoiceValidator)
     {
         _db = db;
         _currentUser = currentUser;
         _dateTime = dateTime;
         _audit = audit;
         _paymentValidator = paymentValidator;
+        _invoiceValidator = invoiceValidator;
     }
 
     public async Task<PagedResult<InvoiceDto>> ListInvoicesAsync(PagedQuery query, int? patientId, InvoiceStatus? status, CancellationToken ct = default)
@@ -144,6 +170,15 @@ public class BillingService : IBillingService
             .Include(i => i.Items)
             .Include(i => i.Payments)
             .AsQueryable();
+
+        if (IsDoctorOnly())
+        {
+            var ownDoctorId = _currentUser.DoctorId
+                ?? throw new ForbiddenException("Your account is not linked to an active doctor profile.");
+            q = q.Where(i =>
+                (i.TreatmentPlan != null && i.TreatmentPlan.DoctorId == ownDoctorId) ||
+                i.Items.Any(ii => ii.TreatmentItem != null && ii.TreatmentItem.AssignedDoctorId == ownDoctorId));
+        }
 
         if (patientId.HasValue) q = q.Where(i => i.PatientId == patientId.Value);
         if (status.HasValue) q = q.Where(i => i.Status == status.Value);
@@ -156,11 +191,19 @@ public class BillingService : IBillingService
                 i.Patient.PatientCode.ToLower().Contains(s));
         }
 
-        var paged = await q.OrderByDescending(i => i.CreatedAtUtc)
-            .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+        var ordered = query.SortBy?.ToLowerInvariant() switch
+        {
+            "number" => query.SortDescending ? q.OrderByDescending(i => i.InvoiceNumber) : q.OrderBy(i => i.InvoiceNumber),
+            "total" => query.SortDescending ? q.OrderByDescending(i => i.TotalAmount) : q.OrderBy(i => i.TotalAmount),
+            _ => query.SortDescending || string.IsNullOrWhiteSpace(query.SortBy)
+                ? q.OrderByDescending(i => i.CreatedAtUtc)
+                : q.OrderBy(i => i.CreatedAtUtc)
+        };
+
+        var paged = await ordered.ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
 
         return new PagedResult<InvoiceDto>(
-            paged.Items.Select(MapInvoice).ToList(),
+            paged.Items.Select(i => MapInvoice(i, isDoctorOnly: IsDoctorOnly())).ToList(),
             paged.PageNumber,
             paged.PageSize,
             paged.TotalCount,
@@ -173,10 +216,23 @@ public class BillingService : IBillingService
             .Include(i => i.Patient)
             .Include(i => i.Items)
             .Include(i => i.Payments)
+            .Include(i => i.TreatmentPlan)
             .FirstOrDefaultAsync(i => i.Id == id, ct)
             ?? throw new NotFoundException(nameof(Invoice), id);
 
-        return MapInvoice(inv);
+        if (IsDoctorOnly())
+        {
+            var ownDoctorId = _currentUser.DoctorId
+                ?? throw new ForbiddenException("Your account is not linked to an active doctor profile.");
+            var itemIds = inv.Items.Where(x => x.TreatmentItemId != null).Select(x => x.TreatmentItemId!.Value).ToList();
+            bool ownsPlan = inv.TreatmentPlan?.DoctorId == ownDoctorId;
+            bool ownsItem = itemIds.Count > 0 && await _db.TreatmentItems.AsNoTracking()
+                .AnyAsync(ti => itemIds.Contains(ti.Id) && ti.AssignedDoctorId == ownDoctorId, ct);
+            if (!ownsPlan && !ownsItem)
+                throw new ForbiddenException("Doctors may only view invoices linked to their own treatment plans.");
+        }
+
+        return MapInvoice(inv, isDoctorOnly: IsDoctorOnly());
     }
 
     public async Task<PrintableInvoiceDto> GetPrintableInvoiceAsync(int id, CancellationToken ct = default)
@@ -188,7 +244,12 @@ public class BillingService : IBillingService
             .FirstOrDefaultAsync(i => i.Id == id, ct)
             ?? throw new NotFoundException(nameof(Invoice), id);
 
-        var clinic = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstAsync(ct);
+        var clinic = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
+
+        bool isReceptionistOnly = _currentUser.IsInRole(ClinicRoles.Receptionist) &&
+                                  !_currentUser.IsInRole(ClinicRoles.Admin) &&
+                                  !_currentUser.IsInRole(ClinicRoles.Accountant);
 
         return new PrintableInvoiceDto(
             clinic.ClinicName,
@@ -198,13 +259,15 @@ public class BillingService : IBillingService
             clinic.CurrencyCode,
             MapInvoice(inv),
             inv.Patient.Phone,
-            inv.Patient.Address);
+            isReceptionistOnly ? null : inv.Patient.Address);
     }
 
     public async Task<InvoiceDto> CreateInvoiceAsync(CreateInvoiceRequest request, CancellationToken ct = default)
     {
-        if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId, ct))
-            throw new NotFoundException(nameof(Patient), request.PatientId);
+        await _invoiceValidator.EnsureValidAsync(request, ct);
+
+        if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId && p.IsActive, ct))
+            throw new NotFoundException("Active Patient", request.PatientId);
 
         if (request.DiscountAmount < 0m)
             throw new ValidationAppException("discountAmount", "Discount cannot be negative.");
@@ -225,9 +288,28 @@ public class BillingService : IBillingService
         if (!hasPlanItems && !hasCustom)
             throw new ValidationAppException("items", "An invoice must contain at least one treatment item or custom line item.");
 
-        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstAsync(ct);
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
         decimal taxRate = request.ApplyClinicTax ? settings.DefaultTaxRatePercent : 0m;
         var now = _dateTime.UtcNow;
+
+        // Batch-validate custom-line procedure IDs outside the billing app lock
+        HashSet<int> validCustomProcIds = [];
+        if (hasCustom)
+        {
+            var customProcIds = request.CustomLines!
+                .Where(l => l.ProcedureId.HasValue)
+                .Select(l => l.ProcedureId!.Value)
+                .Distinct()
+                .ToList();
+            if (customProcIds.Count > 0)
+            {
+                validCustomProcIds = await _db.Procedures.AsNoTracking()
+                    .Where(p => customProcIds.Contains(p.Id))
+                    .Select(p => p.Id)
+                    .ToHashSetAsync(ct);
+            }
+        }
 
         var invoiceId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
@@ -301,17 +383,26 @@ public class BillingService : IBillingService
                         throw new ValidationAppException("customLines", "Line quantity must be greater than zero.");
                     if (line.UnitPrice < 0m)
                         throw new ValidationAppException("customLines", "Line unit price cannot be negative.");
-                    if (line.ProcedureId.HasValue && !await _db.Procedures.AnyAsync(p => p.Id == line.ProcedureId.Value, innerCt))
+                    if (line.ProcedureId.HasValue && !validCustomProcIds.Contains(line.ProcedureId.Value))
                         throw new NotFoundException(nameof(Procedure), line.ProcedureId.Value);
 
                     var unit = Math.Round(line.UnitPrice, 2, MidpointRounding.AwayFromZero);
+                    decimal lineTotal;
+                    try
+                    {
+                        lineTotal = Math.Round(checked(unit * line.Quantity), 2, MidpointRounding.AwayFromZero);
+                    }
+                    catch (OverflowException)
+                    {
+                        throw new ValidationAppException("customLines", "Line total exceeds maximum supported amount.");
+                    }
                     invoice.Items.Add(new InvoiceItem
                     {
                         ProcedureId = line.ProcedureId,
                         Description = line.Description.Trim(),
                         Quantity = line.Quantity,
                         UnitPrice = unit,
-                        LineTotal = Math.Round(unit * line.Quantity, 2, MidpointRounding.AwayFromZero)
+                        LineTotal = lineTotal
                     });
                 }
             }
@@ -340,13 +431,26 @@ public class BillingService : IBillingService
 
     public async Task<InvoiceDto> IssueInvoiceAsync(int id, CancellationToken ct = default)
     {
-        var invoice = await _db.Invoices
-            .Include(i => i.Items)
-            .FirstOrDefaultAsync(i => i.Id == id, ct)
-            ?? throw new NotFoundException(nameof(Invoice), id);
+        await _db.ExecuteInTransactionAsync(async innerCt =>
+        {
+            await _db.AcquireNamedLockAsync("DCMS_Billing_PaymentCreate", innerCt);
+            var invoice = await _db.Invoices
+                .Include(i => i.Items)
+                .FirstOrDefaultAsync(i => i.Id == id, innerCt)
+                ?? throw new NotFoundException(nameof(Invoice), id);
 
-        invoice.Issue(_dateTime.UtcNow);
-        await _db.SaveChangesAsync(ct);
+            invoice.Issue(_dateTime.UtcNow);
+            try
+            {
+                await _db.SaveChangesAsync(innerCt);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ConflictException("Invoice was modified concurrently. Please refresh and retry.");
+            }
+            return true;
+        }, ct);
+
         await _audit.LogAsync("InvoiceIssued", nameof(Invoice), id.ToString(), ct: ct);
         return await GetInvoiceByIdAsync(id, ct);
     }
@@ -356,13 +460,26 @@ public class BillingService : IBillingService
         if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 300)
             throw new ValidationAppException("reason", "Void reason is required and cannot exceed 300 characters.");
 
-        var invoice = await _db.Invoices
-            .Include(i => i.Items)
-            .FirstOrDefaultAsync(i => i.Id == id, ct)
-            ?? throw new NotFoundException(nameof(Invoice), id);
+        await _db.ExecuteInTransactionAsync(async innerCt =>
+        {
+            await _db.AcquireNamedLockAsync("DCMS_Billing_PaymentCreate", innerCt);
+            var invoice = await _db.Invoices
+                .Include(i => i.Items)
+                .FirstOrDefaultAsync(i => i.Id == id, innerCt)
+                ?? throw new NotFoundException(nameof(Invoice), id);
 
-        invoice.VoidInvoice(request.Reason, _dateTime.UtcNow);
-        await _db.SaveChangesAsync(ct);
+            invoice.VoidInvoice(request.Reason, _dateTime.UtcNow);
+            try
+            {
+                await _db.SaveChangesAsync(innerCt);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ConflictException("Invoice was modified concurrently. Please refresh and retry.");
+            }
+            return true;
+        }, ct);
+
         await _audit.LogAsync("InvoiceVoided", nameof(Invoice), id.ToString(), null, new { request.Reason }, ct: ct);
         return await GetInvoiceByIdAsync(id, ct);
     }
@@ -371,14 +488,49 @@ public class BillingService : IBillingService
     {
         var q = _db.Payments.AsNoTracking().Include(p => p.Invoice).AsQueryable();
         if (invoiceId.HasValue) q = q.Where(p => p.InvoiceId == invoiceId.Value);
-        if (fromUtc.HasValue) q = q.Where(p => p.PaidAtUtc >= fromUtc.Value);
-        if (toUtc.HasValue) q = q.Where(p => p.PaidAtUtc <= toUtc.Value);
+        if (fromUtc.HasValue)
+        {
+            var fromNorm = fromUtc.Value.Kind == DateTimeKind.Local ? fromUtc.Value.ToUniversalTime() : DateTime.SpecifyKind(fromUtc.Value, DateTimeKind.Utc);
+            q = q.Where(p => p.PaidAtUtc >= fromNorm);
+        }
+        if (toUtc.HasValue)
+        {
+            var toNorm = toUtc.Value.Kind == DateTimeKind.Local ? toUtc.Value.ToUniversalTime() : DateTime.SpecifyKind(toUtc.Value, DateTimeKind.Utc);
+            q = q.Where(p => p.PaidAtUtc <= toNorm);
+        }
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var s = query.Search.Trim().ToLower();
+            q = q.Where(p =>
+                p.PaymentNumber.ToLower().Contains(s) ||
+                p.Invoice.InvoiceNumber.ToLower().Contains(s) ||
+                (p.ReferenceNumber != null && p.ReferenceNumber.ToLower().Contains(s)));
+        }
 
-        return await q.OrderByDescending(p => p.PaidAtUtc)
-            .Select(p => new PaymentDto(
+        var ordered = query.SortBy?.ToLowerInvariant() == "amount"
+            ? (query.SortDescending ? q.OrderByDescending(p => p.Amount) : q.OrderBy(p => p.Amount))
+            : (query.SortDescending || string.IsNullOrWhiteSpace(query.SortBy)
+                ? q.OrderByDescending(p => p.PaidAtUtc)
+                : q.OrderBy(p => p.PaidAtUtc));
+
+        var paged = await ordered.ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+        var pageIds = paged.Items.Select(p => p.Id).ToList();
+        var reversedIds = pageIds.Count == 0
+            ? new HashSet<int>()
+            : await _db.Payments.AsNoTracking()
+                .Where(p => p.ReversedPaymentId != null && pageIds.Contains(p.ReversedPaymentId.Value))
+                .Select(p => p.ReversedPaymentId!.Value)
+                .ToHashSetAsync(ct);
+
+        return new PagedResult<PaymentDto>(
+            paged.Items.Select(p => new PaymentDto(
                 p.Id, p.PaymentNumber, p.InvoiceId, p.Invoice.InvoiceNumber, p.Amount,
-                p.PaymentMethod, p.ReferenceNumber, p.IsReversal, p.ReversedPaymentId, p.PaidAtUtc, p.Notes))
-            .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
+                p.PaymentMethod, p.ReferenceNumber, p.IsReversal, p.ReversedPaymentId, p.PaidAtUtc, p.Notes,
+                reversedIds.Contains(p.Id))).ToList(),
+            paged.PageNumber,
+            paged.PageSize,
+            paged.TotalCount,
+            paged.TotalPages);
     }
 
     public async Task<PaymentDto> RecordPaymentAsync(CreatePaymentRequest request, CancellationToken ct = default)
@@ -471,7 +623,14 @@ public class BillingService : IBillingService
             };
 
             _db.Payments.Add(reversal);
-            await _db.SaveChangesAsync(innerCt);
+            try
+            {
+                await _db.SaveChangesAsync(innerCt);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ConflictException("Invoice or payment was modified concurrently. Please refresh and retry.");
+            }
             return reversal.Id;
         }, ct);
 
@@ -484,8 +643,16 @@ public class BillingService : IBillingService
             rev.ReversedPaymentId, rev.PaidAtUtc, rev.Notes);
     }
 
-    private static InvoiceDto MapInvoice(Invoice i) =>
-        new(
+    private bool IsDoctorOnly() =>
+        _currentUser.IsInRole(ClinicRoles.Doctor) &&
+        !_currentUser.IsInRole(ClinicRoles.Admin) &&
+        !_currentUser.IsInRole(ClinicRoles.Accountant) &&
+        !_currentUser.IsInRole(ClinicRoles.Receptionist);
+
+    private static InvoiceDto MapInvoice(Invoice i, bool isDoctorOnly = false)
+    {
+        var reversedSet = i.Payments.Where(p => p.ReversedPaymentId != null).Select(p => p.ReversedPaymentId!.Value).ToHashSet();
+        return new InvoiceDto(
             i.Id,
             i.InvoiceNumber,
             i.PatientId,
@@ -502,11 +669,12 @@ public class BillingService : IBillingService
             i.IssuedAtUtc,
             i.DueDate,
             i.VoidReason,
-            i.Notes,
+            isDoctorOnly ? null : i.Notes,
             i.RowVersion,
             i.CreatedAtUtc,
             i.Items.OrderBy(x => x.Id).Select(x => new InvoiceItemDto(
                 x.Id, x.TreatmentItemId, x.ProcedureId, x.Description, x.Quantity, x.UnitPrice, x.LineTotal, x.IsVoided)).ToList(),
             i.Payments.OrderByDescending(p => p.PaidAtUtc).Select(p => new PaymentDto(
-                p.Id, p.PaymentNumber, p.InvoiceId, i.InvoiceNumber, p.Amount, p.PaymentMethod, p.ReferenceNumber, p.IsReversal, p.ReversedPaymentId, p.PaidAtUtc, p.Notes)).ToList());
+                p.Id, p.PaymentNumber, p.InvoiceId, i.InvoiceNumber, p.Amount, p.PaymentMethod, p.ReferenceNumber, p.IsReversal, p.ReversedPaymentId, p.PaidAtUtc, isDoctorOnly ? null : p.Notes, reversedSet.Contains(p.Id))).ToList());
+    }
 }

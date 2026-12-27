@@ -53,7 +53,12 @@ public class TreatmentPlan : ConcurrencyAuditableEntity
 
         var active = Items.Where(i => i.Status != TreatmentItemStatus.Cancelled).ToList();
         if (active.Count == 0)
+        {
+            Status = TreatmentPlanStatus.Cancelled;
+            CompletedAtUtc = null;
+            UpdatedAtUtc = utcNow;
             return;
+        }
 
         if (active.All(i => i.Status == TreatmentItemStatus.Completed))
         {
@@ -63,6 +68,11 @@ public class TreatmentPlan : ConcurrencyAuditableEntity
         else if (active.Any(i => i.Status is TreatmentItemStatus.InProgress or TreatmentItemStatus.Completed))
         {
             Status = TreatmentPlanStatus.InProgress;
+            CompletedAtUtc = null;
+        }
+        else if (Status is TreatmentPlanStatus.Completed or TreatmentPlanStatus.InProgress)
+        {
+            Status = TreatmentPlanStatus.Approved;
             CompletedAtUtc = null;
         }
         UpdatedAtUtc = utcNow;
@@ -114,7 +124,7 @@ public class Invoice : ConcurrencyAuditableEntity
     public string? VoidReason { get; set; }
     public string? Notes { get; set; }
 
-    public decimal BalanceDue => Math.Max(0m, TotalAmount - PaidAmount);
+    public decimal BalanceDue => Status == InvoiceStatus.Voided ? 0m : Math.Max(0m, TotalAmount - PaidAmount);
 
     public ICollection<InvoiceItem> Items { get; set; } = [];
     public ICollection<Payment> Payments { get; set; } = [];
@@ -122,6 +132,9 @@ public class Invoice : ConcurrencyAuditableEntity
     public void RecalculateTotals(decimal taxRatePercent)
     {
         SubTotal = Math.Round(Items.Where(i => !i.IsVoided).Sum(i => i.LineTotal), 2, MidpointRounding.AwayFromZero);
+        DiscountAmount = Math.Round(DiscountAmount, 2, MidpointRounding.AwayFromZero);
+        if (DiscountAmount < 0m)
+            throw new DomainException("Invoice discount cannot be negative.");
         if (DiscountAmount > SubTotal)
             throw new DomainException("Invoice discount cannot exceed subtotal.");
 
@@ -176,7 +189,7 @@ public class Invoice : ConcurrencyAuditableEntity
     public void VoidInvoice(string reason, DateTime utcNow)
     {
         if (Status == InvoiceStatus.Voided)
-            return;
+            throw new ConflictException($"Invoice #{InvoiceNumber} is already voided.");
         if (PaidAmount > 0m)
             throw new ConflictException("Cannot void an invoice with collected payments. Reverse payments first.");
         if (string.IsNullOrWhiteSpace(reason))

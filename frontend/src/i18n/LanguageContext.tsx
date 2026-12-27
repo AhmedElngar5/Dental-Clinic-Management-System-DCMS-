@@ -51,11 +51,19 @@ function applyDocumentLanguage(lang: Language) {
   document.title = translate(lang, 'app.pageTitle');
 }
 
+let activeCultureSyncController: AbortController | null = null;
+
 async function syncBackendCultureCookie(lang: Language): Promise<void> {
+  if (activeCultureSyncController) {
+    activeCultureSyncController.abort();
+  }
+  const controller = new AbortController();
+  activeCultureSyncController = controller;
   const culture = lang === 'ar' ? 'ar-EG' : 'en-US';
   try {
     await fetch('/api/localization/culture', {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         'Accept-Language': culture
@@ -63,7 +71,11 @@ async function syncBackendCultureCookie(lang: Language): Promise<void> {
       body: JSON.stringify({ culture })
     });
   } catch {
-    // Non-fatal: local preference and Accept-Language header still apply immediately
+    // Non-fatal: aborted superseded sync or offline fallback; local preference still applies immediately
+  } finally {
+    if (activeCultureSyncController === controller) {
+      activeCultureSyncController = null;
+    }
   }
 }
 

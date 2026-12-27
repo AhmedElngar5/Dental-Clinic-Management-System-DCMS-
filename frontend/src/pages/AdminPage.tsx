@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Armchair,
   Briefcase,
@@ -21,6 +21,7 @@ import {
   CardHeader,
   Checkbox,
   CodePill,
+  ConfirmDialog,
   DataTableContainer,
   EmptyState,
   FormField,
@@ -28,6 +29,7 @@ import {
   Modal,
   PageHeader,
   PaginationBar,
+  PasswordInput,
   SearchInput,
   Select,
   StatCard,
@@ -52,8 +54,19 @@ import type {
   RoleName,
   UserSummary
 } from '../types/api';
+import {
+  STRONG_PASSWORD_REGEX,
+  toLocalIsoDate,
+  useDebouncedValue
+} from '../utils/clinical';
 
 type AdminTab = 'users' | 'employees' | 'catalog' | 'settings' | 'audit';
+
+type PendingToggle =
+  | { kind: 'user'; item: UserSummary }
+  | { kind: 'employee'; item: Employee }
+  | { kind: 'operatory'; item: Operatory }
+  | { kind: 'procedure'; item: Procedure };
 
 const ALL_ROLES: RoleName[] = ['Admin', 'Receptionist', 'Doctor', 'Accountant'];
 
@@ -81,9 +94,14 @@ export function AdminPage() {
 
   const [tab, setTab] = useState<AdminTab>('users');
   const [loading, setLoading] = useState(true);
+  const [empLoading, setEmpLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [pendingToggle, setPendingToggle] = useState<PendingToggle | null>(null);
+
+  const settingsDirtyRef = useRef(false);
 
   // Core datasets
   const [users, setUsers] = useState<UserSummary[]>([]);
@@ -96,6 +114,7 @@ export function AdminPage() {
   const [settings, setSettings] = useState<ClinicSettings | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [auditPage, setAuditPage] = useState(1);
   const [auditTotalPages, setAuditTotalPages] = useState(1);
   const [auditTotalCount, setAuditTotalCount] = useState(0);
@@ -105,9 +124,11 @@ export function AdminPage() {
   const [userRoleFilter, setUserRoleFilter] = useState('');
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [empSearch, setEmpSearch] = useState('');
+  const debouncedEmpSearch = useDebouncedValue(empSearch, 300);
   const [procSearch, setProcSearch] = useState('');
   const [procCategoryFilter, setProcCategoryFilter] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
+  const debouncedAuditAction = useDebouncedValue(auditActionFilter, 300);
 
   // Modal states
   const [showCreateUser, setShowCreateUser] = useState(false);
@@ -127,14 +148,14 @@ export function AdminPage() {
     role: RoleName;
   }>({ email: '', fullName: '', password: '', role: 'Receptionist' });
 
-  const [newEmp, setNewEmp] = useState({
+  const [newEmp, setNewEmp] = useState(() => ({
     fullName: '',
     jobTitle: '',
     phone: '',
     email: '',
-    hireDate: new Date().toISOString().slice(0, 10),
+    hireDate: toLocalIsoDate(),
     baseSalary: '7000'
-  });
+  }));
 
   const [newOp, setNewOp] = useState({ roomCode: '', name: '' });
 
@@ -162,73 +183,154 @@ export function AdminPage() {
 
   const currency = settings?.currencyCode ?? 'EGP';
 
-  const load = useCallback(
-    async (targetEmpPage = empPage) => {
-      setLoading(true);
+  const loadUsers = useCallback(
+    async (signal?: AbortSignal) => {
       try {
-        const [uRes, eRes, pRes, oRes, sRes] = await Promise.all([
-          apiFetch<UserSummary[]>('/api/users'),
-          apiFetch<PagedResult<Employee>>(`/api/employees?pageNumber=${targetEmpPage}&pageSize=20`),
-          apiFetch<Procedure[]>('/api/procedures'),
-          apiFetch<Operatory[]>('/api/clinic/operatories'),
-          apiFetch<ClinicSettings>('/api/clinic/settings')
-        ]);
-        setUsers(uRes);
-        setEmployees(eRes.items);
-        setEmpTotalPages(Math.max(1, eRes.totalPages));
-        setEmpTotalCount(eRes.totalCount);
-        setProcedures(pRes);
-        setOperatories(oRes);
-        setSettings(sRes);
-        setSettingsForm({
-          clinicName: sRes.clinicName,
-          phone: sRes.phone,
-          email: sRes.email ?? '',
-          address: sRes.address,
-          taxRegistrationNumber: sRes.taxRegistrationNumber ?? '',
-          timeZoneId: sRes.timeZoneId,
-          defaultSlotMinutes: sRes.defaultSlotMinutes,
-          currencyCode: sRes.currencyCode,
-          defaultTaxRatePercent: sRes.defaultTaxRatePercent
-        });
+        const uRes = await apiFetch<UserSummary[]>('/api/users', { signal });
+        if (!signal?.aborted) setUsers(uRes);
       } catch (err) {
-        setError(err instanceof Error ? err.message : t('common.somethingWentWrong'));
-      } finally {
-        setLoading(false);
+        if (!signal?.aborted) {
+          setError(err instanceof Error ? err.message : t('common.loadFailed'));
+        }
       }
     },
-    [empPage, t]
+    [t]
+  );
+
+  const loadEmployees = useCallback(
+    async (targetEmpPage = empPage, searchText = debouncedEmpSearch, signal?: AbortSignal) => {
+      setEmpLoading(true);
+      try {
+        const q = new URLSearchParams({
+          pageNumber: String(targetEmpPage),
+          pageSize: '20'
+        });
+        if (searchText.trim()) q.set('search', searchText.trim());
+        const eRes = await apiFetch<PagedResult<Employee>>(`/api/employees?${q.toString()}`, {
+          signal
+        });
+        if (!signal?.aborted) {
+          setEmployees(eRes.items);
+          setEmpTotalPages(Math.max(1, eRes.totalPages));
+          setEmpTotalCount(eRes.totalCount);
+        }
+      } catch (err) {
+        if (!signal?.aborted) {
+          setError(err instanceof Error ? err.message : t('common.loadFailed'));
+        }
+      } finally {
+        if (!signal?.aborted) setEmpLoading(false);
+      }
+    },
+    [empPage, debouncedEmpSearch, t]
+  );
+
+  const loadCatalog = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const [pRes, oRes] = await Promise.all([
+          apiFetch<Procedure[]>('/api/procedures', { signal }),
+          apiFetch<Operatory[]>('/api/clinic/operatories', { signal })
+        ]);
+        if (!signal?.aborted) {
+          setProcedures(pRes);
+          setOperatories(oRes);
+        }
+      } catch (err) {
+        if (!signal?.aborted) {
+          setError(err instanceof Error ? err.message : t('common.loadFailed'));
+        }
+      }
+    },
+    [t]
+  );
+
+  const loadSettings = useCallback(
+    async (force = false, signal?: AbortSignal) => {
+      try {
+        const sRes = await apiFetch<ClinicSettings>('/api/clinic/settings', { signal });
+        if (signal?.aborted) return;
+        setSettings(sRes);
+        if (force || !settingsDirtyRef.current) {
+          setSettingsForm({
+            clinicName: sRes.clinicName,
+            phone: sRes.phone,
+            email: sRes.email ?? '',
+            address: sRes.address,
+            taxRegistrationNumber: sRes.taxRegistrationNumber ?? '',
+            timeZoneId: sRes.timeZoneId,
+            defaultSlotMinutes: sRes.defaultSlotMinutes,
+            currencyCode: sRes.currencyCode,
+            defaultTaxRatePercent: sRes.defaultTaxRatePercent
+          });
+          settingsDirtyRef.current = false;
+        }
+      } catch (err) {
+        if (!signal?.aborted) {
+          setError(err instanceof Error ? err.message : t('common.loadFailed'));
+        }
+      }
+    },
+    [t]
   );
 
   const loadAuditLogs = useCallback(
-    async (pageNum = auditPage, actionFilter = auditActionFilter) => {
+    async (pageNum = auditPage, actionFilter = debouncedAuditAction, signal?: AbortSignal) => {
       setAuditLoading(true);
+      setAuditError(null);
       try {
         const q = new URLSearchParams({ pageNumber: String(pageNum), pageSize: '25' });
         if (actionFilter.trim()) q.set('action', actionFilter.trim());
-        const res = await apiFetch<PagedResult<AuditLog>>(`/api/clinic/audit-logs?${q.toString()}`);
-        setAuditLogs(res.items);
-        setAuditTotalPages(Math.max(1, res.totalPages));
-        setAuditTotalCount(res.totalCount);
-      } catch {
-        // handled silently on background audit fetch
+        const res = await apiFetch<PagedResult<AuditLog>>(`/api/clinic/audit-logs?${q.toString()}`, {
+          signal
+        });
+        if (!signal?.aborted) {
+          setAuditLogs(res.items);
+          setAuditTotalPages(Math.max(1, res.totalPages));
+          setAuditTotalCount(res.totalCount);
+        }
+      } catch (err) {
+        if (!signal?.aborted) {
+          setAuditError(err instanceof Error ? err.message : t('common.loadFailed'));
+        }
       } finally {
-        setAuditLoading(false);
+        if (!signal?.aborted) setAuditLoading(false);
       }
     },
-    [auditPage, auditActionFilter]
+    [auditPage, debouncedAuditAction, t]
+  );
+
+  const refreshAll = useCallback(
+    async (forceSettings = false, signal?: AbortSignal) => {
+      setLoading(true);
+      await Promise.all([
+        loadUsers(signal),
+        loadCatalog(signal),
+        loadSettings(forceSettings, signal)
+      ]);
+      if (!signal?.aborted) setLoading(false);
+    },
+    [loadUsers, loadCatalog, loadSettings]
   );
 
   useEffect(() => {
-    void load(empPage);
-  }, [empPage, load]);
+    const controller = new AbortController();
+    void refreshAll(false, controller.signal);
+    return () => controller.abort();
+  }, [refreshAll]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadAuditLogs(auditPage, auditActionFilter);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [auditActionFilter, auditPage, loadAuditLogs]);
+    const controller = new AbortController();
+    void loadEmployees(empPage, debouncedEmpSearch, controller.signal);
+    return () => controller.abort();
+  }, [empPage, debouncedEmpSearch, loadEmployees]);
+
+  useEffect(() => {
+    if (tab !== 'audit') return;
+    const controller = new AbortController();
+    void loadAuditLogs(auditPage, debouncedAuditAction, controller.signal);
+    return () => controller.abort();
+  }, [tab, auditPage, debouncedAuditAction, loadAuditLogs]);
 
   // Filtered views
   const filteredUsers = useMemo(() => {
@@ -280,15 +382,20 @@ export function AdminPage() {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
+    if (!STRONG_PASSWORD_REGEX.test(newUser.password)) {
+      setModalError(t('admin.fieldPasswordHint'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch('/api/users', {
         method: 'POST',
         body: JSON.stringify({
-          email: newUser.email,
-          fullName: newUser.fullName,
+          email: newUser.email.trim(),
+          fullName: newUser.fullName.trim(),
           password: newUser.password,
           roles: [newUser.role]
         })
@@ -296,36 +403,92 @@ export function AdminPage() {
       setNewUser({ email: '', fullName: '', password: '', role: 'Receptionist' });
       setShowCreateUser(false);
       setSuccessMsg(t('admin.userCreated'));
-      await load();
-      await loadAuditLogs();
+      await loadUsers();
+      if (tab === 'audit') await loadAuditLogs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.userCreateFailed'));
+      setModalError(err instanceof Error ? err.message : t('admin.userCreateFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const toggleUserStatus = async (u: UserSummary) => {
+  const handleConfirmToggle = async () => {
+    if (!pendingToggle || submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/users/${u.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isActive: !u.isActive })
-      });
-      setSuccessMsg(t('admin.userStatusUpdated', { name: u.fullName }));
-      await load();
-      await loadAuditLogs();
+      if (pendingToggle.kind === 'user') {
+        const u = pendingToggle.item;
+        await apiFetch(`/api/users/${u.id}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isActive: !u.isActive })
+        });
+        setSuccessMsg(t('admin.userStatusUpdated', { name: u.fullName }));
+        await loadUsers();
+        if (tab === 'audit') await loadAuditLogs();
+      } else if (pendingToggle.kind === 'employee') {
+        const emp = pendingToggle.item;
+        await apiFetch(`/api/employees/${emp.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            userId: emp.userId,
+            fullName: emp.fullName,
+            jobTitle: emp.jobTitle,
+            phone: emp.phone,
+            email: emp.email,
+            hireDate: emp.hireDate,
+            baseSalary: emp.baseSalary,
+            isActive: !emp.isActive
+          })
+        });
+        setSuccessMsg(t('admin.empUpdated'));
+        await loadEmployees(empPage, debouncedEmpSearch);
+      } else if (pendingToggle.kind === 'operatory') {
+        const op = pendingToggle.item;
+        await apiFetch(`/api/clinic/operatories/${op.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ roomCode: op.roomCode, name: op.name, isActive: !op.isActive })
+        });
+        setSuccessMsg(t('admin.chairUpdated', { code: op.roomCode }));
+        await loadCatalog();
+      } else {
+        const proc = pendingToggle.item;
+        await apiFetch(`/api/procedures/${proc.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            code: proc.code,
+            name: proc.name,
+            category: proc.category,
+            defaultDurationMinutes: proc.defaultDurationMinutes,
+            defaultPrice: proc.defaultPrice,
+            requiresTooth: proc.requiresTooth,
+            requiresSurface: proc.requiresSurface,
+            isActive: !proc.isActive
+          })
+        });
+        setSuccessMsg(t('admin.procUpdated', { code: proc.code }));
+        await loadCatalog();
+      }
+      setPendingToggle(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.userStatusFailed'));
+      setModalError(err instanceof Error ? err.message : t('common.somethingWentWrong'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleConfirmResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resettingUser || !resetPasswordValue || submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
+    if (!STRONG_PASSWORD_REGEX.test(resetPasswordValue)) {
+      setModalError(t('account.newPasswordHint'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch(`/api/users/${resettingUser.id}/reset-password`, {
@@ -335,9 +498,9 @@ export function AdminPage() {
       setSuccessMsg(t('admin.resetPwSuccess', { email: resettingUser.email }));
       setResettingUser(null);
       setResetPasswordValue('');
-      await loadAuditLogs();
+      if (tab === 'audit') await loadAuditLogs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.resetPwFailed'));
+      setModalError(err instanceof Error ? err.message : t('admin.resetPwFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -346,6 +509,7 @@ export function AdminPage() {
   const handleConfirmUpdateRoles = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRolesUser || selectedRoles.length === 0 || submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -356,10 +520,10 @@ export function AdminPage() {
       });
       setSuccessMsg(t('admin.rolesUpdated', { name: editingRolesUser.fullName }));
       setEditingRolesUser(null);
-      await load();
-      await loadAuditLogs();
+      await loadUsers();
+      if (tab === 'audit') await loadAuditLogs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.rolesFailed'));
+      setModalError(err instanceof Error ? err.message : t('admin.rolesFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -368,6 +532,7 @@ export function AdminPage() {
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -376,10 +541,10 @@ export function AdminPage() {
         method: 'POST',
         body: JSON.stringify({
           userId: null,
-          fullName: newEmp.fullName,
-          jobTitle: newEmp.jobTitle,
-          phone: newEmp.phone,
-          email: newEmp.email || null,
+          fullName: newEmp.fullName.trim(),
+          jobTitle: newEmp.jobTitle.trim(),
+          phone: newEmp.phone.trim(),
+          email: newEmp.email.trim() || null,
           hireDate: newEmp.hireDate,
           baseSalary: Number(newEmp.baseSalary),
           isActive: true
@@ -390,83 +555,50 @@ export function AdminPage() {
         jobTitle: '',
         phone: '',
         email: '',
-        hireDate: new Date().toISOString().slice(0, 10),
+        hireDate: toLocalIsoDate(),
         baseSalary: '7000'
       });
       setShowCreateEmp(false);
       setSuccessMsg(t('admin.empCreated'));
-      await load();
+      await loadEmployees(empPage, debouncedEmpSearch);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.empCreateFailed'));
+      setModalError(err instanceof Error ? err.message : t('admin.empCreateFailed'));
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const toggleEmployeeActive = async (emp: Employee) => {
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      await apiFetch(`/api/employees/${emp.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          userId: emp.userId,
-          fullName: emp.fullName,
-          jobTitle: emp.jobTitle,
-          phone: emp.phone,
-          email: emp.email,
-          hireDate: emp.hireDate,
-          baseSalary: emp.baseSalary,
-          isActive: !emp.isActive
-        })
-      });
-      setSuccessMsg(t('admin.empUpdated'));
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.empUpdateFailed'));
     }
   };
 
   const handleCreateOperatory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch('/api/clinic/operatories', {
         method: 'POST',
-        body: JSON.stringify({ roomCode: newOp.roomCode, name: newOp.name, isActive: true })
+        body: JSON.stringify({
+          roomCode: newOp.roomCode.trim(),
+          name: newOp.name.trim(),
+          isActive: true
+        })
       });
       setNewOp({ roomCode: '', name: '' });
       setShowCreateChair(false);
       setSuccessMsg(t('admin.chairCreated'));
-      await load();
+      await loadCatalog();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.chairCreateFailed'));
+      setModalError(err instanceof Error ? err.message : t('admin.chairCreateFailed'));
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const toggleOperatoryActive = async (op: Operatory) => {
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      await apiFetch(`/api/clinic/operatories/${op.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ roomCode: op.roomCode, name: op.name, isActive: !op.isActive })
-      });
-      setSuccessMsg(t('admin.chairUpdated', { code: op.roomCode }));
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.chairUpdateFailed'));
     }
   };
 
   const handleCreateProcedure = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    setModalError(null);
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -474,8 +606,8 @@ export function AdminPage() {
       await apiFetch('/api/procedures', {
         method: 'POST',
         body: JSON.stringify({
-          code: newProc.code,
-          name: newProc.name,
+          code: newProc.code.trim(),
+          name: newProc.name.trim(),
           category: Number(newProc.category),
           defaultDurationMinutes: Number(newProc.defaultDurationMinutes),
           defaultPrice: Number(newProc.defaultPrice),
@@ -495,35 +627,11 @@ export function AdminPage() {
       });
       setShowCreateProc(false);
       setSuccessMsg(t('admin.procCreated'));
-      await load();
+      await loadCatalog();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.procCreateFailed'));
+      setModalError(err instanceof Error ? err.message : t('admin.procCreateFailed'));
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const toggleProcedureActive = async (proc: Procedure) => {
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      await apiFetch(`/api/procedures/${proc.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          code: proc.code,
-          name: proc.name,
-          category: proc.category,
-          defaultDurationMinutes: proc.defaultDurationMinutes,
-          defaultPrice: proc.defaultPrice,
-          requiresTooth: proc.requiresTooth,
-          requiresSurface: proc.requiresSurface,
-          isActive: !proc.isActive
-        })
-      });
-      setSuccessMsg(t('admin.procUpdated', { code: proc.code }));
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('admin.procUpdateFailed'));
     }
   };
 
@@ -537,25 +645,48 @@ export function AdminPage() {
       await apiFetch('/api/clinic/settings', {
         method: 'PUT',
         body: JSON.stringify({
-          clinicName: settingsForm.clinicName,
-          phone: settingsForm.phone,
-          email: settingsForm.email || null,
-          address: settingsForm.address,
-          taxRegistrationNumber: settingsForm.taxRegistrationNumber || null,
-          timeZoneId: settingsForm.timeZoneId,
+          clinicName: settingsForm.clinicName.trim(),
+          phone: settingsForm.phone.trim(),
+          email: settingsForm.email.trim() || null,
+          address: settingsForm.address.trim(),
+          taxRegistrationNumber: settingsForm.taxRegistrationNumber.trim() || null,
+          timeZoneId: settingsForm.timeZoneId.trim(),
           defaultSlotMinutes: Number(settingsForm.defaultSlotMinutes),
-          currencyCode: settingsForm.currencyCode,
+          currencyCode: settingsForm.currencyCode.trim(),
           defaultTaxRatePercent: Number(settingsForm.defaultTaxRatePercent)
         })
       });
+      settingsDirtyRef.current = false;
       setSuccessMsg(t('admin.settingsSaved'));
-      await load();
+      await loadSettings(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('admin.settingsFailed'));
     } finally {
       setSubmitting(false);
     }
   };
+
+  const toggleDialogMeta = pendingToggle
+    ? pendingToggle.kind === 'user'
+      ? {
+          label: pendingToggle.item.fullName,
+          nextActive: !pendingToggle.item.isActive
+        }
+      : pendingToggle.kind === 'employee'
+      ? {
+          label: pendingToggle.item.fullName,
+          nextActive: !pendingToggle.item.isActive
+        }
+      : pendingToggle.kind === 'operatory'
+      ? {
+          label: `${pendingToggle.item.roomCode} — ${pendingToggle.item.name}`,
+          nextActive: !pendingToggle.item.isActive
+        }
+      : {
+          label: `${pendingToggle.item.code} — ${pendingToggle.item.name}`,
+          nextActive: !pendingToggle.item.isActive
+        }
+    : null;
 
   return (
     <div className="space-y-6">
@@ -572,8 +703,9 @@ export function AdminPage() {
             size="sm"
             leftIcon={<RefreshCw className="w-4 h-4" />}
             onClick={() => {
-              void load();
-              void loadAuditLogs();
+              void refreshAll(false);
+              void loadEmployees(empPage, debouncedEmpSearch);
+              if (tab === 'audit') void loadAuditLogs(auditPage, debouncedAuditAction);
             }}
           >
             {t('common.refresh')}
@@ -662,6 +794,7 @@ export function AdminPage() {
                   className="w-full sm:w-64"
                 />
                 <Select
+                  aria-label={t('admin.usersRoleFilterAll')}
                   value={userRoleFilter}
                   onChange={(e) => setUserRoleFilter(e.target.value)}
                   className="w-full sm:w-44"
@@ -674,6 +807,7 @@ export function AdminPage() {
                   ))}
                 </Select>
                 <Select
+                  aria-label={t('admin.usersStatusFilterAll')}
                   value={userStatusFilter}
                   onChange={(e) =>
                     setUserStatusFilter(e.target.value as 'all' | 'active' | 'inactive')
@@ -709,6 +843,73 @@ export function AdminPage() {
             </>
           }
         >
+          <div className="md:hidden divide-y divide-porcelain-200">
+            {loading ? (
+              <div className="p-4 text-sm text-ink-500 text-center">{t('common.loading')}</div>
+            ) : filteredUsers.length === 0 ? (
+              <div className="p-6 text-sm text-ink-500 text-center">{t('admin.usersEmpty')}</div>
+            ) : (
+              filteredUsers.map((u) => (
+                <div key={u.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink-950 truncate">{u.fullName}</div>
+                      <div dir="ltr" className="text-xs text-ink-500 truncate">
+                        {u.email}
+                      </div>
+                    </div>
+                    <Badge variant={u.isActive ? 'success' : 'danger'} dot size="xs">
+                      {u.isActive ? t('common.active') : t('common.deactivated')}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {u.roles.map((r) => (
+                      <Badge key={r} variant={r === 'Admin' ? 'primary' : 'info'} size="xs">
+                        {t(ROLE_LABEL_KEYS[r])}
+                      </Badge>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      leftIcon={<Shield className="w-3 h-3" />}
+                      onClick={() => {
+                        setModalError(null);
+                        setEditingRolesUser(u);
+                        setSelectedRoles([...u.roles]);
+                      }}
+                    >
+                      {t('admin.btnManageRoles')}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      leftIcon={<KeyRound className="w-3 h-3" />}
+                      onClick={() => {
+                        setModalError(null);
+                        setResettingUser(u);
+                        setResetPasswordValue('');
+                      }}
+                    >
+                      {t('admin.btnResetPassword')}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant={u.isActive ? 'ghost' : 'success'}
+                      onClick={() => {
+                        setModalError(null);
+                        setPendingToggle({ kind: 'user', item: u });
+                      }}
+                    >
+                      {u.isActive ? t('common.deactivate') : t('common.activate')}
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="hidden md:block">
           <Table>
             <TableHead>
               <tr>
@@ -754,6 +955,7 @@ export function AdminPage() {
                           variant="outline"
                           leftIcon={<Shield className="w-3 h-3" />}
                           onClick={() => {
+                            setModalError(null);
                             setEditingRolesUser(u);
                             setSelectedRoles([...u.roles]);
                           }}
@@ -765,6 +967,7 @@ export function AdminPage() {
                           variant="outline"
                           leftIcon={<KeyRound className="w-3 h-3" />}
                           onClick={() => {
+                            setModalError(null);
                             setResettingUser(u);
                             setResetPasswordValue('');
                           }}
@@ -774,7 +977,10 @@ export function AdminPage() {
                         <Button
                           size="xs"
                           variant={u.isActive ? 'ghost' : 'success'}
-                          onClick={() => void toggleUserStatus(u)}
+                          onClick={() => {
+                            setModalError(null);
+                            setPendingToggle({ kind: 'user', item: u });
+                          }}
                         >
                           {u.isActive ? t('common.deactivate') : t('common.activate')}
                         </Button>
@@ -785,6 +991,7 @@ export function AdminPage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </DataTableContainer>
       )}
 
@@ -797,8 +1004,14 @@ export function AdminPage() {
             <>
               <SearchInput
                 value={empSearch}
-                onChange={(e) => setEmpSearch(e.target.value)}
-                onClear={() => setEmpSearch('')}
+                onChange={(e) => {
+                  setEmpSearch(e.target.value);
+                  setEmpPage(1);
+                }}
+                onClear={() => {
+                  setEmpSearch('');
+                  setEmpPage(1);
+                }}
                 placeholder={t('admin.empSearchPlaceholder')}
                 className="w-full sm:w-80"
               />
@@ -822,6 +1035,49 @@ export function AdminPage() {
             />
           }
         >
+          <div className="md:hidden divide-y divide-porcelain-200">
+            {empLoading ? (
+              <div className="p-4 text-sm text-ink-500 text-center">{t('common.loading')}</div>
+            ) : filteredEmployees.length === 0 ? (
+              <div className="p-6 text-sm text-ink-500 text-center">{t('admin.empEmpty')}</div>
+            ) : (
+              filteredEmployees.map((emp) => (
+                <div key={emp.id} className="p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <CodePill code={emp.employeeCode} />
+                      <div className="font-semibold text-ink-950 truncate">{emp.fullName}</div>
+                      <div className="text-xs text-ink-500">{emp.jobTitle}</div>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant={emp.isActive ? 'outline' : 'ghost'}
+                      onClick={() => {
+                        setModalError(null);
+                        setPendingToggle({ kind: 'employee', item: emp });
+                      }}
+                    >
+                      <Badge variant={emp.isActive ? 'success' : 'danger'} dot size="xs">
+                        {emp.isActive ? t('common.active') : t('common.inactive')}
+                      </Badge>
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-600">
+                    <span dir="ltr" className="dcms-tabular">
+                      {emp.phone}
+                    </span>
+                    <span className="dcms-tabular font-semibold text-ink-900">
+                      {formatCurrency(emp.baseSalary, currency)}
+                    </span>
+                  </div>
+                  <div className="text-xs text-ink-500 dcms-tabular">
+                    {formatDate(emp.hireDate)}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="hidden md:block">
           <Table>
             <TableHead>
               <tr>
@@ -835,7 +1091,7 @@ export function AdminPage() {
               </tr>
             </TableHead>
             <TableBody>
-              {loading ? (
+              {empLoading ? (
                 <TableLoadingRow colSpan={7} rows={4} />
               ) : filteredEmployees.length === 0 ? (
                 <TableEmptyRow colSpan={7} message={t('admin.empEmpty')} />
@@ -862,7 +1118,10 @@ export function AdminPage() {
                       <Button
                         size="xs"
                         variant={emp.isActive ? 'outline' : 'ghost'}
-                        onClick={() => void toggleEmployeeActive(emp)}
+                        onClick={() => {
+                          setModalError(null);
+                          setPendingToggle({ kind: 'employee', item: emp });
+                        }}
                       >
                         <Badge variant={emp.isActive ? 'success' : 'danger'} dot size="xs">
                           {emp.isActive ? t('common.active') : t('common.inactive')}
@@ -874,6 +1133,7 @@ export function AdminPage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </DataTableContainer>
       )}
 
@@ -917,7 +1177,10 @@ export function AdminPage() {
                     <Button
                       size="xs"
                       variant="ghost"
-                      onClick={() => void toggleOperatoryActive(op)}
+                      onClick={() => {
+                        setModalError(null);
+                        setPendingToggle({ kind: 'operatory', item: op });
+                      }}
                     >
                       <Badge variant={op.isActive ? 'success' : 'danger'} dot size="xs">
                         {op.isActive ? t('common.active') : t('common.inactive')}
@@ -943,6 +1206,7 @@ export function AdminPage() {
                       className="w-full sm:w-60"
                     />
                     <Select
+                      aria-label={t('admin.procsCategoryAll')}
                       value={procCategoryFilter}
                       onChange={(e) => setProcCategoryFilter(e.target.value)}
                       className="w-full sm:w-44"
@@ -966,6 +1230,51 @@ export function AdminPage() {
                 </>
               }
             >
+              <div className="md:hidden divide-y divide-porcelain-200">
+                {loading ? (
+                  <div className="p-4 text-sm text-ink-500 text-center">{t('common.loading')}</div>
+                ) : filteredProcedures.length === 0 ? (
+                  <div className="p-6 text-sm text-ink-500 text-center">{t('admin.procsEmpty')}</div>
+                ) : (
+                  filteredProcedures.map((proc) => {
+                    const catKey = PROC_CATEGORY_KEYS[proc.category];
+                    return (
+                      <div key={proc.id} className="p-4 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <CodePill code={proc.code} />
+                            <div className="font-semibold text-ink-950 truncate">{proc.name}</div>
+                          </div>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              setModalError(null);
+                              setPendingToggle({ kind: 'procedure', item: proc });
+                            }}
+                          >
+                            <Badge variant={proc.isActive ? 'success' : 'danger'} dot size="xs">
+                              {proc.isActive ? t('common.active') : t('common.inactive')}
+                            </Badge>
+                          </Button>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <Badge variant="neutral" size="xs">
+                            {catKey ? t(catKey) : `#${proc.category}`}
+                          </Badge>
+                          <span className="text-ink-500 dcms-tabular">
+                            {t('common.minutesShort', { count: formatNumber(proc.defaultDurationMinutes) })}
+                          </span>
+                          <span className="font-semibold text-ink-900 dcms-tabular">
+                            {formatCurrency(proc.defaultPrice, currency)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <div className="hidden md:block">
               <Table>
                 <TableHead>
                   <tr>
@@ -1006,7 +1315,10 @@ export function AdminPage() {
                             <Button
                               size="xs"
                               variant="ghost"
-                              onClick={() => void toggleProcedureActive(proc)}
+                              onClick={() => {
+                                setModalError(null);
+                                setPendingToggle({ kind: 'procedure', item: proc });
+                              }}
                             >
                               <Badge variant={proc.isActive ? 'success' : 'danger'} dot size="xs">
                                 {proc.isActive ? t('common.active') : t('common.inactive')}
@@ -1019,6 +1331,7 @@ export function AdminPage() {
                   )}
                 </TableBody>
               </Table>
+              </div>
             </DataTableContainer>
           </div>
         </div>
@@ -1040,16 +1353,24 @@ export function AdminPage() {
                   id="set-name"
                   required
                   value={settingsForm.clinicName}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, clinicName: e.target.value })}
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, clinicName: e.target.value });
+                  }}
                 />
               </FormField>
 
               <FormField label={t('admin.fieldClinicPhone')} htmlFor="set-phone" required>
                 <Input
                   id="set-phone"
+                  type="tel"
+                  dir="ltr"
                   required
                   value={settingsForm.phone}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, phone: e.target.value })}
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, phone: e.target.value });
+                  }}
                 />
               </FormField>
 
@@ -1057,8 +1378,12 @@ export function AdminPage() {
                 <Input
                   id="set-email"
                   type="email"
+                  dir="ltr"
                   value={settingsForm.email}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, email: e.target.value })}
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, email: e.target.value });
+                  }}
                   placeholder="clinic@example.com"
                 />
               </FormField>
@@ -1066,10 +1391,12 @@ export function AdminPage() {
               <FormField label={t('admin.fieldTaxNumber')} htmlFor="set-tax-id">
                 <Input
                   id="set-tax-id"
+                  dir="ltr"
                   value={settingsForm.taxRegistrationNumber}
-                  onChange={(e) =>
-                    setSettingsForm({ ...settingsForm, taxRegistrationNumber: e.target.value })
-                  }
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, taxRegistrationNumber: e.target.value });
+                  }}
                 />
               </FormField>
 
@@ -1083,19 +1410,24 @@ export function AdminPage() {
                   id="set-address"
                   required
                   value={settingsForm.address}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, address: e.target.value })}
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, address: e.target.value });
+                  }}
                 />
               </FormField>
 
               <FormField label={t('admin.fieldCurrencyCode')} htmlFor="set-currency" required>
                 <Input
                   id="set-currency"
+                  dir="ltr"
                   required
                   maxLength={10}
                   value={settingsForm.currencyCode}
-                  onChange={(e) =>
-                    setSettingsForm({ ...settingsForm, currencyCode: e.target.value })
-                  }
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, currencyCode: e.target.value });
+                  }}
                 />
               </FormField>
 
@@ -1107,12 +1439,13 @@ export function AdminPage() {
                   max={100}
                   step="0.01"
                   value={settingsForm.defaultTaxRatePercent}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
                     setSettingsForm({
                       ...settingsForm,
                       defaultTaxRatePercent: Number(e.target.value)
-                    })
-                  }
+                    });
+                  }}
                 />
               </FormField>
 
@@ -1124,21 +1457,26 @@ export function AdminPage() {
                   max={120}
                   required
                   value={settingsForm.defaultSlotMinutes}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
                     setSettingsForm({
                       ...settingsForm,
                       defaultSlotMinutes: Number(e.target.value)
-                    })
-                  }
+                    });
+                  }}
                 />
               </FormField>
 
               <FormField label={t('admin.fieldTimeZone')} htmlFor="set-tz" required>
                 <Input
                   id="set-tz"
+                  dir="ltr"
                   required
                   value={settingsForm.timeZoneId}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, timeZoneId: e.target.value })}
+                  onChange={(e) => {
+                    settingsDirtyRef.current = true;
+                    setSettingsForm({ ...settingsForm, timeZoneId: e.target.value });
+                  }}
                   placeholder="Africa/Cairo"
                 />
               </FormField>
@@ -1183,6 +1521,54 @@ export function AdminPage() {
             />
           }
         >
+          {auditError && (
+            <div className="p-3 border-b border-porcelain-200">
+              <Alert variant="danger">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{auditError}</span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void loadAuditLogs(auditPage, debouncedAuditAction)}
+                  >
+                    {t('common.retry')}
+                  </Button>
+                </div>
+              </Alert>
+            </div>
+          )}
+          <div className="md:hidden divide-y divide-porcelain-200">
+            {auditLoading ? (
+              <div className="p-4 text-sm text-ink-500 text-center">{t('common.loading')}</div>
+            ) : auditLogs.length === 0 ? (
+              <div className="p-6 text-sm text-ink-500 text-center">{t('admin.auditEmpty')}</div>
+            ) : (
+              auditLogs.map((log) => (
+                <div key={log.id} className="p-4 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge variant="primary" size="xs" className="font-mono">
+                      <span dir="ltr">{log.action}</span>
+                    </Badge>
+                    <span className="text-xs text-ink-500 dcms-tabular">
+                      {formatDateTime(log.timestampUtc)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-700">
+                    <span dir="ltr">
+                      {log.entityName}
+                      {log.entityId ? ` #${log.entityId}` : ''}
+                    </span>
+                    {log.userId !== null ? (
+                      <CodePill code={`#${log.userId}`} />
+                    ) : (
+                      <span className="text-ink-500">{t('admin.auditAnon')}</span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="hidden md:block">
           <Table>
             <TableHead>
               <tr>
@@ -1231,6 +1617,7 @@ export function AdminPage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </DataTableContainer>
       )}
 
@@ -1239,13 +1626,28 @@ export function AdminPage() {
          ==================================================================== */}
       <Modal
         open={showCreateUser}
-        onClose={() => setShowCreateUser(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreateUser(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('admin.createUserTitle')}
         description={t('admin.createUserDesc')}
         size="md"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowCreateUser(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setShowCreateUser(false);
+                setModalError(null);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -1279,6 +1681,7 @@ export function AdminPage() {
             <Input
               id="nu-email"
               type="email"
+              dir="ltr"
               required
               autoComplete="off"
               value={newUser.email}
@@ -1291,9 +1694,8 @@ export function AdminPage() {
             required
             hint={t('admin.fieldPasswordHint')}
           >
-            <Input
+            <PasswordInput
               id="nu-pw"
-              type="password"
               required
               minLength={8}
               autoComplete="new-password"
@@ -1319,7 +1721,15 @@ export function AdminPage() {
 
       <Modal
         open={Boolean(resettingUser)}
-        onClose={() => setResettingUser(null)}
+        onClose={() => {
+          if (!submitting) {
+            setResettingUser(null);
+            setResetPasswordValue('');
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('admin.resetPwTitle')}
         description={
           resettingUser ? t('admin.resetPwDesc', { email: resettingUser.email }) : undefined
@@ -1327,7 +1737,16 @@ export function AdminPage() {
         size="sm"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setResettingUser(null)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setResettingUser(null);
+                setResetPasswordValue('');
+                setModalError(null);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -1349,9 +1768,8 @@ export function AdminPage() {
             required
             hint={t('account.newPasswordHint')}
           >
-            <Input
+            <PasswordInput
               id="admin-reset-pw-input"
-              type="password"
               required
               minLength={8}
               autoComplete="new-password"
@@ -1365,7 +1783,14 @@ export function AdminPage() {
 
       <Modal
         open={Boolean(editingRolesUser)}
-        onClose={() => setEditingRolesUser(null)}
+        onClose={() => {
+          if (!submitting) {
+            setEditingRolesUser(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={
           editingRolesUser
             ? t('admin.rolesModalTitle', { name: editingRolesUser.fullName })
@@ -1379,7 +1804,15 @@ export function AdminPage() {
         size="sm"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setEditingRolesUser(null)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setEditingRolesUser(null);
+                setModalError(null);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -1396,6 +1829,14 @@ export function AdminPage() {
         }
       >
         <form id="admin-roles-form" onSubmit={handleConfirmUpdateRoles} className="space-y-2.5">
+          {selectedRoles.includes('Patient') && (
+            <div className="p-2.5 rounded-[10px] border border-porcelain-200 bg-porcelain-50 flex items-center justify-between gap-2">
+              <Badge variant="info" size="xs">
+                {t(ROLE_LABEL_KEYS.Patient)}
+              </Badge>
+              <span className="text-xs text-ink-500">{t('admin.patientRoleReadOnly')}</span>
+            </div>
+          )}
           {ALL_ROLES.map((role) => (
             <div key={role} className="p-2.5 rounded-[10px] border border-porcelain-200 bg-porcelain-50/60">
               <Checkbox
@@ -1414,13 +1855,28 @@ export function AdminPage() {
 
       <Modal
         open={showCreateEmp}
-        onClose={() => setShowCreateEmp(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreateEmp(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('admin.createEmpTitle')}
         description={t('admin.createEmpDesc')}
         size="md"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowCreateEmp(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setShowCreateEmp(false);
+                setModalError(null);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -1455,6 +1911,8 @@ export function AdminPage() {
           <FormField label={t('admin.colPhone')} htmlFor="ne-phone" required>
             <Input
               id="ne-phone"
+              type="tel"
+              dir="ltr"
               required
               value={newEmp.phone}
               onChange={(e) => setNewEmp({ ...newEmp, phone: e.target.value })}
@@ -1464,6 +1922,7 @@ export function AdminPage() {
             <Input
               id="ne-email"
               type="email"
+              dir="ltr"
               value={newEmp.email}
               onChange={(e) => setNewEmp({ ...newEmp, email: e.target.value })}
             />
@@ -1492,12 +1951,27 @@ export function AdminPage() {
 
       <Modal
         open={showCreateChair}
-        onClose={() => setShowCreateChair(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreateChair(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('admin.createChairTitle')}
         size="sm"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowCreateChair(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setShowCreateChair(false);
+                setModalError(null);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -1516,6 +1990,7 @@ export function AdminPage() {
           <FormField label={t('admin.fieldRoomCode')} htmlFor="nc-code" required>
             <Input
               id="nc-code"
+              dir="ltr"
               required
               placeholder={t('admin.fieldRoomCodePlaceholder')}
               value={newOp.roomCode}
@@ -1536,12 +2011,27 @@ export function AdminPage() {
 
       <Modal
         open={showCreateProc}
-        onClose={() => setShowCreateProc(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreateProc(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('admin.createProcTitle')}
         size="md"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowCreateProc(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setShowCreateProc(false);
+                setModalError(null);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -1561,6 +2051,7 @@ export function AdminPage() {
             <FormField label={t('admin.fieldProcCode')} htmlFor="np-code" required>
               <Input
                 id="np-code"
+                dir="ltr"
                 required
                 placeholder={t('admin.fieldProcCodePlaceholder')}
                 value={newProc.code}
@@ -1630,6 +2121,35 @@ export function AdminPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingToggle)}
+        onClose={() => {
+          if (!submitting) {
+            setPendingToggle(null);
+            setModalError(null);
+          }
+        }}
+        onConfirm={handleConfirmToggle}
+        title={
+          toggleDialogMeta
+            ? `${toggleDialogMeta.nextActive ? t('common.activate') : t('common.deactivate')} — ${toggleDialogMeta.label}`
+            : ''
+        }
+        description={
+          toggleDialogMeta
+            ? toggleDialogMeta.nextActive
+              ? `${t('common.activate')}: ${toggleDialogMeta.label}`
+              : `${t('common.deactivate')}: ${toggleDialogMeta.label}`
+            : undefined
+        }
+        confirmLabel={
+          toggleDialogMeta?.nextActive ? t('common.activate') : t('common.deactivate')
+        }
+        confirmVariant={toggleDialogMeta?.nextActive ? 'success' : 'warning'}
+        submitting={submitting}
+        error={modalError}
+      />
     </div>
   );
 }

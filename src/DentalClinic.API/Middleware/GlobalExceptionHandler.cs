@@ -1,6 +1,8 @@
 using DentalClinic.Domain.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Localization;
 
 namespace DentalClinic.API.Middleware;
@@ -30,25 +32,34 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             ["Patients may only access their own appointments."] = "Msg.PatientOwnAppointmentsOnly",
             ["Patients may only book appointments for themselves."] = "Msg.PatientBookSelfOnly",
             ["Patients may only cancel their own appointments."] = "Msg.PatientCancelSelfOnly",
+            ["Patients may only reschedule their own appointments."] = "Msg.PatientOwnAppointmentsOnly",
             ["Patients may only manage their own appointments."] = "Msg.PatientOwnAppointmentsOnly",
             ["Patients may only access their own dental records."] = "Msg.PatientOwnRecordsOnly",
             ["Patients may only access their own dental chart."] = "Msg.PatientOwnRecordsOnly",
             ["Patients may only access their own dental treatment plans."] = "Msg.PatientOwnRecordsOnly",
             ["Patients may only access their own prescriptions."] = "Msg.PatientOwnRecordsOnly",
+            ["Patients may only view their own prescriptions."] = "Msg.PatientOwnRecordsOnly",
             ["Patients may only access their own profile."] = "Msg.PatientOwnProfileOnly",
+            ["Patients may only access their own profile and records."] = "Msg.PatientOwnProfileOnly",
             ["Duration must be a multiple of 5 minutes."] = "Msg.DurationMultipleOf5",
             ["Phone number must be 7-20 digits and may include +, spaces, hyphens, or parentheses."] = "Msg.InvalidPhoneFormat",
+            ["Phone number must contain 7 to 20 valid phone characters."] = "Msg.InvalidPhoneFormat",
             ["At least one medication item is required."] = "Msg.MedicationItemRequired",
             ["At least one procedure item is required."] = "Msg.ProcedureItemRequired",
             ["At least one role is required."] = "Msg.AtLeastOneRoleRequired",
             ["Cannot remove Admin role from the last active clinic Admin."] = "Msg.CannotRemoveLastAdmin",
             ["An invoice must contain at least one treatment item or custom line."] = "Msg.InvoiceRequiresItem",
+            ["An invoice must contain at least one treatment item or custom line item."] = "Msg.InvoiceRequiresItem",
             ["Discount cannot be negative."] = "Msg.NegativeDiscount",
+            ["Void reason is required."] = "Msg.VoidReasonRequired",
+            ["Void reason is required and cannot exceed 300 characters."] = "Msg.VoidReasonRequired",
             ["Void reason is required and cannot exceed 500 characters."] = "Msg.VoidReasonRequired",
             ["Appointment cannot span multiple calendar days."] = "Msg.AppointmentSpansMultipleDays",
+            ["Appointment cannot span across midnight in clinic local time."] = "Msg.AppointmentSpansMultipleDays",
             ["Schedules list is required."] = "Msg.SchedulesRequired",
             ["Addendum text is required and cannot exceed 2000 characters."] = "Msg.AddendumRequired",
             ["Chief complaint is required and cannot exceed 500 characters."] = "Msg.ChiefComplaintRequired",
+            ["Examination findings are required and cannot exceed 2000 characters."] = "Msg.ExamFindingsRequired",
             ["Examination findings are required and cannot exceed 4000 characters."] = "Msg.ExamFindingsRequired"
         };
 
@@ -83,6 +94,16 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         Exception exception,
         CancellationToken cancellationToken)
     {
+        if (exception is OperationCanceledException && httpContext.RequestAborted.IsCancellationRequested)
+        {
+            _logger.LogInformation("Client aborted request {Method} {Path}", httpContext.Request.Method, httpContext.Request.Path);
+            if (!httpContext.Response.HasStarted)
+            {
+                httpContext.Response.StatusCode = 499;
+            }
+            return true;
+        }
+
         var (status, title, detail, errors) = exception switch
         {
             ValidationAppException valEx => (
@@ -91,10 +112,26 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 LocalizeMessage(valEx.Message),
                 LocalizeValidationErrors(valEx.Errors)),
 
+            BadHttpRequestException badHttpEx => (
+                badHttpEx.StatusCode,
+                badHttpEx.StatusCode == StatusCodes.Status413PayloadTooLarge
+                    ? "Payload Too Large"
+                    : _localizer["Error.Title.ValidationFailed"].Value,
+                badHttpEx.StatusCode == StatusCodes.Status413PayloadTooLarge
+                    ? "Request payload exceeds the maximum allowed size."
+                    : (_env.IsDevelopment() ? badHttpEx.Message : _localizer["Error.Detail.ValidationFailed"].Value),
+                (IReadOnlyDictionary<string, string[]>?)null),
+
             UnauthorizedException unauthEx => (
                 StatusCodes.Status401Unauthorized,
                 _localizer["Error.Title.Unauthorized"].Value,
                 LocalizeMessage(unauthEx.Message),
+                (IReadOnlyDictionary<string, string[]>?)null),
+
+            UnauthorizedAccessException => (
+                StatusCodes.Status401Unauthorized,
+                _localizer["Error.Title.Unauthorized"].Value,
+                _localizer["Msg.InvalidCredentials"].Value,
                 (IReadOnlyDictionary<string, string[]>?)null),
 
             ForbiddenException forbEx => (
@@ -113,6 +150,18 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 StatusCodes.Status409Conflict,
                 _localizer["Error.Title.Conflict"].Value,
                 LocalizeMessage(confEx.Message),
+                (IReadOnlyDictionary<string, string[]>?)null),
+
+            DbUpdateConcurrencyException => (
+                StatusCodes.Status409Conflict,
+                _localizer["Error.Title.Conflict"].Value,
+                "The record was modified concurrently by another request. Please refresh and try again.",
+                (IReadOnlyDictionary<string, string[]>?)null),
+
+            DbUpdateException dbEx when dbEx.InnerException is SqlException sqlEx && (sqlEx.Number is 2601 or 2627) => (
+                StatusCodes.Status409Conflict,
+                _localizer["Error.Title.Conflict"].Value,
+                "A record with the same unique value already exists.",
                 (IReadOnlyDictionary<string, string[]>?)null),
 
             DomainException domEx => (

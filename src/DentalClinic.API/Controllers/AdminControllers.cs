@@ -105,6 +105,7 @@ public class ClinicController : ControllerBase
         Ok(await _service.UpdateSettingsAsync(request, ct));
 
     [HttpGet("operatories")]
+    [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Receptionist},{ClinicRoles.Doctor},{ClinicRoles.Accountant}")]
     public async Task<ActionResult<IReadOnlyList<OperatoryDto>>> ListOperatories([FromQuery] bool? isActive, CancellationToken ct) =>
         Ok(await _service.ListOperatoriesAsync(isActive, ct));
 

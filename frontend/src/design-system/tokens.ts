@@ -14,9 +14,13 @@ export const COLORS = {
     teal50: '#F0FDFA',
     teal100: '#CCFBF1',
     teal200: '#99F6E4',
+    teal300: '#5EEAD4',
+    teal400: '#2DD4BF',
     teal500: '#14B8A6',
     teal600: '#0F766E',
-    teal700: '#0D5D57'
+    teal700: '#0D5D57',
+    teal800: '#115E59',
+    teal900: '#134E4A'
   },
   surface: {
     canvas: '#F5F7F6',
@@ -27,8 +31,11 @@ export const COLORS = {
   },
   ink: {
     primary: '#162624',
+    ink800: '#223432',
+    ink600: '#3D504D',
     secondary: '#485B58',
-    muted: '#6E827F',
+    muted: '#5B6F6C',
+    ink300: '#9FB0AC',
     inverse: '#F8FAFC'
   },
   semantic: {
@@ -55,6 +62,52 @@ export const COLORS = {
     abscess: '#991B1B'
   }
 } as const;
+
+export const ODONTOGRAM_SVG = {
+  rootFill: '#FAFCFB',
+  rootMissingFill: '#F1F5F9',
+  rootStroke: '#94A3B8',
+  implantStroke: '#0F766E',
+  rootCanalStroke: '#7C3AED',
+  abscessFill: '#BE123C',
+  crownStroke: '#D97706',
+  missingCross: '#334155',
+  extractedCross: '#E11D48',
+  surfaceStroke: '#475569',
+  pickerStroke: '#334155',
+  pickerText: '#1E293B',
+  surfaceEmpty: '#FFFFFF'
+} as const;
+
+/**
+ * Picks high-contrast dark or light foreground text for arbitrary hex backgrounds
+ * (e.g., admin-configurable doctor calendar colors) using WCAG 2.1 relative luminance.
+ */
+export function getContrastTextColor(
+  hex: string | null | undefined,
+  darkText = '#0F1C1B',
+  lightText = '#FFFFFF'
+): string {
+  if (!hex) return lightText;
+  const cleaned = hex.trim().replace(/^#/, '');
+  const fullHex =
+    cleaned.length === 3
+      ? cleaned
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : cleaned;
+  if (!/^[0-9a-fA-F]{6}$/.test(fullHex)) return lightText;
+
+  const channel = (offset: number) => {
+    const v = parseInt(fullHex.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+  const contrastWithWhite = 1.05 / (lum + 0.05);
+  const contrastWithDark = (lum + 0.05) / 0.0598; // ~#0F1C1B luminance
+  return contrastWithWhite >= contrastWithDark ? lightText : darkText;
+}
 
 export const TYPOGRAPHY = {
   families: {

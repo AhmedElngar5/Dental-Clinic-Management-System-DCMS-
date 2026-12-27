@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Calendar,
@@ -17,6 +17,7 @@ import {
   CodePill,
   EmptyState,
   FormField,
+  getContrastTextColor,
   Input,
   LoadingState,
   Modal,
@@ -26,48 +27,17 @@ import {
   Textarea
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useLanguage, type TranslationKey } from '../i18n';
+import { useLanguage } from '../i18n';
 import { DENTAL_SERVICES, type Doctor } from '../types/api';
-
-const DAY_KEYS: TranslationKey[] = [
-  'days.0',
-  'days.1',
-  'days.2',
-  'days.3',
-  'days.4',
-  'days.5',
-  'days.6'
-];
-
-interface OpenSlot {
-  startAtUtc: string;
-  endAtUtc: string;
-  suggestedOperatoryId: number | null;
-}
-
-function parseUtc(iso: string) {
-  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
-}
-
-function toLocalIsoDate(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
-
-function findNextWorkingDate(doc: Doctor): string {
-  const activeDays = new Set(doc.schedules.filter((s) => s.isActive).map((s) => s.dayOfWeek));
-  const cursor = new Date();
-  cursor.setDate(cursor.getDate() + 1);
-  if (activeDays.size === 0) return toLocalIsoDate(cursor);
-  for (let i = 0; i < 14; i++) {
-    if (activeDays.has(cursor.getDay())) {
-      return toLocalIsoDate(cursor);
-    }
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return toLocalIsoDate(new Date(Date.now() + 86400000));
-}
+import {
+  DAY_KEYS,
+  findNextWorkingDate,
+  parseUtc,
+  toLocalIsoDate,
+  translateService as translateDentalService,
+  translateSpecialty as translateDentalSpecialty,
+  type OpenSlot
+} from '../utils/clinical';
 
 export function FindDentistPage() {
   const { user } = useAuth();
@@ -94,37 +64,39 @@ export function FindDentistPage() {
   const [notes, setNotes] = useState('');
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const slotAbortRef = useRef<AbortController | null>(null);
 
   const translateSpecialty = useCallback(
-    (spec: string) => {
-      const key = `dentalSpecialty.${spec}` as TranslationKey;
-      const translated = t(key);
-      return translated === key ? spec : translated;
-    },
+    (spec: string) => translateDentalSpecialty(t, spec),
     [t]
   );
 
   const translateService = useCallback(
-    (svc: string) => {
-      const key = `dentalService.${svc}` as TranslationKey;
-      const translated = t(key);
-      return translated === key ? svc : translated;
-    },
+    (svc: string) => translateDentalService(t, svc),
     [t]
   );
 
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     Promise.all([
-      apiFetch<Doctor[]>('/api/doctors?isActive=true'),
-      apiFetch<{ currencyCode?: string }>('/api/clinic/settings').catch(() => ({ currencyCode: 'EGP' }))
+      apiFetch<Doctor[]>('/api/doctors?isActive=true', { signal: controller.signal }),
+      apiFetch<{ currencyCode?: string }>('/api/clinic/settings', { signal: controller.signal }).catch(() => ({ currencyCode: 'EGP' }))
     ])
       .then(([docs, settings]) => {
+        if (controller.signal.aborted) return;
         setDoctors(docs);
         if (settings.currencyCode) setCurrency(settings.currencyCode);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : t('common.somethingWentWrong')))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setError(e instanceof Error ? e.message : t('common.somethingWentWrong'));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [t]);
 
   const specialties = useMemo(
@@ -154,18 +126,27 @@ export function FindDentistPage() {
   const fetchSlots = useCallback(
     (doctorId: number, dateStr: string, duration: number) => {
       if (!dateStr) return;
+      slotAbortRef.current?.abort();
+      const controller = new AbortController();
+      slotAbortRef.current = controller;
       setLoadingSlots(true);
       setSelectedSlot(null);
       setBookingError(null);
       apiFetch<OpenSlot[]>(
-        `/api/doctors/${doctorId}/availability?date=${encodeURIComponent(dateStr)}&durationMinutes=${duration}`
+        `/api/doctors/${doctorId}/availability?date=${encodeURIComponent(dateStr)}&durationMinutes=${duration}`,
+        { signal: controller.signal }
       )
-        .then(setSlots)
-        .catch((e) => {
-          setSlots([]);
-          setBookingError(e instanceof Error ? e.message : t('appts.bookFailed'));
+        .then((res) => {
+          if (!controller.signal.aborted) setSlots(res);
         })
-        .finally(() => setLoadingSlots(false));
+        .catch((e) => {
+          if (controller.signal.aborted) return;
+          setSlots([]);
+          setBookingError(e instanceof Error ? e.message : t('findDentist.slotsError'));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoadingSlots(false);
+        });
     },
     [t]
   );
@@ -179,13 +160,15 @@ export function FindDentistPage() {
     setNotes('');
     setSelectedSlot(null);
     setBookingError(null);
-    fetchSlots(doc.id, defaultDate, 30);
   };
 
   useEffect(() => {
     if (selectedDoctor && bookingDate) {
       fetchSlots(selectedDoctor.id, bookingDate, durationMinutes);
     }
+    return () => {
+      slotAbortRef.current?.abort();
+    };
   }, [selectedDoctor, bookingDate, durationMinutes, fetchSlots]);
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
@@ -199,7 +182,7 @@ export function FindDentistPage() {
         body: JSON.stringify({
           patientId: user?.patientId ?? 0,
           doctorId: selectedDoctor.id,
-          operatoryId: null,
+          operatoryId: selectedSlot.suggestedOperatoryId ?? null,
           treatmentItemId: null,
           startAtUtc: selectedSlot.startAtUtc,
           durationMinutes,
@@ -266,6 +249,7 @@ export function FindDentistPage() {
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
           <div className="md:col-span-5">
             <SearchInput
+              aria-label={t('findDentist.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onClear={() => setSearch('')}
@@ -350,8 +334,11 @@ export function FindDentistPage() {
                 <div className="space-y-4">
                   <div className="flex items-start gap-3.5">
                     <div
-                      className="w-12 h-12 rounded-[12px] text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs"
-                      style={{ backgroundColor: doc.colorHex || '#0F766E' }}
+                      className="w-12 h-12 rounded-[12px] font-bold text-sm flex items-center justify-center shrink-0 shadow-xs"
+                      style={{
+                        backgroundColor: doc.colorHex || '#0F766E',
+                        color: getContrastTextColor(doc.colorHex || '#0F766E')
+                      }}
                     >
                       {initials || 'DR'}
                     </div>
@@ -423,6 +410,7 @@ export function FindDentistPage() {
       <Modal
         open={Boolean(selectedDoctor)}
         onClose={() => !submitting && setSelectedDoctor(null)}
+        disableClose={submitting}
         title={selectedDoctor ? t('findDentist.modalTitle', { name: selectedDoctor.fullName }) : ''}
         description={t('findDentist.modalDesc')}
         size="lg"

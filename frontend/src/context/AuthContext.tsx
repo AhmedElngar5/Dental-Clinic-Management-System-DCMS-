@@ -1,5 +1,12 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { apiFetch, clearStoredAuth, getStoredAuth, setStoredAuth } from '../api/client';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ApiError,
+  AUTH_EXPIRED_EVENT,
+  apiFetch,
+  clearStoredAuth,
+  getStoredAuth,
+  setStoredAuth
+} from '../api/client';
 import type { AuthResponse, RoleName, UserSummary } from '../types/api';
 
 export interface RegisterPatientPayload {
@@ -23,18 +30,21 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function readStoredUser(): UserSummary | null {
+  const raw = localStorage.getItem('dcms_user');
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as UserSummary;
+  } catch {
+    clearStoredAuth();
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserSummary | null>(() => {
-    const raw = localStorage.getItem('dcms_user');
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as UserSummary;
-    } catch {
-      clearStoredAuth();
-      return null;
-    }
-  });
+  const [user, setUser] = useState<UserSummary | null>(() => readStoredUser());
   const [loading, setLoading] = useState(true);
+  const authEpochRef = useRef(0);
 
   useEffect(() => {
     const { accessToken } = getStoredAuth();
@@ -42,24 +52,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
-    apiFetch<UserSummary>('/api/auth/me')
+
+    const controller = new AbortController();
+    const myEpoch = authEpochRef.current;
+
+    apiFetch<UserSummary>('/api/auth/me', { signal: controller.signal })
       .then((me) => {
+        if (controller.signal.aborted || myEpoch !== authEpochRef.current) return;
         setUser(me);
         localStorage.setItem('dcms_user', JSON.stringify(me));
       })
-      .catch(() => {
-        clearStoredAuth();
-        setUser(null);
+      .catch((err) => {
+        if (controller.signal.aborted || myEpoch !== authEpochRef.current) return;
+        // Clear stored session strictly on definitive auth failure; preserve on transient offline/5xx.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          clearStoredAuth();
+          setUser(null);
+        }
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted && myEpoch === authEpochRef.current) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
   }, []);
 
-  // Keep auth state synchronized across browser tabs on logout/login
+  // Listen for definitive token refresh expiration triggered by api/client.ts
+  useEffect(() => {
+    const onExpired = () => {
+      authEpochRef.current += 1;
+      setUser(null);
+      setLoading(false);
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  }, []);
+
+  // Keep auth state synchronized across browser tabs on logout/login/localStorage.clear()
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === 'dcms_access_token' && !e.newValue) {
+      if (e.key === null) {
+        authEpochRef.current += 1;
         setUser(null);
+        return;
+      }
+      if (e.key === 'dcms_access_token') {
+        authEpochRef.current += 1;
+        if (!e.newValue) {
+          setUser(null);
+        } else {
+          setUser(readStoredUser());
+        }
       } else if (e.key === 'dcms_user') {
+        authEpochRef.current += 1;
         if (!e.newValue) {
           setUser(null);
         } else {
@@ -75,26 +124,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     const res = await apiFetch<AuthResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password })
     });
+    authEpochRef.current += 1;
     setStoredAuth(res);
     setUser(res.user);
-  };
+    setLoading(false);
+  }, []);
 
-  const registerPatient = async (payload: RegisterPatientPayload) => {
+  const registerPatient = useCallback(async (payload: RegisterPatientPayload) => {
     const res = await apiFetch<AuthResponse>('/api/auth/register-patient', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+    authEpochRef.current += 1;
     setStoredAuth(res);
     setUser(res.user);
-  };
+    setLoading(false);
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     const { refreshToken } = getStoredAuth();
+    authEpochRef.current += 1;
     try {
       if (refreshToken) {
         await apiFetch<void>('/api/auth/logout', {
@@ -107,17 +161,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       clearStoredAuth();
       setUser(null);
+      setLoading(false);
     }
-  };
+  }, []);
 
-  const hasRole = (...roles: RoleName[]) =>
-    Boolean(user?.roles.some((r) => roles.includes(r)));
-
-  return (
-    <AuthContext.Provider value={{ user, loading, login, registerPatient, logout, hasRole }}>
-      {children}
-    </AuthContext.Provider>
+  const hasRole = useCallback(
+    (...roles: RoleName[]) => Boolean(user?.roles.some((r) => roles.includes(r))),
+    [user]
   );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ user, loading, login, registerPatient, logout, hasRole }),
+    [user, loading, login, registerPatient, logout, hasRole]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

@@ -64,6 +64,9 @@ public class Appointment : ConcurrencyAuditableEntity
             string.IsNullOrWhiteSpace(cancellationReason))
             throw new ValidationAppException("cancellationReason", "A reason is required when cancelling or rejecting an appointment.");
 
+        if (cancellationReason is { } rawReason && rawReason.Trim().Length > 300)
+            throw new ValidationAppException("cancellationReason", "Cancellation or rejection reason cannot exceed 300 characters.");
+
         Status = newStatus;
         if (newStatus == AppointmentStatus.CheckedIn) CheckedInAtUtc = utcNow;
         if (newStatus == AppointmentStatus.Completed) CompletedAtUtc = utcNow;

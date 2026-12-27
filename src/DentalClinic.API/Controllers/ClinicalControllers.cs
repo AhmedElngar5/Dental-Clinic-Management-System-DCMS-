@@ -3,6 +3,7 @@ using DentalClinic.Application.Features.DentalChart;
 using DentalClinic.Application.Features.MedicalRecords;
 using DentalClinic.Application.Features.Prescriptions;
 using DentalClinic.Domain.Constants;
+using DentalClinic.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -83,8 +84,12 @@ public class DentalChartController : ControllerBase
 
     [HttpGet("patients/{patientId:int}/dental-chart/teeth/{toothNumber:int}/history")]
     [Authorize(Roles = $"{ClinicRoles.Admin},{ClinicRoles.Doctor},{ClinicRoles.Patient}")]
-    public async Task<ActionResult<ToothHistoryDto>> GetToothHistory(int patientId, byte toothNumber, CancellationToken ct) =>
-        Ok(await _service.GetToothHistoryAsync(patientId, toothNumber, ct));
+    public async Task<ActionResult<ToothHistoryDto>> GetToothHistory(int patientId, int toothNumber, CancellationToken ct)
+    {
+        if (toothNumber is < byte.MinValue or > byte.MaxValue)
+            throw new DomainException($"Tooth number '{toothNumber}' is not a valid ISO 3950 / FDI tooth code.");
+        return Ok(await _service.GetToothHistoryAsync(patientId, (byte)toothNumber, ct));
+    }
 }
 
 [ApiController]

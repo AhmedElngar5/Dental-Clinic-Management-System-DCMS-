@@ -124,6 +124,16 @@ export interface Doctor {
   schedules: DoctorSchedule[];
 }
 
+export interface DoctorTimeOff {
+  id: number;
+  doctorId: number;
+  startAtUtc: string;
+  endAtUtc: string;
+  reason: string;
+  isApproved: boolean;
+  createdAtUtc: string;
+}
+
 export interface Operatory {
   id: number;
   roomCode: string;
@@ -140,7 +150,7 @@ export interface Appointment {
   patientHasMedicalAlerts: boolean;
   doctorId: number;
   doctorName: string;
-  doctorSpecialization?: string;
+  doctorSpecialization: string;
   doctorColorHex: string;
   operatoryId: number | null;
   operatoryName: string | null;
@@ -343,6 +353,7 @@ export interface Payment {
   referenceNumber: string | null;
   isReversal: boolean;
   reversedPaymentId: number | null;
+  isAlreadyReversed?: boolean;
   paidAtUtc: string;
   notes: string | null;
 }
@@ -390,6 +401,7 @@ export interface DashboardSummary {
   todayCompletedCount: number;
   todayCancelledCount: number;
   todayNoShowCount: number;
+  todayRejectedCount?: number;
   monthlyBilledRevenue: number | null;
   monthlyCollectedRevenue: number | null;
   totalOutstandingBalance: number | null;
@@ -452,19 +464,12 @@ export interface AuditLog {
   action: string;
   entityName: string;
   entityId: string | null;
+  oldValuesJson?: string | null;
+  newValuesJson?: string | null;
   ipAddress: string | null;
+  correlationId?: string | null;
   timestampUtc: string;
 }
-
-export const APPOINTMENT_STATUS: Record<number, { label: string; color: string }> = {
-  1: { label: 'Scheduled', color: 'bg-sky-100 text-sky-800 border-sky-200' },
-  2: { label: 'Confirmed', color: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
-  3: { label: 'Checked In', color: 'bg-amber-100 text-amber-800 border-amber-200' },
-  4: { label: 'Completed', color: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
-  5: { label: 'Cancelled', color: 'bg-slate-200 text-slate-600 border-slate-300' },
-  6: { label: 'No Show', color: 'bg-rose-100 text-rose-800 border-rose-200' },
-  7: { label: 'Rejected', color: 'bg-rose-100 text-rose-800 border-rose-200' }
-};
 
 export const DENTAL_SPECIALTIES = [
   'General Dentistry',
@@ -489,65 +494,6 @@ export const DENTAL_SERVICES = [
   'Dental Implants',
   'Teeth Whitening'
 ] as const;
-
-export const TOOTH_CONDITIONS: Record<number, { label: string; fill: string; badge: string }> = {
-  1: { label: 'Healthy', fill: '#f8fafc', badge: 'bg-emerald-50 text-emerald-700' },
-  2: { label: 'Caries', fill: '#ef4444', badge: 'bg-red-100 text-red-800' },
-  3: { label: 'Filled', fill: '#2563eb', badge: 'bg-blue-100 text-blue-800' },
-  4: { label: 'Crown', fill: '#f59e0b', badge: 'bg-amber-100 text-amber-800' },
-  5: { label: 'Bridge', fill: '#d97706', badge: 'bg-orange-100 text-orange-800' },
-  6: { label: 'Implant', fill: '#0d9488', badge: 'bg-teal-100 text-teal-800' },
-  7: { label: 'Root Canal', fill: '#8b5cf6', badge: 'bg-violet-100 text-violet-800' },
-  8: { label: 'Fractured', fill: '#f97316', badge: 'bg-orange-100 text-orange-800' },
-  9: { label: 'Missing', fill: '#94a3b8', badge: 'bg-slate-200 text-slate-700' },
-  10: { label: 'Extracted', fill: '#64748b', badge: 'bg-slate-300 text-slate-800' },
-  11: { label: 'Impacted', fill: '#ec4899', badge: 'bg-pink-100 text-pink-800' },
-  12: { label: 'Sealant', fill: '#06b6d4', badge: 'bg-cyan-100 text-cyan-800' },
-  13: { label: 'Abscess', fill: '#991b1b', badge: 'bg-rose-200 text-rose-900' }
-};
-
-export const INVOICE_STATUS: Record<number, { label: string; color: string }> = {
-  1: { label: 'Draft', color: 'bg-slate-100 text-slate-700' },
-  2: { label: 'Issued', color: 'bg-blue-100 text-blue-800' },
-  3: { label: 'Partially Paid', color: 'bg-amber-100 text-amber-800' },
-  4: { label: 'Paid', color: 'bg-emerald-100 text-emerald-800' },
-  5: { label: 'Voided', color: 'bg-rose-100 text-rose-700' }
-};
-
-export const PAYMENT_METHODS: Record<number, string> = {
-  1: 'Cash',
-  2: 'Credit Card',
-  3: 'Debit Card',
-  4: 'Bank Transfer',
-  5: 'Mobile Wallet',
-  6: 'Insurance'
-};
-
-export const TREATMENT_PLAN_STATUS: Record<number, string> = {
-  1: 'Draft',
-  2: 'Proposed',
-  3: 'Approved',
-  4: 'In Progress',
-  5: 'Completed',
-  6: 'Cancelled'
-};
-
-export const TREATMENT_ITEM_STATUS: Record<number, string> = {
-  1: 'Planned',
-  2: 'In Progress',
-  3: 'Completed',
-  4: 'Cancelled'
-};
-
-export const ATTACHMENT_CATEGORIES: Record<number, string> = {
-  1: 'X-Ray',
-  2: 'Panoramic',
-  3: 'CBCT',
-  4: 'Lab Report',
-  5: 'Consent Form',
-  6: 'ID Document',
-  7: 'Other'
-};
 
 // MediCare Role-Aware Smart Dental Assistant DTOs
 export type AssistantRoleMode = 'Guest' | 'Patient' | 'Doctor' | 'Disabled';
@@ -695,7 +641,7 @@ export interface ChatTurnResponse {
   pendingBooking: AssistantBookingSummary | null;
   bookedAppointment: AssistantAppointmentItem | null;
   appointments: AssistantAppointmentItem[] | null;
-  quickSuggestions: string[] | null;
+  quickSuggestions: string[];
   roleMode: AssistantRoleMode;
   doctorScheduleSummary: AssistantDoctorScheduleSummary | null;
   doctorAppointments: AssistantDoctorAppointmentItem[] | null;

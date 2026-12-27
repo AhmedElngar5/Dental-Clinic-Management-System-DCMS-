@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -14,7 +14,9 @@ import {
   ShieldCheck,
   UserPlus
 } from 'lucide-react';
-import { SmartDentalAssistant } from '../components/SmartDentalAssistant';
+const SmartDentalAssistant = lazy(() =>
+  import('../components/SmartDentalAssistant').then((m) => ({ default: m.SmartDentalAssistant }))
+);
 import {
   Alert,
   Badge,
@@ -30,6 +32,8 @@ import { useLanguage, type TranslationKey } from '../i18n';
 const SHOW_DEMO_QUICK_FILL =
   import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
 
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD ?? '';
+
 const DEMO_ACCOUNTS: Array<{ labelKey: TranslationKey; email: string }> = [
   { labelKey: 'login.demoAdmin', email: 'admin@dentalclinic.local' },
   { labelKey: 'login.demoReceptionist', email: 'reception@dentalclinic.local' },
@@ -44,7 +48,7 @@ export function LoginPage() {
   const navigate = useNavigate();
 
   const [email, setEmail] = useState(SHOW_DEMO_QUICK_FILL ? 'admin@dentalclinic.local' : '');
-  const [password, setPassword] = useState(SHOW_DEMO_QUICK_FILL ? 'ClinicUser@2026!' : '');
+  const [password, setPassword] = useState(SHOW_DEMO_QUICK_FILL ? DEMO_PASSWORD : '');
   const [showPassword, setShowPassword] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +61,7 @@ export function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
     const nextFieldErrors: { email?: string; password?: string } = {};
@@ -168,7 +173,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="hidden lg:flex relative z-10 pt-4 pb-16 border-t border-cypress-800 items-center gap-2 text-xs text-porcelain-300/75">
+        <div className="hidden lg:flex relative z-10 pt-4 pb-24 ps-60 border-t border-cypress-800 items-center gap-2 text-xs text-porcelain-300/75">
           <ShieldCheck className="w-4 h-4 text-clinical-200 shrink-0" />
           <span>{t('login.securityFooter')}</span>
         </div>
@@ -337,14 +342,14 @@ export function LoginPage() {
                       type="button"
                       onClick={() => {
                         setEmail(acc.email);
-                        setPassword('ClinicUser@2026!');
+                        setPassword(DEMO_PASSWORD);
                         setFieldErrors({});
                         setError(null);
                       }}
                       className="text-start px-3 py-2 rounded-[10px] border border-porcelain-200 bg-porcelain-50/70 hover:border-clinical-500 hover:bg-clinical-50/60 text-xs transition-colors cursor-pointer"
                     >
                       <div className="font-bold text-ink-900">{t(acc.labelKey)}</div>
-                      <div dir="ltr" className="text-[10px] text-ink-500 truncate mt-0.5 text-start">
+                      <div dir="ltr" className="text-[11px] text-ink-500 truncate mt-0.5 text-start">
                         {acc.email}
                       </div>
                     </button>
@@ -359,7 +364,9 @@ export function LoginPage() {
           {t('app.name')} · {t('app.subtitle')}
         </div>
       </main>
-      <SmartDentalAssistant desktopPlacement="start" />
+      <Suspense fallback={null}>
+        <SmartDentalAssistant desktopPlacement="start" />
+      </Suspense>
     </div>
   );
 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DentalClinic.Application.Features.Doctors;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Exceptions;
@@ -41,6 +42,7 @@ public sealed class SmartAssistantService : ISmartAssistantService
     private readonly IChatFunctionRouter _router;
     private readonly IChatConversationStore _store;
     private readonly IDentalKnowledgeBase _knowledgeBase;
+    private readonly IDoctorService _doctorService;
     private readonly ICurrentUserService _currentUser;
     private readonly IDateTimeProvider _dateTime;
     private readonly GeminiOptions _options;
@@ -51,6 +53,7 @@ public sealed class SmartAssistantService : ISmartAssistantService
         IChatFunctionRouter router,
         IChatConversationStore store,
         IDentalKnowledgeBase knowledgeBase,
+        IDoctorService doctorService,
         ICurrentUserService currentUser,
         IDateTimeProvider dateTime,
         IOptions<GeminiOptions> options,
@@ -60,6 +63,7 @@ public sealed class SmartAssistantService : ISmartAssistantService
         _router = router;
         _store = store;
         _knowledgeBase = knowledgeBase;
+        _doctorService = doctorService;
         _currentUser = currentUser;
         _dateTime = dateTime;
         _options = options.Value;
@@ -154,6 +158,8 @@ public sealed class SmartAssistantService : ISmartAssistantService
                 RoleMode: AssistantRoleMode.Disabled.ToString());
         }
 
+        using var sessionLock = await _store.AcquireSessionLockAsync(request.ConversationId, ct);
+
         var session = _store.GetOrCreate(
             request.ConversationId,
             _currentUser.UserId,
@@ -208,8 +214,20 @@ public sealed class SmartAssistantService : ISmartAssistantService
         }
 
         // 5. Explicit confirmation / cancellation when a Patient PendingBooking is actively staged
+        // CRITICAL: ALWAYS evaluate cancellation / negation BEFORE confirmation so phrases like
+        // "not sure, cancel" or "don't confirm" or "لا مش عايز احجز" can never persist a booking.
         if (roleMode == AssistantRoleMode.Patient && session.PendingBooking is not null)
         {
+            if (IsExplicitCancellationMessage(message))
+            {
+                session.PendingBooking = null;
+                session.Stage = "Idle";
+                var cancelReply = isAr
+                    ? "تم إلغاء طلب الحجز المعلق ولم يتم حجز أي موعد. هل تحب اختيار وقت آخر أو طبيب أسنان مختلف؟"
+                    : "The pending booking has been cancelled and no appointment was created. Would you like to choose another time slot or dentist?";
+                return CompleteTurn(session, roleMode, cancelReply, "deterministic", false, false, "/find-dentist", null, null, null, null, null, null, null, null, nowUtc);
+            }
+
             if (IsExplicitConfirmationMessage(message))
             {
                 var bookOutcome = await _router.ExecuteAsync(
@@ -229,16 +247,6 @@ public sealed class SmartAssistantService : ISmartAssistantService
                     bookOutcome.BookedAppointment, bookOutcome.Appointments,
                     bookOutcome.DoctorScheduleSummary, bookOutcome.DoctorAppointments, bookOutcome.DoctorAppointmentDetail,
                     nowUtc);
-            }
-
-            if (IsExplicitCancellationMessage(message))
-            {
-                session.PendingBooking = null;
-                session.Stage = "Idle";
-                var cancelReply = isAr
-                    ? "تم إلغاء طلب الحجز المعلق ولم يتم حجز أي موعد. هل تحب اختيار وقت آخر أو طبيب أسنان مختلف؟"
-                    : "The pending booking has been cancelled and no appointment was created. Would you like to choose another time slot or dentist?";
-                return CompleteTurn(session, roleMode, cancelReply, "deterministic", false, false, "/find-dentist", null, null, null, null, null, null, null, null, nowUtc);
             }
         }
 
@@ -570,9 +578,28 @@ public sealed class SmartAssistantService : ISmartAssistantService
         var todayClinic = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz));
         const string engineMode = "fallback";
 
-        // Guard against asking for another dentist's schedule
-        if (ContainsAny(lower, "other doctor", "another doctor", "another dentist", "dr. nadia", "dr. omar", "dr. mostafa", "dr. salma",
-            "دكتور تاني", "طبيب آخر", "طبيب تاني", "جدول دكتور", "مواعيد دكتور"))
+        // Guard against asking for another dentist's schedule dynamically (never block the doctor querying their own name)
+        bool asksForOtherDoctor = ContainsAny(lower, "other doctor", "another doctor", "another dentist",
+            "دكتور تاني", "طبيب آخر", "طبيب تاني", "جدول دكتور", "مواعيد دكتور");
+        if (!asksForOtherDoctor && _currentUser.DoctorId.HasValue)
+        {
+            var mentionedName = ExtractDentistNameHint(message);
+            if (!string.IsNullOrWhiteSpace(mentionedName))
+            {
+                try
+                {
+                    var ownDoctor = await _doctorService.GetByIdAsync(_currentUser.DoctorId.Value, ct);
+                    if (!ownDoctor.FullName.Contains(mentionedName, StringComparison.OrdinalIgnoreCase))
+                        asksForOtherDoctor = true;
+                }
+                catch (NotFoundException)
+                {
+                    asksForOtherDoctor = true;
+                }
+            }
+        }
+
+        if (asksForOtherDoctor)
         {
             var denyOther = isAr
                 ? "لأسباب الخصوصية والصلاحيات، يمكنك عرض جدول مواعيدك الشخصية فقط ولا يمكنك الاطلاع على جداول أطباء آخرين."
@@ -1336,16 +1363,40 @@ public sealed class SmartAssistantService : ISmartAssistantService
             "I am a clinic scheduling assistant and not a licensed dentist, so I cannot diagnose dental conditions or prescribe medications or dosages. An in-person examination with a licensed dentist is the safest way to get proper care. Would you like me to find an available dentist appointment for you?";
     }
 
+    private static readonly Regex ExplicitConfirmEnRegex = new(
+        @"^\s*(yes(\s*,?\s*(please|confirm|book it|proceed|go ahead))?|confirm(\s+booking|\s+it|\s+please)?|ok\s*,?\s*confirm|book\s+it|proceed|sure(\s*,?\s*(confirm|book it|please))?|i\s+confirm)\s*[.!]?\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly HashSet<string> ExplicitConfirmArPhrases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "نعم", "نعم، تأكيد الحجز", "نعم تأكيد الحجز", "نعم تأكيد", "أيوة", "ايوه", "ايوة",
+        "تأكيد", "تأكيد الحجز", "أكد", "اكد", "تمام احجز", "تمام، احجز", "موافق", "موافق على الحجز",
+        "احجز", "احجز الموعد", "نعم احجز"
+    };
+
+    private static bool ContainsNegation(string lower) =>
+        ContainsAny(lower,
+            "not ", "don't", "dont", "do not", "never", "unsure", "won't", "no,", "no ",
+            "cancel", "stop", "abort", "wait", "hold on",
+            "لا ", "لأ", "مش ", "بدون", "إلغاء", "الغاء", "الغي", "بلاش", "ماتحجز", "متحجز", "لا تحجز");
+
     private static bool IsExplicitConfirmationMessage(string message)
     {
-        var lower = message.Trim().ToLowerInvariant();
-        return ContainsAny(lower, "yes", "confirm", "book it", "proceed", "ok confirm", "sure", "نعم", "أيوة", "ايوه", "ايوة", "تأكيد", "اكد", "أكد", "تمام احجز", "موافق", "احجز");
+        var trimmed = message.Trim().TrimEnd('.', '!', '؟', '?');
+        var lower = trimmed.ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(lower) || ContainsNegation(lower))
+            return false;
+
+        if (ExplicitConfirmEnRegex.IsMatch(trimmed))
+            return true;
+
+        return ExplicitConfirmArPhrases.Contains(trimmed);
     }
 
     private static bool IsExplicitCancellationMessage(string message)
     {
         var lower = message.Trim().ToLowerInvariant();
-        return ContainsAny(lower, "cancel", "no thanks", "never mind", "stop", "abort", "إلغاء", "الغاء", "لأ", "لا شكرا", "بلاش", "الغي");
+        return ContainsAny(lower, "cancel", "no thanks", "never mind", "stop", "abort", "don't book", "do not book", "not sure", "إلغاء", "الغاء", "لأ", "لا شكرا", "بلاش", "الغي", "مش عايز", "لا تحجز");
     }
 
     private static bool IsStatusQuery(string lower) =>

@@ -7,7 +7,9 @@ export type { ButtonProps, ButtonVariant, ButtonSize, IconButtonProps } from './
 
 export {
   FormField,
+  FormFieldContext,
   Input,
+  PasswordInput,
   Select,
   Textarea,
   Checkbox,
@@ -16,11 +18,15 @@ export {
 export type {
   FormFieldProps,
   InputProps,
+  PasswordInputProps,
   SelectProps,
   TextareaProps,
   CheckboxProps,
   SearchInputProps
 } from './FormControls';
+
+export { AsyncPatientCombobox } from './AsyncPatientCombobox';
+export type { AsyncPatientComboboxProps } from './AsyncPatientCombobox';
 
 export {
   Badge,
@@ -54,8 +60,13 @@ export type {
   PaginationBarProps
 } from './Table';
 
-export { Modal, ConfirmReasonModal } from './Modal';
-export type { ModalProps, ModalSize, ConfirmReasonModalProps } from './Modal';
+export { Modal, ConfirmDialog, ConfirmReasonModal } from './Modal';
+export type {
+  ModalProps,
+  ModalSize,
+  ConfirmDialogProps,
+  ConfirmReasonModalProps
+} from './Modal';
 
 export {
   DentalMarkIcon,
@@ -64,7 +75,8 @@ export {
   SidebarNavItem,
   TopContextBar,
   Breadcrumb,
-  TabBar
+  TabBar,
+  SegmentedControl
 } from './Navigation';
 export type {
   SidebarBrandProps,
@@ -73,7 +85,9 @@ export type {
   TopContextBarProps,
   BreadcrumbItem,
   TabOption,
-  TabBarProps
+  TabBarProps,
+  SegmentedOption,
+  SegmentedControlProps
 } from './Navigation';
 
 export {
@@ -95,6 +109,8 @@ export type {
 
 export {
   COLORS,
+  ODONTOGRAM_SVG,
+  getContrastTextColor,
   TYPOGRAPHY,
   SPACING,
   LAYOUT,

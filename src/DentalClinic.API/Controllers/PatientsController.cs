@@ -2,6 +2,7 @@ using DentalClinic.Application.Common;
 using DentalClinic.Application.Features.Patients;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Enums;
+using DentalClinic.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -65,7 +66,7 @@ public class PatientsController : ControllerBase
         CancellationToken ct)
     {
         if (file is null)
-            return BadRequest(new ProblemDetails { Title = "Validation Failed", Detail = "No file was uploaded.", Status = 400 });
+            throw new ValidationAppException("file", "No file was uploaded.");
 
         await using var stream = file.OpenReadStream();
         var result = await _service.UploadAttachmentAsync(

@@ -345,10 +345,12 @@ public interface IDentalKnowledgeBase
     Task<ClinicKnowledgeSnapshot> GetSnapshotAsync(CancellationToken ct = default);
     string BuildApprovedKnowledgeContext(ClinicKnowledgeSnapshot snapshot, string language);
     string? TryMatchApprovedFaq(string normalizedMessage, ClinicKnowledgeSnapshot snapshot, string language);
+    void Invalidate();
 }
 
 public interface IChatConversationStore
 {
+    Task<IDisposable> AcquireSessionLockAsync(string? conversationId, CancellationToken ct = default);
     ConversationSession GetOrCreate(
         string? conversationId,
         int? ownerUserId,

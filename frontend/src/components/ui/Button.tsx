@@ -40,8 +40,8 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  xs: 'min-h-7 px-2.5 py-1 text-xs rounded-[8px] gap-1.5',
-  sm: 'min-h-8 px-3 py-1.5 text-xs rounded-[9px] gap-1.5',
+  xs: 'min-h-7 max-md:min-h-9 px-2.5 py-1 text-xs rounded-[8px] gap-1.5',
+  sm: 'min-h-8 max-md:min-h-9 px-3 py-1.5 text-xs rounded-[9px] gap-1.5',
   md: 'min-h-9 px-4 py-2 text-sm rounded-[10px] gap-2',
   lg: 'min-h-11 px-5 py-2.5 text-sm rounded-[11px] gap-2'
 };
@@ -119,7 +119,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
       className={cn(
         'inline-flex items-center justify-center rounded-[10px] transition-colors duration-150 cursor-pointer shrink-0',
         'disabled:opacity-50 disabled:cursor-not-allowed',
-        size === 'sm' ? 'w-8 h-8' : 'w-9 h-9',
+        size === 'sm' ? 'w-8 h-8 max-md:w-9 max-md:h-9' : 'w-9 h-9',
         ICON_BTN_VARIANTS[variant],
         className
       )}

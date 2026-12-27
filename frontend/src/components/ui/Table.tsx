@@ -58,7 +58,7 @@ export function TableHead({
   return (
     <thead
       className={cn(
-        'bg-porcelain-50 border-b border-porcelain-200 text-xs font-semibold text-ink-500 uppercase tracking-[0.04em]',
+        'bg-porcelain-50 border-b border-porcelain-200 text-xs font-semibold text-ink-500 ltr:uppercase ltr:tracking-[0.04em]',
         className
       )}
       {...props}

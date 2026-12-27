@@ -22,14 +22,13 @@ public class AuditService : IAuditService
         _dateTime = dateTime;
     }
 
-    public async Task LogAsync(
+    public void Enqueue(
         string action,
         string entityName,
         string? entityId,
         object? oldValues = null,
         object? newValues = null,
-        int? actorUserId = null,
-        CancellationToken ct = default)
+        int? actorUserId = null)
     {
         var log = new AuditLog
         {
@@ -45,6 +44,18 @@ public class AuditService : IAuditService
         };
 
         _db.AuditLogs.Add(log);
+    }
+
+    public async Task LogAsync(
+        string action,
+        string entityName,
+        string? entityId,
+        object? oldValues = null,
+        object? newValues = null,
+        int? actorUserId = null,
+        CancellationToken ct = default)
+    {
+        Enqueue(action, entityName, entityId, oldValues, newValues, actorUserId);
         await _db.SaveChangesAsync(ct);
     }
 }

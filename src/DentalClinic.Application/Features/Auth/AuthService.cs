@@ -212,50 +212,75 @@ public class AuthService : IAuthService
         var hash = _jwt.HashToken(request.RefreshToken);
         var now = _dateTime.UtcNow;
 
-        var existing = await _db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct)
+        var tokenMeta = await _db.RefreshTokens.AsNoTracking()
+            .Where(t => t.TokenHash == hash)
+            .Select(t => new { t.TokenFamilyId })
+            .FirstOrDefaultAsync(ct)
             ?? throw new UnauthorizedException("Invalid refresh token.");
 
-        // Replay detection: reusing an already rotated/revoked token invalidates the entire family
-        if (existing.IsRevoked)
+        var replayDetected = false;
+        int replayTokenId = 0;
+        int replayUserId = 0;
+
+        var authResponse = await _db.ExecuteInTransactionAsync<AuthResponse?>(async innerCt =>
         {
-            var familyTokens = await _db.RefreshTokens
-                .Where(t => t.TokenFamilyId == existing.TokenFamilyId && t.RevokedAtUtc == null)
-                .ToListAsync(ct);
+            await _db.AcquireNamedLockAsync($"DCMS_RefreshToken_{tokenMeta.TokenFamilyId}", innerCt);
 
-            foreach (var ft in familyTokens)
-                ft.RevokedAtUtc = now;
+            var existing = await _db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, innerCt)
+                ?? throw new UnauthorizedException("Invalid refresh token.");
 
-            await _db.SaveChangesAsync(ct);
-            await _audit.LogAsync("RefreshTokenReuseDetected", "RefreshToken", existing.Id.ToString(), null, new { familyId = existing.TokenFamilyId }, existing.UserId, ct);
+            // Replay detection: reusing an already rotated/revoked token invalidates the entire family
+            if (existing.IsRevoked)
+            {
+                var familyTokens = await _db.RefreshTokens
+                    .Where(t => t.TokenFamilyId == existing.TokenFamilyId && t.RevokedAtUtc == null)
+                    .ToListAsync(innerCt);
+
+                foreach (var ft in familyTokens)
+                    ft.RevokedAtUtc = now;
+
+                await _db.SaveChangesAsync(innerCt);
+                replayDetected = true;
+                replayTokenId = existing.Id;
+                replayUserId = existing.UserId;
+                return null;
+            }
+
+            if (existing.IsExpired(now))
+                throw new UnauthorizedException("Refresh token has expired.");
+
+            var user = await _identity.GetUserByIdAsync(existing.UserId, innerCt);
+            if (user is null || !user.IsActive)
+                throw new UnauthorizedException("User account is inactive or no longer exists.");
+
+            var newRawToken = _jwt.GenerateOpaqueRefreshToken();
+            var newHash = _jwt.HashToken(newRawToken);
+
+            existing.RevokedAtUtc = now;
+            existing.ReplacedByTokenHash = newHash;
+
+            _db.RefreshTokens.Add(new RefreshToken
+            {
+                UserId = user.Id,
+                TokenHash = newHash,
+                TokenFamilyId = existing.TokenFamilyId,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddDays(_jwt.RefreshTokenDays),
+                CreatedByIp = _currentUser.IpAddress
+            });
+
+            await _db.SaveChangesAsync(innerCt);
+            var (accessToken, expiresAt) = _jwt.GenerateAccessToken(user);
+            return new AuthResponse(accessToken, newRawToken, expiresAt, user);
+        }, ct);
+
+        if (replayDetected || authResponse is null)
+        {
+            await _audit.LogAsync("RefreshTokenReuseDetected", "RefreshToken", replayTokenId.ToString(), null, new { familyId = tokenMeta.TokenFamilyId }, replayUserId, ct);
             throw new UnauthorizedException("Refresh token reuse detected. Session family has been revoked.");
         }
 
-        if (existing.IsExpired(now))
-            throw new UnauthorizedException("Refresh token has expired.");
-
-        var user = await _identity.GetUserByIdAsync(existing.UserId, ct);
-        if (user is null || !user.IsActive)
-            throw new UnauthorizedException("User account is inactive or no longer exists.");
-
-        var newRawToken = _jwt.GenerateOpaqueRefreshToken();
-        var newHash = _jwt.HashToken(newRawToken);
-
-        existing.RevokedAtUtc = now;
-        existing.ReplacedByTokenHash = newHash;
-
-        _db.RefreshTokens.Add(new RefreshToken
-        {
-            UserId = user.Id,
-            TokenHash = newHash,
-            TokenFamilyId = existing.TokenFamilyId,
-            CreatedAtUtc = now,
-            ExpiresAtUtc = now.AddDays(_jwt.RefreshTokenDays),
-            CreatedByIp = _currentUser.IpAddress
-        });
-
-        await _db.SaveChangesAsync(ct);
-        var (accessToken, expiresAt) = _jwt.GenerateAccessToken(user);
-        return new AuthResponse(accessToken, newRawToken, expiresAt, user);
+        return authResponse;
     }
 
     public async Task LogoutAsync(LogoutRequest request, CancellationToken ct = default)

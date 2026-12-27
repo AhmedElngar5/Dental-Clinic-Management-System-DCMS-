@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import {
   Calendar,
@@ -19,16 +19,19 @@ import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, type TranslationKey } from '../i18n';
 import type { RoleName } from '../types/api';
-import { SmartDentalAssistant } from './SmartDentalAssistant';
+import { STRONG_PASSWORD_REGEX } from '../utils/clinical';
+const SmartDentalAssistant = lazy(() =>
+  import('./SmartDentalAssistant').then((m) => ({ default: m.SmartDentalAssistant }))
+);
 import {
   Alert,
   Badge,
   Button,
   FormField,
   IconButton,
-  Input,
   LanguageSwitcher,
   Modal,
+  PasswordInput,
   SidebarBrand,
   SidebarNavItem
 } from './ui';
@@ -78,6 +81,9 @@ export function Layout() {
   const { user, logout, hasRole } = useAuth();
   const { t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
   const [showPwModal, setShowPwModal] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pwFieldErrors, setPwFieldErrors] = useState<{
@@ -87,6 +93,24 @@ export function Layout() {
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pwSubmitting, setPwSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const isPatientOnly =
     hasRole('Patient') && !hasRole('Admin', 'Receptionist', 'Doctor', 'Accountant');
 
@@ -95,9 +119,18 @@ export function Layout() {
     : NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles));
 
   const openPasswordModal = () => {
+    setPwForm({ currentPassword: '', newPassword: '' });
     setPwMsg(null);
     setPwFieldErrors({});
     setShowPwModal(true);
+  };
+
+  const closePasswordModal = () => {
+    if (pwSubmitting) return;
+    setShowPwModal(false);
+    setPwForm({ currentPassword: '', newPassword: '' });
+    setPwFieldErrors({});
+    setPwMsg(null);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -111,6 +144,8 @@ export function Layout() {
     }
     if (pwForm.newPassword.length < 8) {
       nextErrors.newPassword = t('account.validationNewTooShort');
+    } else if (!STRONG_PASSWORD_REGEX.test(pwForm.newPassword)) {
+      nextErrors.newPassword = t('account.validationNewComplexity');
     }
     if (Object.keys(nextErrors).length > 0) {
       setPwFieldErrors(nextErrors);
@@ -151,6 +186,8 @@ export function Layout() {
           <IconButton
             label={t('nav.toggleMenu')}
             variant="dark"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="clinic-sidebar-nav"
             onClick={() => setMobileMenuOpen((v) => !v)}
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -168,8 +205,13 @@ export function Layout() {
 
       {/* Deep Cypress Navigation Rail */}
       <aside
-        className={`no-print w-[min(18rem,84vw)] lg:w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-transform max-lg:duration-200 lg:sticky lg:top-0 lg:h-screen ${
-          mobileMenuOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full max-lg:rtl:translate-x-full'
+        id="clinic-sidebar-nav"
+        aria-hidden={!isDesktop && !mobileMenuOpen ? true : undefined}
+        inert={!isDesktop && !mobileMenuOpen ? true : undefined}
+        className={`no-print w-[min(18rem,84vw)] lg:w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-all max-lg:duration-200 lg:sticky lg:top-0 lg:h-screen ${
+          mobileMenuOpen
+            ? 'max-lg:translate-x-0 max-lg:visible'
+            : 'max-lg:-translate-x-full max-lg:rtl:translate-x-full max-lg:invisible'
         }`}
       >
         <div className="px-4 py-4 border-b border-cypress-800 flex items-center justify-between gap-2">
@@ -255,7 +297,8 @@ export function Layout() {
 
       <Modal
         open={showPwModal}
-        onClose={() => setShowPwModal(false)}
+        onClose={closePasswordModal}
+        disableClose={pwSubmitting}
         title={t('account.changePasswordTitle')}
         description={t('account.changePasswordDesc')}
         size="sm"
@@ -264,7 +307,7 @@ export function Layout() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowPwModal(false)}
+              onClick={closePasswordModal}
               disabled={pwSubmitting}
             >
               {t('common.close')}
@@ -298,9 +341,8 @@ export function Layout() {
             required
             error={pwFieldErrors.currentPassword}
           >
-            <Input
+            <PasswordInput
               id="dcms-current-pw"
-              type="password"
               autoComplete="current-password"
               placeholder={t('account.currentPasswordPlaceholder')}
               hasError={Boolean(pwFieldErrors.currentPassword)}
@@ -320,9 +362,8 @@ export function Layout() {
             hint={t('account.newPasswordHint')}
             error={pwFieldErrors.newPassword}
           >
-            <Input
+            <PasswordInput
               id="dcms-new-pw"
-              type="password"
               autoComplete="new-password"
               placeholder={t('account.newPasswordPlaceholder')}
               hasError={Boolean(pwFieldErrors.newPassword)}
@@ -337,7 +378,9 @@ export function Layout() {
           </FormField>
         </form>
       </Modal>
-      <SmartDentalAssistant />
+      <Suspense fallback={null}>
+        <SmartDentalAssistant />
+      </Suspense>
     </div>
   );
 }

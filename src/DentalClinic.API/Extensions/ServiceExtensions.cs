@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -11,6 +12,7 @@ using DentalClinic.Infrastructure.Identity;
 using DentalClinic.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -34,6 +36,37 @@ public static class ServiceExtensions
         services.AddExceptionHandler<GlobalExceptionHandler>();
         services.AddProblemDetails();
 
+        services.AddHsts(options =>
+        {
+            options.MaxAge = TimeSpan.FromDays(365);
+            options.IncludeSubDomains = true;
+        });
+
+        services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = 1;
+            var trustedProxies = configuration.GetSection("Server:TrustedProxies").Get<string[]>();
+            if (trustedProxies is { Length: > 0 })
+            {
+                options.KnownIPNetworks.Clear();
+                options.KnownProxies.Clear();
+                foreach (var entry in trustedProxies)
+                {
+                    if (string.IsNullOrWhiteSpace(entry)) continue;
+                    var trimmed = entry.Trim();
+                    if (System.Net.IPNetwork.TryParse(trimmed, out var network))
+                    {
+                        options.KnownIPNetworks.Add(network);
+                    }
+                    else if (IPAddress.TryParse(trimmed, out var ip))
+                    {
+                        options.KnownProxies.Add(ip);
+                    }
+                }
+            }
+        });
+
         services.Configure<FormOptions>(options =>
         {
             options.MultipartBodyLengthLimit = 12 * 1024 * 1024; // 12 MB envelope for 10 MB files
@@ -41,8 +74,14 @@ public static class ServiceExtensions
 
         var jwtSection = configuration.GetSection(JwtOptions.SectionName);
         var signingKey = jwtSection["SigningKey"];
+        var jwtIssuer = jwtSection["Issuer"];
+        var jwtAudience = jwtSection["Audience"];
         if (string.IsNullOrWhiteSpace(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
             throw new InvalidOperationException("Jwt:SigningKey must be configured with at least 32 characters.");
+        if (string.IsNullOrWhiteSpace(jwtIssuer))
+            throw new InvalidOperationException("Jwt:Issuer must be configured.");
+        if (string.IsNullOrWhiteSpace(jwtAudience))
+            throw new InvalidOperationException("Jwt:Audience must be configured.");
 
         services.AddAuthentication(options =>
         {
@@ -57,8 +96,9 @@ public static class ServiceExtensions
                 ValidateAudience = true,
                 ValidateLifetime = true,
                 ValidateIssuerSigningKey = true,
-                ValidIssuer = jwtSection["Issuer"],
-                ValidAudience = jwtSection["Audience"],
+                ValidIssuer = jwtIssuer,
+                ValidAudience = jwtAudience,
+                ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                 IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
                 ClockSkew = TimeSpan.FromSeconds(30)
             };
@@ -87,7 +127,8 @@ public static class ServiceExtensions
                     }
 
                     var tokenStamp = context.Principal?.FindFirstValue("sstamp");
-                    if (!string.IsNullOrEmpty(tokenStamp) &&
+                    if (string.IsNullOrEmpty(tokenStamp) ||
+                        string.IsNullOrEmpty(userState.SecurityStamp) ||
                         !string.Equals(tokenStamp, userState.SecurityStamp, StringComparison.Ordinal))
                     {
                         context.Fail("Session has been invalidated due to a security update. Please sign in again.");
@@ -117,9 +158,49 @@ public static class ServiceExtensions
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = async (context, cancellationToken) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                {
+                    context.HttpContext.Response.Headers.RetryAfter =
+                        Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+                }
+
+                var problem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status429TooManyRequests,
+                    Title = "Too Many Requests",
+                    Detail = "Rate limit exceeded. Please wait briefly and try again.",
+                    Instance = context.HttpContext.Request.Path,
+                    Type = "https://httpstatuses.io/429"
+                };
+                problem.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+                await context.HttpContext.Response.WriteAsJsonAsync(problem, cancellationToken);
+            };
+
+            // Global ceiling partitioned by verified authenticated user ID or trusted client IP
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+            {
+                var path = httpContext.Request.Path;
+                if (path.StartsWithSegments("/health"))
+                {
+                    return RateLimitPartition.GetNoLimiter("health");
+                }
+
+                var partitionKey = ResolveTrustedRateLimitKey(httpContext, "global");
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: partitionKey,
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 300,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    });
+            });
+
             options.AddPolicy(AuthRateLimitPolicy, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "local",
+                    partitionKey: $"auth:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "local"}",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 20,
@@ -127,35 +208,17 @@ public static class ServiceExtensions
                         QueueLimit = 0
                     }));
 
+            // Partition strictly by verified JWT NameIdentifier (when authenticated) or trusted IP.
+            // Never trust raw Authorization headers or client-supplied X-Chat-Session-Key values.
             options.AddPolicy(ChatRateLimitPolicy, httpContext =>
-            {
-                var authHeader = httpContext.Request.Headers.Authorization.FirstOrDefault();
-                var sessionKey = httpContext.Request.Headers["X-Chat-Session-Key"].FirstOrDefault();
-                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "local";
-                string key;
-                if (!string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                {
-                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(authHeader)))[..16];
-                    key = $"chat:jwt:{hash}";
-                }
-                else if (!string.IsNullOrWhiteSpace(sessionKey))
-                {
-                    key = $"chat:guest:{ip}:{sessionKey[..Math.Min(sessionKey.Length, 32)]}";
-                }
-                else
-                {
-                    key = $"chat:ip:{ip}";
-                }
-
-                return RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: key,
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: ResolveTrustedRateLimitKey(httpContext, "chat"),
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 60,
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0
-                    });
-            });
+                    }));
         });
 
         services.AddLocalization(options => options.ResourcesPath = "Resources");
@@ -220,5 +283,21 @@ public static class ServiceExtensions
         services.AddOpenApi();
 
         return services;
+    }
+
+    private static string ResolveTrustedRateLimitKey(HttpContext httpContext, string prefix)
+    {
+        if (httpContext.User.Identity?.IsAuthenticated == true)
+        {
+            var rawUserId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                            ?? httpContext.User.FindFirstValue("sub");
+            if (int.TryParse(rawUserId, out var userId))
+            {
+                return $"{prefix}:uid:{userId}";
+            }
+        }
+
+        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "local";
+        return $"{prefix}:ip:{ip}";
     }
 }

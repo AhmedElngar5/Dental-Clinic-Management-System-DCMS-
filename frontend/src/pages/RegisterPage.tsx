@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   CalendarCheck2,
@@ -13,7 +13,9 @@ import {
   User,
   UserPlus
 } from 'lucide-react';
-import { SmartDentalAssistant } from '../components/SmartDentalAssistant';
+const SmartDentalAssistant = lazy(() =>
+  import('../components/SmartDentalAssistant').then((m) => ({ default: m.SmartDentalAssistant }))
+);
 import {
   Alert,
   Badge,
@@ -26,6 +28,7 @@ import {
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../i18n';
+import { PHONE_REGEX, STRONG_PASSWORD_REGEX, toLocalIsoDate } from '../utils/clinical';
 
 interface RegisterErrors {
   fullName?: string;
@@ -34,9 +37,6 @@ interface RegisterErrors {
   password?: string;
   confirmPassword?: string;
 }
-
-const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
-const PHONE_REGEX = /^\+?[0-9\s\-()]{7,20}$/;
 
 export function RegisterPage() {
   const { user, loading: authLoading, registerPatient } = useAuth();
@@ -48,7 +48,7 @@ export function RegisterPage() {
     email: '',
     phone: '',
     dateOfBirth: '',
-    gender: '1',
+    gender: '',
     password: '',
     confirmPassword: ''
   });
@@ -62,7 +62,7 @@ export function RegisterPage() {
     return <Navigate to="/" replace />;
   }
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = toLocalIsoDate();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,6 +333,7 @@ export function RegisterPage() {
                     value={form.gender}
                     onChange={(e) => setForm({ ...form, gender: e.target.value })}
                   >
+                    <option value="">{t('patients.optionalGender')}</option>
                     <option value="1">{t('gender.1')}</option>
                     <option value="2">{t('gender.2')}</option>
                   </Select>
@@ -442,7 +443,9 @@ export function RegisterPage() {
           {t('app.name')} · {t('app.subtitle')}
         </div>
       </main>
-      <SmartDentalAssistant desktopPlacement="start" />
+      <Suspense fallback={null}>
+        <SmartDentalAssistant desktopPlacement="start" />
+      </Suspense>
     </div>
   );
 }

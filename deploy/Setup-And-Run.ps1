@@ -1,5 +1,5 @@
-param(
-    [string]$ListenUrl = "http://localhost:5000"
+﻿param(
+    [string]$ListenUrl = "https://localhost:5001"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,24 +21,38 @@ if (-not (Test-Path $prodConfigPath)) {
 
     $cfg = Get-Content $templatePath -Raw | ConvertFrom-Json
 
-    $defaultConn = "Server=(localdb)\MSSQLLocalDB;Database=DentalClinicDb;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True"
-    $connInput = Read-Host "SQL Server Connection String [Press Enter for LocalDB default]"
+    $defaultConn = "Server=(localdb)\MSSQLLocalDB;Database=DentalClinicDb;Trusted_Connection=True;MultipleActiveResultSets=true"
+    $connInput = Read-Host "SQL Server Connection String [Use Encrypt=True;TrustServerCertificate=False in production; Enter for LocalDB]"
     if (-not [string]::IsNullOrWhiteSpace($connInput)) {
         $cfg.ConnectionStrings.DefaultConnection = $connInput.Trim()
     } else {
         $cfg.ConnectionStrings.DefaultConnection = $defaultConn
     }
 
-    # Generate a cryptographically secure 256-bit (64-char hex) JWT signing key locally
-    $bytes = New-Object byte[] 32
-    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    $cfg.Jwt.SigningKey = [System.BitConverter]::ToString($bytes).Replace("-", "")
+    # Generate independent CSPRNG 256-bit JWT signing key & AES-256-GCM data encryption key (proper RNG disposal)
+    $jwtBytes = New-Object byte[] 32
+    $encBytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($jwtBytes)
+        $rng.GetBytes($encBytes)
+    }
+    finally {
+        $rng.Dispose()
+    }
+    $cfg.Jwt.SigningKey = [System.BitConverter]::ToString($jwtBytes).Replace("-", "")
+    $cfg.Security.DataEncryptionKey = [System.Convert]::ToBase64String($encBytes)
+    [System.Array]::Clear($jwtBytes, 0, $jwtBytes.Length)
+    [System.Array]::Clear($encBytes, 0, $encBytes.Length)
 
-    # Enable automatic migration on first startup and HTTP LAN mode when running directly via Kestrel
+    # Enable automatic migration/seed only for initial bootstrap; keep HTTPS enforced unless explicitly overridden
     $cfg.Database.AutoMigrateOnStartup = $true
     $cfg.Database.AutoSeedOnStartup = $true
     if ($ListenUrl -like "http://*") {
+        Write-Warning "Listening over unencrypted HTTP. Use HTTPS (e.g., https://localhost:5001 or IIS TLS) for any real clinic or patient data."
         $cfg.Server.EnableHttpsRedirection = $false
+    } else {
+        $cfg.Server.EnableHttpsRedirection = $true
     }
 
     $adminEmail = Read-Host "Initial Clinic Admin Email (e.g. admin@clinic.com)"
@@ -64,7 +78,8 @@ if (-not (Test-Path $prodConfigPath)) {
 
     $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path $prodConfigPath -Encoding UTF8
     Write-Host "Saved configuration to appsettings.Production.json." -ForegroundColor Green
-    Write-Host "IMPORTANT: After first login, you may clear Seed.InitialAdmin.Password in appsettings.Production.json." -ForegroundColor Yellow
+    Write-Host "CRITICAL: Back up Security.DataEncryptionKey securely offline — losing it makes encrypted clinical records unrecoverable." -ForegroundColor Yellow
+    Write-Host "IMPORTANT: After first successful login, clear Seed.InitialAdmin.Password and set Database.AutoSeedOnStartup=false in appsettings.Production.json." -ForegroundColor Yellow
 }
 
 $env:ASPNETCORE_ENVIRONMENT = "Production"

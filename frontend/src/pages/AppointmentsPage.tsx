@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import { apiFetch } from '../api/client';
 import {
   Alert,
   AppointmentStatusBadge,
+  AsyncPatientCombobox,
   Badge,
   Button,
   CodePill,
@@ -44,6 +45,13 @@ import {
   type PagedResult,
   type PatientSummary
 } from '../types/api';
+import {
+  parseUtc,
+  toLocalIsoDate,
+  translateService,
+  translateSpecialty,
+  type OpenSlot
+} from '../utils/clinical';
 
 const STATUS_KEYS: Array<{ value: string; key: TranslationKey }> = [
   { value: '1', key: 'status.appointment.1' },
@@ -55,16 +63,10 @@ const STATUS_KEYS: Array<{ value: string; key: TranslationKey }> = [
   { value: '7', key: 'status.appointment.7' }
 ];
 
-interface OpenSlot {
-  startAtUtc: string;
-  endAtUtc: string;
-  suggestedOperatoryId: number | null;
-}
-
 export function AppointmentsPage() {
   const { user, hasRole } = useAuth();
   const { t, formatDate, formatDateTime, formatTime, formatNumber } = useLanguage();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const canBook = hasRole('Admin', 'Receptionist');
   const isDoctor = hasRole('Doctor');
@@ -76,8 +78,8 @@ export function AppointmentsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
-  const [patients, setPatients] = useState<PatientSummary[]>([]);
   const [operatories, setOperatories] = useState<Operatory[]>([]);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [filterDoctorId, setFilterDoctorId] = useState<string>(searchParams.get('doctorId') ?? '');
   const [filterStatus, setFilterStatus] = useState<string>(searchParams.get('status') ?? '');
@@ -85,24 +87,28 @@ export function AppointmentsPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [prefilledFromSlot, setPrefilledFromSlot] = useState(false);
+  const [selectedPatientLabel, setSelectedPatientLabel] = useState<string>('');
   const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [rejectingId, setRejectingId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [busyApptIds, setBusyApptIds] = useState<Set<number>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [form, setForm] = useState({
+  const createDefaultForm = () => ({
     patientId: '',
     doctorId: '',
     operatoryId: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: toLocalIsoDate(),
     time: '10:00',
     durationMinutes: 30,
     visitType: 'Dental Examination',
     notes: ''
   });
+
+  const [form, setForm] = useState(createDefaultForm);
 
   const [rescheduleForm, setRescheduleForm] = useState({
     doctorId: '',
@@ -116,37 +122,82 @@ export function AppointmentsPage() {
 
   const [availableSlots, setAvailableSlots] = useState<OpenSlot[]>([]);
   const [slotsSearched, setSlotsSearched] = useState(false);
+  const [loadingSlots, setLoadingSlots] = useState(false);
   const [rescheduleSlots, setRescheduleSlots] = useState<OpenSlot[]>([]);
   const [rescheduleSlotsSearched, setRescheduleSlotsSearched] = useState(false);
+  const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
+  const slotsAbortRef = useRef<AbortController | null>(null);
+  const reschedSlotsAbortRef = useRef<AbortController | null>(null);
 
-  const parseUtc = (iso: string) =>
-    new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
+  // Sync URL query params if navigating between /appointments?doctorId=...&status=...
+  useEffect(() => {
+    const paramDoc = searchParams.get('doctorId');
+    const paramStatus = searchParams.get('status');
+    if (paramDoc !== null) {
+      setFilterDoctorId(paramDoc);
+      setPage(1);
+    }
+    if (paramStatus !== null) {
+      setFilterStatus(paramStatus);
+      setPage(1);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    return () => {
+      slotsAbortRef.current?.abort();
+      reschedSlotsAbortRef.current?.abort();
+    };
+  }, []);
 
   const loadAppointments = useCallback(
-    (targetPage = page) => {
+    (targetPage = page, signal?: AbortSignal) => {
       setLoading(true);
       const q = new URLSearchParams({ pageNumber: String(targetPage), pageSize: '20' });
       if (filterDoctorId) q.set('doctorId', filterDoctorId);
       if (filterStatus) q.set('status', filterStatus);
       if (filterDate) {
-        q.set('fromUtc', new Date(`${filterDate}T00:00:00`).toISOString());
-        q.set('toUtc', new Date(`${filterDate}T23:59:59`).toISOString());
+        q.set('fromUtc', new Date(`${filterDate}T00:00:00.000`).toISOString());
+        q.set('toUtc', new Date(`${filterDate}T23:59:59.999`).toISOString());
       }
-      apiFetch<PagedResult<Appointment>>(`/api/appointments?${q.toString()}`)
+      apiFetch<PagedResult<Appointment>>(`/api/appointments?${q.toString()}`, { signal })
         .then((res) => {
+          if (signal?.aborted) return;
           setAppointments(res.items);
           setTotalPages(Math.max(1, res.totalPages));
           setTotalCount(res.totalCount);
         })
-        .catch((e) => setError(e.message))
-        .finally(() => setLoading(false));
+        .catch((e) => {
+          if (!signal?.aborted) setError(e instanceof Error ? e.message : t('common.loadFailed'));
+        })
+        .finally(() => {
+          if (!signal?.aborted) setLoading(false);
+        });
     },
-    [page, filterDoctorId, filterStatus, filterDate]
+    [page, filterDoctorId, filterStatus, filterDate, t]
   );
 
   useEffect(() => {
-    loadAppointments(page);
+    const controller = new AbortController();
+    loadAppointments(page, controller.signal);
+    return () => controller.abort();
   }, [page, loadAppointments]);
+
+  const clearBookParams = useCallback(() => {
+    const keys = [
+      'book',
+      'bookPatientId',
+      'bookDoctorId',
+      'bookDate',
+      'bookSlot',
+      'bookDuration',
+      'bookChair'
+    ];
+    if (!keys.some((k) => searchParams.has(k))) return;
+    const next = new URLSearchParams(searchParams);
+    keys.forEach((k) => next.delete(k));
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!canBook) return;
@@ -170,44 +221,99 @@ export function AppointmentsPage() {
       }));
       setPrefilledFromSlot(Boolean(bookSlot));
       setShowCreate(true);
+
+      if (bookPatientId) {
+        const controller = new AbortController();
+        apiFetch<PatientSummary>(`/api/patients/${bookPatientId}`, { signal: controller.signal })
+          .then((p) => {
+            if (!controller.signal.aborted) {
+              setSelectedPatientLabel(`${p.patientCode} — ${p.fullName}`);
+            }
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) setSelectedPatientLabel(`#${bookPatientId}`);
+          });
+        return () => controller.abort();
+      }
     }
   }, [canBook, searchParams]);
 
   useEffect(() => {
-    apiFetch<Doctor[]>('/api/doctors?isActive=true').then(setDoctors).catch(() => {});
-    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true')
-      .then(setOperatories)
-      .catch(() => {});
-    apiFetch<PagedResult<PatientSummary>>('/api/patients?pageSize=100')
-      .then((r) => setPatients(r.items))
-      .catch(() => {});
-  }, []);
+    const controller = new AbortController();
+    Promise.allSettled([
+      apiFetch<Doctor[]>('/api/doctors?isActive=true', { signal: controller.signal }),
+      apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true', { signal: controller.signal })
+    ]).then(([docsRes, opsRes]) => {
+      if (controller.signal.aborted) return;
+      if (docsRes.status === 'fulfilled') setDoctors(docsRes.value);
+      if (opsRes.status === 'fulfilled') setOperatories(opsRes.value);
+      if (docsRes.status === 'rejected' || opsRes.status === 'rejected') {
+        setError((prev) => prev ?? t('common.loadFailed'));
+      }
+    });
+    return () => controller.abort();
+  }, [t]);
 
   const loadSlots = () => {
     if (!form.doctorId || !form.date) return;
+    slotsAbortRef.current?.abort();
+    const controller = new AbortController();
+    slotsAbortRef.current = controller;
+    setLoadingSlots(true);
+    setModalError(null);
     setSlotsSearched(true);
     apiFetch<OpenSlot[]>(
-      `/api/doctors/${form.doctorId}/availability?date=${form.date}&durationMinutes=${form.durationMinutes}`
+      `/api/doctors/${form.doctorId}/availability?date=${form.date}&durationMinutes=${form.durationMinutes}`,
+      { signal: controller.signal }
     )
-      .then(setAvailableSlots)
-      .catch((e) => setError(e.message));
+      .then((res) => {
+        if (!controller.signal.aborted) setAvailableSlots(res);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setModalError(e instanceof Error ? e.message : t('findDentist.slotsError'));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingSlots(false);
+      });
   };
 
   const loadRescheduleSlots = () => {
     if (!rescheduleForm.doctorId || !rescheduleForm.date) return;
+    reschedSlotsAbortRef.current?.abort();
+    const controller = new AbortController();
+    reschedSlotsAbortRef.current = controller;
+    setLoadingRescheduleSlots(true);
+    setModalError(null);
     setRescheduleSlotsSearched(true);
     apiFetch<OpenSlot[]>(
-      `/api/doctors/${rescheduleForm.doctorId}/availability?date=${rescheduleForm.date}&durationMinutes=${rescheduleForm.durationMinutes}`
+      `/api/doctors/${rescheduleForm.doctorId}/availability?date=${rescheduleForm.date}&durationMinutes=${rescheduleForm.durationMinutes}`,
+      { signal: controller.signal }
     )
-      .then(setRescheduleSlots)
-      .catch((e) => setError(e.message));
+      .then((res) => {
+        if (!controller.signal.aborted) setRescheduleSlots(res);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setModalError(e instanceof Error ? e.message : t('findDentist.slotsError'));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingRescheduleSlots(false);
+      });
   };
 
   const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    if (!form.patientId) {
+      setModalError(t('appts.selectPatient'));
+      return;
+    }
     setSubmitting(true);
     try {
       const startIso = form.time.includes('T')
@@ -229,12 +335,15 @@ export function AppointmentsPage() {
       });
       setShowCreate(false);
       setPrefilledFromSlot(false);
+      setSelectedPatientLabel('');
+      setForm(createDefaultForm());
       setAvailableSlots([]);
       setSlotsSearched(false);
+      clearBookParams();
       setSuccessMsg(t('appts.bookedSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.bookFailed'));
+      setModalError(err instanceof Error ? err.message : t('appts.bookFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -248,6 +357,7 @@ export function AppointmentsPage() {
     const localTime = `${String(dt.getHours()).padStart(2, '0')}:${String(
       dt.getMinutes()
     ).padStart(2, '0')}`;
+    setModalError(null);
     setRescheduling(a);
     setRescheduleSlots([]);
     setRescheduleSlotsSearched(false);
@@ -266,6 +376,7 @@ export function AppointmentsPage() {
     e.preventDefault();
     if (!rescheduling || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -288,7 +399,7 @@ export function AppointmentsPage() {
       setSuccessMsg(t('appts.rescheduledSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.rescheduleFailed'));
+      setModalError(err instanceof Error ? err.message : t('appts.rescheduleFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -303,8 +414,10 @@ export function AppointmentsPage() {
       setRejectingId(id);
       return;
     }
+    if (busyApptIds.has(id)) return;
     setError(null);
     setSuccessMsg(null);
+    setBusyApptIds((prev) => new Set(prev).add(id));
     try {
       await apiFetch(`/api/appointments/${id}/status`, {
         method: 'PATCH',
@@ -314,12 +427,19 @@ export function AppointmentsPage() {
       loadAppointments();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+    } finally {
+      setBusyApptIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
   const handleConfirmReject = async (reason: string) => {
     if (!rejectingId || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -331,7 +451,7 @@ export function AppointmentsPage() {
       setSuccessMsg(t('appts.rejectedSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.statusFailed'));
+      setModalError(err instanceof Error ? err.message : t('appts.statusFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -340,6 +460,7 @@ export function AppointmentsPage() {
   const handleConfirmCancel = async (reason: string) => {
     if (!cancellingId || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -351,7 +472,7 @@ export function AppointmentsPage() {
       setSuccessMsg(t('appts.cancelledSuccess'));
       loadAppointments();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('appts.cancelFailed'));
+      setModalError(err instanceof Error ? err.message : t('appts.cancelFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -370,7 +491,10 @@ export function AppointmentsPage() {
               variant="primary"
               size="sm"
               leftIcon={<CalendarPlus className="w-4 h-4" />}
-              onClick={() => setShowCreate(true)}
+              onClick={() => {
+                setModalError(null);
+                setShowCreate(true);
+              }}
             >
               {t('appts.bookButton')}
             </Button>
@@ -395,6 +519,7 @@ export function AppointmentsPage() {
           <>
             <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
               <Select
+                aria-label={t('appts.allDoctors')}
                 value={filterDoctorId}
                 onChange={(e) => {
                   setFilterDoctorId(e.target.value);
@@ -411,6 +536,7 @@ export function AppointmentsPage() {
               </Select>
 
               <Select
+                aria-label={t('appts.allStatuses')}
                 value={filterStatus}
                 onChange={(e) => {
                   setFilterStatus(e.target.value);
@@ -427,6 +553,7 @@ export function AppointmentsPage() {
               </Select>
 
               <Input
+                aria-label={t('appts.fieldDate')}
                 type="date"
                 value={filterDate}
                 onChange={(e) => {
@@ -440,7 +567,7 @@ export function AppointmentsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setFilterDate(new Date().toISOString().slice(0, 10));
+                  setFilterDate(toLocalIsoDate());
                   setPage(1);
                 }}
               >
@@ -531,7 +658,7 @@ export function AppointmentsPage() {
                         {formatDate(startDt)} · {formatTime(startDt)}
                       </div>
                       <div className="text-xs text-ink-500 mt-0.5">
-                        {a.visitType} ·{' '}
+                        {translateService(t, a.visitType)} ·{' '}
                         <span className="dcms-tabular">
                           {t('common.minutesShort', { count: formatNumber(a.durationMinutes) })}
                         </span>
@@ -751,7 +878,7 @@ export function AppointmentsPage() {
                         {a.operatoryName ?? t('appts.unassignedChair')}
                       </div>
                     </TableCell>
-                    <TableCell className="text-ink-700">{a.visitType}</TableCell>
+                    <TableCell className="text-ink-700">{translateService(t, a.visitType)}</TableCell>
                     <TableCell>
                       <AppointmentStatusBadge status={a.status} />
                     </TableCell>
@@ -855,13 +982,30 @@ export function AppointmentsPage() {
          ==================================================================== */}
       <Modal
         open={showCreate}
-        onClose={() => setShowCreate(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreate(false);
+            setModalError(null);
+            clearBookParams();
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('appts.bookModalTitle')}
         description={t('appts.bookModalDesc')}
         size="lg"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowCreate(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => {
+                setShowCreate(false);
+                setModalError(null);
+                clearBookParams();
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
@@ -882,19 +1026,17 @@ export function AppointmentsPage() {
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <FormField label={t('appts.fieldPatient')} htmlFor="bk-patient" required>
-              <Select
+              <AsyncPatientCombobox
                 id="bk-patient"
                 required
                 value={form.patientId}
-                onChange={(e) => setForm({ ...form, patientId: e.target.value })}
-              >
-                <option value="">{t('appts.selectPatient')}</option>
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.patientCode} — {p.fullName}
-                  </option>
-                ))}
-              </Select>
+                selectedLabel={selectedPatientLabel}
+                onChange={(pid, patient) => {
+                  setForm({ ...form, patientId: pid });
+                  setSelectedPatientLabel(patient ? `${patient.patientCode} — ${patient.fullName}` : '');
+                }}
+                placeholder={t('appts.selectPatient')}
+              />
             </FormField>
 
             <FormField label={t('appts.fieldDoctor')} htmlFor="bk-doctor" required>
@@ -915,7 +1057,7 @@ export function AppointmentsPage() {
                 <option value="">{t('appts.selectDoctor')}</option>
                 {doctors.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.fullName} ({d.specialization})
+                    {d.fullName} ({translateSpecialty(t, d.specialization)})
                   </option>
                 ))}
               </Select>
@@ -1005,6 +1147,7 @@ export function AppointmentsPage() {
             <FormField label={t('appts.fieldNotes')} htmlFor="bk-notes">
               <Input
                 id="bk-notes"
+                maxLength={500}
                 placeholder={t('appts.notesPlaceholder')}
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -1017,9 +1160,10 @@ export function AppointmentsPage() {
               <Button
                 variant="outline"
                 size="xs"
+                loading={loadingSlots}
                 leftIcon={<Clock className="w-3.5 h-3.5" />}
                 onClick={loadSlots}
-                disabled={!form.doctorId || !form.date}
+                disabled={!form.doctorId || !form.date || loadingSlots}
               >
                 {t('appts.findOpenSlots')}
               </Button>
@@ -1060,7 +1204,14 @@ export function AppointmentsPage() {
          ==================================================================== */}
       <Modal
         open={Boolean(rescheduling)}
-        onClose={() => setRescheduling(null)}
+        onClose={() => {
+          if (!submitting) {
+            setRescheduling(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={
           rescheduling
             ? t('appts.rescheduleModalTitle', { patient: rescheduling.patientName })
@@ -1148,7 +1299,7 @@ export function AppointmentsPage() {
                 required
                 value={
                   rescheduleForm.time.includes('T')
-                    ? new Date(rescheduleForm.time).toTimeString().slice(0, 5)
+                    ? parseUtc(rescheduleForm.time).toTimeString().slice(0, 5)
                     : rescheduleForm.time
                 }
                 onChange={(e) => setRescheduleForm({ ...rescheduleForm, time: e.target.value })}
@@ -1159,12 +1310,15 @@ export function AppointmentsPage() {
               <Select
                 id="rs-dur"
                 value={rescheduleForm.durationMinutes}
-                onChange={(e) =>
+                onChange={(e) => {
                   setRescheduleForm({
                     ...rescheduleForm,
-                    durationMinutes: Number(e.target.value)
-                  })
-                }
+                    durationMinutes: Number(e.target.value),
+                    time: rescheduleForm.time.includes('T') ? '10:00' : rescheduleForm.time
+                  });
+                  setRescheduleSlots([]);
+                  setRescheduleSlotsSearched(false);
+                }}
               >
                 {[15, 30, 45, 60, 90].map((m) => (
                   <option key={m} value={m}>
@@ -1177,10 +1331,23 @@ export function AppointmentsPage() {
             <FormField label={t('appts.fieldVisitType')} htmlFor="rs-type" required>
               <Input
                 id="rs-type"
+                list="dental-services-datalist"
                 required
                 value={rescheduleForm.visitType}
                 onChange={(e) =>
                   setRescheduleForm({ ...rescheduleForm, visitType: e.target.value })
+                }
+              />
+            </FormField>
+
+            <FormField label={t('appts.fieldNotes')} htmlFor="rs-notes">
+              <Input
+                id="rs-notes"
+                maxLength={500}
+                placeholder={t('appts.notesPlaceholder')}
+                value={rescheduleForm.notes}
+                onChange={(e) =>
+                  setRescheduleForm({ ...rescheduleForm, notes: e.target.value })
                 }
               />
             </FormField>
@@ -1191,9 +1358,10 @@ export function AppointmentsPage() {
               <Button
                 variant="outline"
                 size="xs"
+                loading={loadingRescheduleSlots}
                 leftIcon={<Clock className="w-3.5 h-3.5" />}
                 onClick={loadRescheduleSlots}
-                disabled={!rescheduleForm.doctorId || !rescheduleForm.date}
+                disabled={!rescheduleForm.doctorId || !rescheduleForm.date || loadingRescheduleSlots}
               >
                 {t('appts.findOpenSlots')}
               </Button>
@@ -1292,7 +1460,7 @@ export function AppointmentsPage() {
               </div>
               <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
                 <dt className="text-ink-500">{t('appts.colVisitType')}</dt>
-                <dd className="font-semibold text-ink-950 mt-0.5">{selectedAppt.visitType}</dd>
+                <dd className="font-semibold text-ink-950 mt-0.5">{translateService(t, selectedAppt.visitType)}</dd>
               </div>
               <div className="p-3 rounded-[10px] bg-porcelain-50 border border-porcelain-200">
                 <dt className="text-ink-500">{t('patients.fieldPhone')}</dt>
@@ -1349,8 +1517,14 @@ export function AppointmentsPage() {
          ==================================================================== */}
       <ConfirmReasonModal
         open={cancellingId !== null}
-        onClose={() => setCancellingId(null)}
+        onClose={() => {
+          if (!submitting) {
+            setCancellingId(null);
+            setModalError(null);
+          }
+        }}
         onConfirm={handleConfirmCancel}
+        error={modalError}
         title={t('appts.cancelModalTitle')}
         description={t('appts.cancelModalDesc')}
         reasonLabel={t('appts.cancelReasonLabel')}
@@ -1362,8 +1536,14 @@ export function AppointmentsPage() {
 
       <ConfirmReasonModal
         open={rejectingId !== null}
-        onClose={() => setRejectingId(null)}
+        onClose={() => {
+          if (!submitting) {
+            setRejectingId(null);
+            setModalError(null);
+          }
+        }}
         onConfirm={handleConfirmReject}
+        error={modalError}
         title={t('appts.rejectModalTitle')}
         description={t('appts.rejectModalDesc')}
         reasonLabel={t('appts.rejectReasonLabel')}

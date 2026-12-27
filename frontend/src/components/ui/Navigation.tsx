@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ChevronRight, Languages } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useLanguage } from '../../i18n';
@@ -144,7 +144,7 @@ export function LanguageSwitcher({ variant = 'rail', className }: LanguageSwitch
       </span>
       <span
         dir="ltr"
-        className="px-1.5 py-0.5 rounded bg-cypress-950/70 text-[10px] font-mono font-bold text-clinical-200 shrink-0"
+        className="px-1.5 py-0.5 rounded bg-cypress-950/70 text-[11px] font-mono font-bold text-clinical-200 shrink-0 leading-none"
       >
         {isAr ? 'EN' : 'AR'}
       </span>
@@ -197,7 +197,7 @@ export function SidebarNavItem({
           {badge !== undefined && (
             <span
               className={cn(
-                'px-1.5 py-0.5 rounded-full text-[10px] font-bold dcms-tabular shrink-0',
+                'px-1.5 py-0.5 rounded-full text-[11px] font-bold dcms-tabular shrink-0 leading-none',
                 isActive
                   ? 'bg-white/20 text-white'
                   : 'bg-cypress-800 text-clinical-200 border border-cypress-700'
@@ -297,6 +297,7 @@ export interface TabBarProps<T extends string = string> {
   activeId: T;
   onChange: (id: T) => void;
   ariaLabel?: string;
+  ariaControlsPrefix?: string;
   className?: string;
 }
 
@@ -305,9 +306,39 @@ export function TabBar<T extends string = string>({
   activeId,
   onChange,
   ariaLabel,
+  ariaControlsPrefix,
   className
 }: TabBarProps<T>) {
-  const { t } = useLanguage();
+  const { t, isRtl } = useLanguage();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const focusTabAt = (nextIndex: number) => {
+    const nextTab = tabs[nextIndex];
+    if (!nextTab) return;
+    onChange(nextTab.id);
+    tabRefs.current[nextIndex]?.focus();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    if (tabs.length === 0) return;
+    const nextKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+    const prevKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
+
+    if (e.key === nextKey) {
+      e.preventDefault();
+      focusTabAt((currentIndex + 1) % tabs.length);
+    } else if (e.key === prevKey) {
+      e.preventDefault();
+      focusTabAt((currentIndex - 1 + tabs.length) % tabs.length);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      focusTabAt(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      focusTabAt(tabs.length - 1);
+    }
+  };
+
   return (
     <div
       role="tablist"
@@ -317,15 +348,22 @@ export function TabBar<T extends string = string>({
         className
       )}
     >
-      {tabs.map((tab) => {
+      {tabs.map((tab, idx) => {
         const selected = tab.id === activeId;
         return (
           <button
             key={tab.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
+            id={ariaControlsPrefix ? `${ariaControlsPrefix}-tab-${tab.id}` : undefined}
             type="button"
             role="tab"
+            tabIndex={selected ? 0 : -1}
             aria-selected={selected}
+            aria-controls={ariaControlsPrefix ? `${ariaControlsPrefix}-panel-${tab.id}` : undefined}
             onClick={() => onChange(tab.id)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
             className={cn(
               'relative inline-flex items-center gap-1.5 px-3 py-2.5 min-h-10 text-[13px] font-semibold whitespace-nowrap transition-colors cursor-pointer rounded-t-[9px]',
               selected
@@ -347,6 +385,67 @@ export function TabBar<T extends string = string>({
                 {tab.count}
               </span>
             )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface SegmentedOption<T extends string = string> {
+  id: T;
+  label: string;
+}
+
+export interface SegmentedControlProps<T extends string = string> {
+  options: SegmentedOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  ariaLabel: string;
+  tone?: 'clinical' | 'cypress';
+  size?: 'xs' | 'sm';
+  className?: string;
+}
+
+export function SegmentedControl<T extends string = string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  tone = 'cypress',
+  size = 'sm',
+  className
+}: SegmentedControlProps<T>) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={cn(
+        'inline-flex rounded-[9px] bg-porcelain-100 p-0.5 border border-porcelain-200',
+        className
+      )}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(opt.id)}
+            className={cn(
+              'rounded-[7px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+              size === 'xs'
+                ? 'px-2.5 py-1 max-md:min-h-8 text-xs'
+                : 'px-3 py-1.5 max-md:min-h-9 text-xs',
+              active
+                ? tone === 'clinical'
+                  ? 'bg-clinical-600 text-white shadow-xs'
+                  : 'bg-cypress-900 text-white shadow-xs'
+                : 'text-ink-700 hover:text-ink-950'
+            )}
+          >
+            {opt.label}
           </button>
         );
       })}

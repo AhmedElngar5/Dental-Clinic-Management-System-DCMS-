@@ -3,6 +3,8 @@ param(
     [string]$ZipPath = "release\DCMS-Client-Release.zip",
     [switch]$SelfContained,
     [switch]$EnableDemoUsers,
+    [string]$DemoPassword = "",
+    [switch]$AllowInsecureHttpForLocalDemo,
     [string]$RuntimeIdentifier = "win-x64"
 )
 
@@ -41,7 +43,8 @@ if (Test-Path $httpFile) { Remove-Item $httpFile -Force }
 
 Write-Host "2/4 Building React Frontend (Production)..." -ForegroundColor Cyan
 $env:PATH = "C:\Program Files\nodejs;$env:PATH"
-$env:VITE_ENABLE_DEMO_LOGIN = if ($EnableDemoUsers) { "true" } else { "false" }
+# Never bake demo credentials or quick-fill passwords into a published frontend bundle
+$env:VITE_ENABLE_DEMO_LOGIN = "false"
 Push-Location "frontend"
 npm.cmd run build
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Frontend build failed." }
@@ -68,16 +71,33 @@ if (Test-Path "deploy\FREE_HOSTING_GUIDE.md") {
 }
 
 if ($EnableDemoUsers) {
+    if ([string]::IsNullOrWhiteSpace($DemoPassword) -or $DemoPassword.Length -lt 12) {
+        throw "-EnableDemoUsers requires an explicit -DemoPassword parameter (at least 12 characters). Hardcoded demo passwords are prohibited."
+    }
+    Write-Warning "Demo seeding is enabled in this package. NEVER use demo users with real patient data or expose weak demo Admin accounts publicly."
+
     $cfg = Get-Content "deploy\appsettings.Production.template.json" -Raw | ConvertFrom-Json
-    $bytes = New-Object byte[] 32
-    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    $cfg.Jwt.SigningKey = [System.BitConverter]::ToString($bytes).Replace("-", "")
+    $jwtBytes = New-Object byte[] 32
+    $encBytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($jwtBytes)
+        $rng.GetBytes($encBytes)
+    }
+    finally {
+        $rng.Dispose()
+    }
+    $cfg.Jwt.SigningKey = [System.BitConverter]::ToString($jwtBytes).Replace("-", "")
+    $cfg.Security.DataEncryptionKey = [System.Convert]::ToBase64String($encBytes)
+    [System.Array]::Clear($jwtBytes, 0, $jwtBytes.Length)
+    [System.Array]::Clear($encBytes, 0, $encBytes.Length)
+
     $cfg.ConnectionStrings.DefaultConnection = "REPLACE_WITH_YOUR_SQL_SERVER_CONNECTION_STRING"
     $cfg.Database.AutoMigrateOnStartup = $true
     $cfg.Database.AutoSeedOnStartup = $true
-    $cfg.Server.EnableHttpsRedirection = $false
+    $cfg.Server.EnableHttpsRedirection = -not $AllowInsecureHttpForLocalDemo
     $cfg.Seed.EnableDemoUsers = $true
-    $cfg.Seed | Add-Member -NotePropertyName "DefaultPassword" -NotePropertyValue "ClinicUser@2026!" -Force
+    $cfg.Seed | Add-Member -NotePropertyName "DefaultPassword" -NotePropertyValue $DemoPassword -Force
     $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path (Join-Path $fullOut "appsettings.Production.json") -Encoding UTF8
 }
 

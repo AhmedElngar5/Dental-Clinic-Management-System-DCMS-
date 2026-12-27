@@ -1,10 +1,13 @@
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using DentalClinic.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace DentalClinic.Infrastructure.Security;
 
@@ -41,12 +44,15 @@ public sealed class AesGcmFieldEncryptor : IFieldEncryptor
         KeyFingerprint = Convert.ToHexString(SHA256.HashData(_key))[..16];
     }
 
-    public static AesGcmFieldEncryptor CreateFromConfiguration(IConfiguration configuration)
+    public static AesGcmFieldEncryptor CreateFromConfiguration(IConfiguration configuration, string? environmentName = null)
     {
         var rawKey = configuration["Security:DataEncryptionKey"];
-        var envName = configuration["ASPNETCORE_ENVIRONMENT"]
-            ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
-            ?? "Production";
+        var envName = !string.IsNullOrWhiteSpace(environmentName)
+            ? environmentName
+            : configuration["ASPNETCORE_ENVIRONMENT"]
+              ?? configuration["environment"]
+              ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
+              ?? "Production";
         var isProduction = envName.Equals("Production", StringComparison.OrdinalIgnoreCase);
 
         if (!string.IsNullOrWhiteSpace(rawKey))
@@ -58,7 +64,12 @@ public sealed class AesGcmFieldEncryptor : IFieldEncryptor
             }
             catch (FormatException)
             {
-                // Allow a high-entropy passphrase (>= 32 chars) hashed to 256 bits via SHA-256
+                if (isProduction)
+                {
+                    throw new InvalidOperationException("Security:DataEncryptionKey in Production must be a valid 32-byte Base64-encoded key.");
+                }
+
+                // Allow a high-entropy passphrase (>= 32 chars) in non-Production only
                 if (rawKey.Trim().Length < 32)
                     throw new InvalidOperationException("Security:DataEncryptionKey must be a valid 32-byte Base64 key or a secret string of at least 32 characters.");
                 decoded = SHA256.HashData(Encoding.UTF8.GetBytes(rawKey.Trim()));
@@ -72,23 +83,11 @@ public sealed class AesGcmFieldEncryptor : IFieldEncryptor
 
         if (isProduction)
         {
-            // Fallback only if Jwt:SigningKey is configured as a strong >=32-char secret on the server
-            var jwtKey = configuration["Jwt:SigningKey"];
-            if (!string.IsNullOrWhiteSpace(jwtKey) && jwtKey.Length >= 32)
-            {
-                var derived = HKDF.DeriveKey(
-                    HashAlgorithmName.SHA256,
-                    Encoding.UTF8.GetBytes(jwtKey),
-                    KeyBytes,
-                    salt: Encoding.UTF8.GetBytes("MediCare.DCMS.FieldEncryption.Salt.v1"),
-                    info: Encoding.UTF8.GetBytes("AES-256-GCM-ClinicalFields"));
-                return new AesGcmFieldEncryptor(derived);
-            }
-
-            throw new InvalidOperationException("Security:DataEncryptionKey must be configured in Production.");
+            // Strict cryptographic key separation: never fall back to Jwt:SigningKey in Production
+            throw new InvalidOperationException("Security:DataEncryptionKey must be explicitly configured with a 32-byte Base64 key in Production.");
         }
 
-        // Local Development / Automated Testing deterministic key derivation (never used in Production when DataEncryptionKey is set)
+        // Local Development / Automated Testing deterministic key derivation (never used in Production)
         var devSeed = configuration["Jwt:SigningKey"];
         if (string.IsNullOrWhiteSpace(devSeed))
             devSeed = "DCMS-Local-Dev-And-Test-Only-Encryption-Seed-v1";
@@ -110,7 +109,6 @@ public sealed class AesGcmFieldEncryptor : IFieldEncryptor
     {
         if (plaintext is null) return null;
         if (plaintext.Length == 0) return string.Empty;
-        if (IsEncrypted(plaintext)) return plaintext;
 
         var plainBytes = Encoding.UTF8.GetBytes(plaintext);
         var nonce = RandomNumberGenerator.GetBytes(NonceBytes);
@@ -180,90 +178,185 @@ internal sealed class EncryptedModelCacheKeyFactory : IModelCacheKeyFactory
 }
 
 /// <summary>
-/// One-time idempotent startup upgrade that encrypts any legacy plaintext clinical columns in place
-/// so 100% of stored sensitive medical values use AES-256-GCM ciphertext at rest.
+/// Idempotent batched startup upgrade that encrypts any legacy plaintext clinical columns in place
+/// using targeted parameterized SQL updates so UpdatedAtUtc is never mutated on finalized records,
+/// case-sensitive binary prefix matching is enforced, and concurrent instances serialize cleanly.
 /// </summary>
 public static class DataEncryptionStartupMigrator
 {
+    private const int BatchSize = 200;
+    private const string LockResource = "DCMS_Startup_EncryptionBackfill";
+
+    private sealed record TableSpec(string TableName, string[] Columns);
+
+    private static readonly TableSpec[] ClinicalTables =
+    [
+        new("Patients", ["Allergies", "ChronicConditions", "MedicalNotes"]),
+        new("MedicalRecords", ["ChiefComplaint", "MedicalHistoryUpdate", "ExaminationFindings", "ClinicalNotes"]),
+        new("MedicalRecordAddenda", ["AddendumNote"]),
+        new("Diagnoses", ["Description"]),
+        new("ToothConditions", ["Notes"]),
+        new("Prescriptions", ["Notes"])
+    ];
+
     public static async Task EncryptLegacyClinicalFieldsAsync(
         ApplicationDbContext db,
         IFieldEncryptor encryptor,
         CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(encryptor);
+
         if (!db.Database.IsSqlServer())
             return;
 
-        // 1. Patients (Allergies, ChronicConditions, MedicalNotes)
-        var legacyPatients = await db.Patients
-            .FromSqlRaw(
-                """
-                SELECT * FROM Patients
-                WHERE (Allergies IS NOT NULL AND Allergies <> '' AND Allergies NOT LIKE 'enc:v1:%')
-                   OR (ChronicConditions IS NOT NULL AND ChronicConditions <> '' AND ChronicConditions NOT LIKE 'enc:v1:%')
-                   OR (MedicalNotes IS NOT NULL AND MedicalNotes <> '' AND MedicalNotes NOT LIKE 'enc:v1:%')
-                """)
-            .IgnoreQueryFilters()
-            .ToListAsync(ct);
-
-        foreach (var p in legacyPatients)
+        var logger = db.GetService<ILoggerFactory>()?.CreateLogger("DataEncryptionStartupMigrator");
+        if (!string.Equals(db.EncryptionKeyFingerprint, "none", StringComparison.Ordinal) &&
+            !string.Equals(db.EncryptionKeyFingerprint, encryptor.KeyFingerprint, StringComparison.Ordinal))
         {
-            if (!string.IsNullOrEmpty(p.Allergies)) db.Entry(p).Property(x => x.Allergies).IsModified = true;
-            if (!string.IsNullOrEmpty(p.ChronicConditions)) db.Entry(p).Property(x => x.ChronicConditions).IsModified = true;
-            if (!string.IsNullOrEmpty(p.MedicalNotes)) db.Entry(p).Property(x => x.MedicalNotes).IsModified = true;
+            logger?.LogWarning(
+                "Encryption migrator key fingerprint ({MigratorFp}) differs from DbContext key fingerprint ({DbFp}). Using supplied encryptor.",
+                encryptor.KeyFingerprint,
+                db.EncryptionKeyFingerprint);
         }
 
-        // 2. MedicalRecords
-        var legacyRecords = await db.MedicalRecords
-            .FromSqlRaw(
-                """
-                SELECT * FROM MedicalRecords
-                WHERE (ChiefComplaint <> '' AND ChiefComplaint NOT LIKE 'enc:v1:%')
-                   OR (MedicalHistoryUpdate IS NOT NULL AND MedicalHistoryUpdate <> '' AND MedicalHistoryUpdate NOT LIKE 'enc:v1:%')
-                   OR (ExaminationFindings <> '' AND ExaminationFindings NOT LIKE 'enc:v1:%')
-                   OR (ClinicalNotes IS NOT NULL AND ClinicalNotes <> '' AND ClinicalNotes NOT LIKE 'enc:v1:%')
-                """)
-            .IgnoreQueryFilters()
-            .ToListAsync(ct);
-
-        foreach (var m in legacyRecords)
+        var conn = db.Database.GetDbConnection();
+        var openedHere = conn.State != ConnectionState.Open;
+        if (openedHere)
         {
-            db.Entry(m).Property(x => x.ChiefComplaint).IsModified = true;
-            if (!string.IsNullOrEmpty(m.MedicalHistoryUpdate)) db.Entry(m).Property(x => x.MedicalHistoryUpdate).IsModified = true;
-            db.Entry(m).Property(x => x.ExaminationFindings).IsModified = true;
-            if (!string.IsNullOrEmpty(m.ClinicalNotes)) db.Entry(m).Property(x => x.ClinicalNotes).IsModified = true;
+            await db.Database.OpenConnectionAsync(ct);
         }
 
-        // 3. MedicalRecordAddenda
-        var legacyAddenda = await db.MedicalRecordAddenda
-            .FromSqlRaw("SELECT * FROM MedicalRecordAddenda WHERE AddendumNote <> '' AND AddendumNote NOT LIKE 'enc:v1:%'")
-            .ToListAsync(ct);
-        foreach (var a in legacyAddenda)
-            db.Entry(a).Property(x => x.AddendumNote).IsModified = true;
-
-        // 4. Diagnoses
-        var legacyDiagnoses = await db.Diagnoses
-            .FromSqlRaw("SELECT * FROM Diagnoses WHERE Description <> '' AND Description NOT LIKE 'enc:v1:%'")
-            .ToListAsync(ct);
-        foreach (var d in legacyDiagnoses)
-            db.Entry(d).Property(x => x.Description).IsModified = true;
-
-        // 5. ToothConditions
-        var legacyConditions = await db.ToothConditions
-            .FromSqlRaw("SELECT * FROM ToothConditions WHERE Notes IS NOT NULL AND Notes <> '' AND Notes NOT LIKE 'enc:v1:%'")
-            .ToListAsync(ct);
-        foreach (var c in legacyConditions)
-            db.Entry(c).Property(x => x.Notes).IsModified = true;
-
-        // 6. Prescriptions
-        var legacyPrescriptions = await db.Prescriptions
-            .FromSqlRaw("SELECT * FROM Prescriptions WHERE Notes IS NOT NULL AND Notes <> '' AND Notes NOT LIKE 'enc:v1:%'")
-            .ToListAsync(ct);
-        foreach (var rx in legacyPrescriptions)
-            db.Entry(rx).Property(x => x.Notes).IsModified = true;
-
-        if (db.ChangeTracker.HasChanges())
+        var lockAcquired = false;
+        try
         {
-            await db.SaveChangesAsync(ct);
+            lockAcquired = await TryAcquireSessionLockAsync(conn, ct);
+            if (!lockAcquired)
+            {
+                logger?.LogWarning("Could not acquire {LockResource} within timeout; skipping encryption backfill on this instance.", LockResource);
+                return;
+            }
+
+            foreach (var table in ClinicalTables)
+            {
+                await MigrateTableAsync(conn, table, encryptor, logger, ct);
+            }
+        }
+        finally
+        {
+            if (lockAcquired)
+            {
+                await ReleaseSessionLockSafelyAsync(conn);
+            }
+            if (openedHere && conn.State == ConnectionState.Open)
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+        }
+    }
+
+    private static async Task MigrateTableAsync(
+        System.Data.Common.DbConnection conn,
+        TableSpec spec,
+        IFieldEncryptor encryptor,
+        ILogger? logger,
+        CancellationToken ct)
+    {
+        var selectCols = string.Join(", ", spec.Columns.Select(c => $"[{c}]"));
+        var whereClauses = string.Join(" OR ", spec.Columns.Select(c =>
+            $"([{c}] IS NOT NULL AND [{c}] <> N'' AND [{c}] COLLATE Latin1_General_BIN2 NOT LIKE N'enc:v1:%')"));
+        var selectSql = $"SELECT TOP ({BatchSize}) [Id], {selectCols} FROM [{spec.TableName}] WHERE [Id] > @lastId AND ({whereClauses}) ORDER BY [Id];";
+
+        int lastId = 0;
+        while (true)
+        {
+            var batch = new List<(int Id, string?[] Values)>(BatchSize);
+            await using (var selectCmd = conn.CreateCommand())
+            {
+                selectCmd.CommandText = selectSql;
+                var lastIdParam = new SqlParameter("@lastId", SqlDbType.Int) { Value = lastId };
+                selectCmd.Parameters.Add(lastIdParam);
+
+                await using var reader = await selectCmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    var id = reader.GetInt32(0);
+                    var vals = new string?[spec.Columns.Length];
+                    for (int i = 0; i < spec.Columns.Length; i++)
+                    {
+                        vals[i] = reader.IsDBNull(i + 1) ? null : reader.GetString(i + 1);
+                    }
+                    batch.Add((id, vals));
+                }
+            }
+
+            if (batch.Count == 0)
+                break;
+
+            foreach (var row in batch)
+            {
+                lastId = row.Id;
+                for (int i = 0; i < spec.Columns.Length; i++)
+                {
+                    var original = row.Values[i];
+                    if (string.IsNullOrEmpty(original) || encryptor.IsEncrypted(original))
+                        continue;
+
+                    var colName = spec.Columns[i];
+                    try
+                    {
+                        var encrypted = encryptor.Encrypt(original)!;
+                        await using var updateCmd = conn.CreateCommand();
+                        updateCmd.CommandText =
+                            $"UPDATE [{spec.TableName}] SET [{colName}] = @enc " +
+                            $"WHERE [Id] = @id AND [{colName}] COLLATE Latin1_General_BIN2 = @orig COLLATE Latin1_General_BIN2;";
+                        updateCmd.Parameters.Add(new SqlParameter("@enc", SqlDbType.NVarChar, -1) { Value = encrypted });
+                        updateCmd.Parameters.Add(new SqlParameter("@id", SqlDbType.Int) { Value = row.Id });
+                        updateCmd.Parameters.Add(new SqlParameter("@orig", SqlDbType.NVarChar, -1) { Value = original });
+                        await updateCmd.ExecuteNonQueryAsync(ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        // Never log clinical plaintext; isolate row failures so remaining rows still migrate
+                        logger?.LogError(
+                            "Failed encrypting legacy clinical field {Table}.{Column} for RowId={RowId} ({ExceptionType}).",
+                            spec.TableName, colName, row.Id, ex.GetType().Name);
+                    }
+                }
+            }
+
+            if (batch.Count < BatchSize)
+                break;
+        }
+    }
+
+    private static async Task<bool> TryAcquireSessionLockAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 30000;";
+        var resultParam = new SqlParameter("@Result", SqlDbType.Int) { Direction = ParameterDirection.Output };
+        cmd.Parameters.Add(resultParam);
+        cmd.Parameters.Add(new SqlParameter("@Resource", SqlDbType.NVarChar, 255) { Value = LockResource });
+        await cmd.ExecuteNonQueryAsync(ct);
+        var code = resultParam.Value is int i ? i : -999;
+        return code >= 0;
+    }
+
+    private static async Task ReleaseSessionLockSafelyAsync(System.Data.Common.DbConnection conn)
+    {
+        try
+        {
+            if (conn.State != ConnectionState.Open) return;
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                "EXEC sp_releaseapplock @Resource = @Resource, @LockOwner = 'Session';";
+            cmd.Parameters.Add(new SqlParameter("@Resource", SqlDbType.NVarChar, 255) { Value = LockResource });
+            await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        catch
+        {
+            // Connection teardown releases session locks automatically if release fails
         }
     }
 }

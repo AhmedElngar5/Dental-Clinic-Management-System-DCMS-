@@ -87,7 +87,7 @@ export function StatCard({
       <div className={cn('absolute inset-x-0 top-0 h-[3px]', palette.accent)} aria-hidden="true" />
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] sm:text-xs font-semibold text-ink-500 tracking-[0.01em] truncate">
+          <div className="text-[11px] sm:text-xs font-semibold text-ink-500 ltr:tracking-[0.01em] leading-snug line-clamp-2">
             {label}
           </div>
           <div className="text-lg sm:text-[1.625rem] leading-tight sm:leading-8 font-bold text-ink-950 dcms-tabular mt-1 sm:mt-1.5 break-words">
@@ -134,7 +134,7 @@ export function PageHeader({
       {breadcrumb}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold text-ink-950 tracking-tight leading-7 sm:leading-8">
+          <h1 className="text-xl sm:text-2xl font-bold text-ink-950 ltr:tracking-tight leading-7 sm:leading-8">
             {title}
           </h1>
           {subtitle && <p className="text-xs sm:text-sm text-ink-500 mt-1">{subtitle}</p>}

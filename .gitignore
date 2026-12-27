@@ -23,6 +23,8 @@ coverage/
 secrets.json
 appsettings.Local.json
 appsettings.*.Local.json
+appsettings.Production.json
+appsettings.Staging.json
 SecureStorage/
 *.pfx
 *.pem

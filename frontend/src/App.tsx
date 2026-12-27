@@ -1,28 +1,74 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import React, { Suspense, lazy } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { useLanguage } from './i18n';
-import { AccessDeniedPage } from './pages/AccessDeniedPage';
-import { AdminPage } from './pages/AdminPage';
-import { AppointmentsPage } from './pages/AppointmentsPage';
-import { BillingPage } from './pages/BillingPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DesignSystemPage } from './pages/DesignSystemPage';
-import { DoctorsPage } from './pages/DoctorsPage';
-import { FindDentistPage } from './pages/FindDentistPage';
-import { LoginPage } from './pages/LoginPage';
-import { NotFoundPage } from './pages/NotFoundPage';
-import {
-  PatientDashboardPage,
-  PatientProfileViewPage,
-  PatientRecordsPage
-} from './pages/PatientPortalPage';
-import { PatientProfilePage } from './pages/PatientProfilePage';
-import { PatientsPage } from './pages/PatientsPage';
-import { RegisterPage } from './pages/RegisterPage';
-
 import type { RoleName } from './types/api';
+
+const AccessDeniedPage = lazy(() =>
+  import('./pages/AccessDeniedPage').then((m) => ({ default: m.AccessDeniedPage }))
+);
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
+const AppointmentsPage = lazy(() =>
+  import('./pages/AppointmentsPage').then((m) => ({ default: m.AppointmentsPage }))
+);
+const BillingPage = lazy(() =>
+  import('./pages/BillingPage').then((m) => ({ default: m.BillingPage }))
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const DoctorsPage = lazy(() =>
+  import('./pages/DoctorsPage').then((m) => ({ default: m.DoctorsPage }))
+);
+const FindDentistPage = lazy(() =>
+  import('./pages/FindDentistPage').then((m) => ({ default: m.FindDentistPage }))
+);
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+const PatientDashboardPage = lazy(() =>
+  import('./pages/PatientPortalPage').then((m) => ({ default: m.PatientDashboardPage }))
+);
+const PatientRecordsPage = lazy(() =>
+  import('./pages/PatientPortalPage').then((m) => ({ default: m.PatientRecordsPage }))
+);
+const PatientProfileViewPage = lazy(() =>
+  import('./pages/PatientPortalPage').then((m) => ({ default: m.PatientProfileViewPage }))
+);
+const PatientProfilePage = lazy(() =>
+  import('./pages/PatientProfilePage').then((m) => ({ default: m.PatientProfilePage }))
+);
+const PatientsPage = lazy(() =>
+  import('./pages/PatientsPage').then((m) => ({ default: m.PatientsPage }))
+);
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage }))
+);
+
+const DesignSystemPage = import.meta.env.DEV
+  ? lazy(() =>
+      import('./pages/DesignSystemPage').then((m) => ({ default: m.DesignSystemPage }))
+    )
+  : null;
+
+function RouteFallback() {
+  const { t } = useLanguage();
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="min-h-[40vh] flex items-center justify-center text-sm text-ink-500"
+    >
+      {t('common.loading')}
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -50,6 +96,11 @@ function HomeRoute() {
   return isPatientOnly ? <PatientDashboardPage /> : <DashboardPage />;
 }
 
+function PatientProfileRoute() {
+  const { id } = useParams<{ id: string }>();
+  return <PatientProfilePage key={id ?? 'invalid'} />;
+}
+
 function CatchAllRoute() {
   const { loading } = useAuth();
   const { t } = useLanguage();
@@ -67,101 +118,105 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route
-            element={
-              <ProtectedRoute>
-                <Layout />
-              </ProtectedRoute>
-            }
-          >
-            <Route path="/" element={<HomeRoute />} />
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
             <Route
-              path="/find-dentist"
               element={
-                <RoleRoute roles={['Patient']}>
-                  <FindDentistPage />
-                </RoleRoute>
+                <ProtectedRoute>
+                  <Layout />
+                </ProtectedRoute>
               }
-            />
-            <Route
-              path="/my-records"
-              element={
-                <RoleRoute roles={['Patient']}>
-                  <PatientRecordsPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/my-profile"
-              element={
-                <RoleRoute roles={['Patient']}>
-                  <PatientProfileViewPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/appointments"
-              element={
-                <RoleRoute roles={STAFF_ROLES}>
-                  <AppointmentsPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/patients"
-              element={
-                <RoleRoute roles={STAFF_ROLES}>
-                  <PatientsPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/patients/:id"
-              element={
-                <RoleRoute roles={STAFF_ROLES}>
-                  <PatientProfilePage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/doctors"
-              element={
-                <RoleRoute roles={STAFF_ROLES}>
-                  <DoctorsPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/billing"
-              element={
-                <RoleRoute roles={['Admin', 'Accountant', 'Receptionist']}>
-                  <BillingPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <RoleRoute roles={['Admin']}>
-                  <AdminPage />
-                </RoleRoute>
-              }
-            />
-            <Route
-              path="/design-system"
-              element={
-                <RoleRoute roles={['Admin']}>
-                  <DesignSystemPage />
-                </RoleRoute>
-              }
-            />
-            <Route path="/access-denied" element={<AccessDeniedPage />} />
-          </Route>
-          <Route path="*" element={<CatchAllRoute />} />
-        </Routes>
+            >
+              <Route path="/" element={<HomeRoute />} />
+              <Route
+                path="/find-dentist"
+                element={
+                  <RoleRoute roles={['Patient']}>
+                    <FindDentistPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/my-records"
+                element={
+                  <RoleRoute roles={['Patient']}>
+                    <PatientRecordsPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/my-profile"
+                element={
+                  <RoleRoute roles={['Patient']}>
+                    <PatientProfileViewPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/appointments"
+                element={
+                  <RoleRoute roles={STAFF_ROLES}>
+                    <AppointmentsPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/patients"
+                element={
+                  <RoleRoute roles={STAFF_ROLES}>
+                    <PatientsPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/patients/:id"
+                element={
+                  <RoleRoute roles={STAFF_ROLES}>
+                    <PatientProfileRoute />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/doctors"
+                element={
+                  <RoleRoute roles={STAFF_ROLES}>
+                    <DoctorsPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/billing"
+                element={
+                  <RoleRoute roles={['Admin', 'Accountant', 'Receptionist']}>
+                    <BillingPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <RoleRoute roles={['Admin']}>
+                    <AdminPage />
+                  </RoleRoute>
+                }
+              />
+              {import.meta.env.DEV && DesignSystemPage && (
+                <Route
+                  path="/design-system"
+                  element={
+                    <RoleRoute roles={['Admin']}>
+                      <DesignSystemPage />
+                    </RoleRoute>
+                  }
+                />
+              )}
+              <Route path="/access-denied" element={<AccessDeniedPage />} />
+            </Route>
+            <Route path="*" element={<CatchAllRoute />} />
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

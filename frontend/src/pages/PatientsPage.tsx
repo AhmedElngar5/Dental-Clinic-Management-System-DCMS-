@@ -28,6 +28,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../i18n';
 import type { PagedResult, PatientSummary } from '../types/api';
+import { PHONE_REGEX, toLocalIsoDate, useDebouncedValue } from '../utils/clinical';
 
 export function PatientsPage() {
   const { hasRole } = useAuth();
@@ -39,10 +40,12 @@ export function PatientsPage() {
   const [data, setData] = useState<PagedResult<PatientSummary> | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [genderFilter, setGenderFilter] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -50,7 +53,7 @@ export function PatientsPage() {
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
-    dateOfBirth: '1994-01-15',
+    dateOfBirth: '',
     gender: 1,
     phone: '',
     email: '',
@@ -59,41 +62,59 @@ export function PatientsPage() {
     chronicConditions: ''
   });
 
-  const load = useCallback(() => {
-    setLoading(true);
-    const q = new URLSearchParams({ pageNumber: String(page), pageSize: '15' });
-    if (search.trim()) q.set('search', search.trim());
-    if (genderFilter) q.set('gender', genderFilter);
-    if (alertsOnly && canSeeAlerts) q.set('hasAlerts', 'true');
-    apiFetch<PagedResult<PatientSummary>>(`/api/patients?${q.toString()}`)
-      .then(setData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [page, search, genderFilter, alertsOnly, canSeeAlerts]);
+  const todayIso = toLocalIsoDate();
+
+  const load = useCallback(
+    (signal?: AbortSignal) => {
+      setLoading(true);
+      const q = new URLSearchParams({ pageNumber: String(page), pageSize: '15' });
+      if (debouncedSearch.trim()) q.set('search', debouncedSearch.trim());
+      if (genderFilter) q.set('gender', genderFilter);
+      if (alertsOnly && canSeeAlerts) q.set('hasAlerts', 'true');
+      apiFetch<PagedResult<PatientSummary>>(`/api/patients?${q.toString()}`, { signal })
+        .then((res) => {
+          if (!signal?.aborted) setData(res);
+        })
+        .catch((e) => {
+          if (!signal?.aborted) setError(e instanceof Error ? e.message : t('common.loadFailed'));
+        })
+        .finally(() => {
+          if (!signal?.aborted) setLoading(false);
+        });
+    },
+    [page, debouncedSearch, genderFilter, alertsOnly, canSeeAlerts, t]
+  );
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setCreateError(null);
     setSuccessMsg(null);
+    if (!PHONE_REGEX.test(form.phone.trim())) {
+      setCreateError(t('patients.validationPhone'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch('/api/patients', {
         method: 'POST',
         body: JSON.stringify({
-          firstName: form.firstName,
-          lastName: form.lastName,
+          firstName: form.firstName.trim(),
+          lastName: form.lastName.trim(),
           dateOfBirth: form.dateOfBirth,
           gender: form.gender,
-          phone: form.phone,
-          email: form.email || null,
-          address: form.address || null,
-          allergies: form.allergies || null,
-          chronicConditions: form.chronicConditions || null
+          phone: form.phone.trim(),
+          email: form.email.trim() || null,
+          address: form.address.trim() || null,
+          allergies: form.allergies.trim() || null,
+          chronicConditions: form.chronicConditions.trim() || null
         })
       });
       const createdName = `${form.firstName.trim()} ${form.lastName.trim()}`;
@@ -102,7 +123,7 @@ export function PatientsPage() {
       setForm({
         firstName: '',
         lastName: '',
-        dateOfBirth: '1994-01-15',
+        dateOfBirth: '',
         gender: 1,
         phone: '',
         email: '',
@@ -112,7 +133,7 @@ export function PatientsPage() {
       });
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('patients.createFailed'));
+      setCreateError(err instanceof Error ? err.message : t('patients.createFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -155,6 +176,7 @@ export function PatientsPage() {
           <>
             <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
               <SearchInput
+                aria-label={t('patients.searchPlaceholder')}
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -168,6 +190,7 @@ export function PatientsPage() {
                 className="w-full sm:w-72"
               />
               <Select
+                aria-label={t('patients.allGenders')}
                 value={genderFilter}
                 onChange={(e) => {
                   setGenderFilter(e.target.value);
@@ -407,7 +430,14 @@ export function PatientsPage() {
 
       <Modal
         open={showCreate}
-        onClose={() => setShowCreate(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowCreate(false);
+            setCreateError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={createError}
         title={t('patients.createTitle')}
         description={t('patients.createDesc')}
         size="lg"
@@ -449,6 +479,8 @@ export function PatientsPage() {
             <FormField label={t('patients.fieldPhone')} htmlFor="pt-phone" required>
               <Input
                 id="pt-phone"
+                type="tel"
+                dir="ltr"
                 required
                 placeholder="+20 10..."
                 value={form.phone}
@@ -459,6 +491,7 @@ export function PatientsPage() {
               <Input
                 id="pt-dob"
                 type="date"
+                max={todayIso}
                 required
                 value={form.dateOfBirth}
                 onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
@@ -478,6 +511,7 @@ export function PatientsPage() {
               <Input
                 id="pt-email"
                 type="email"
+                dir="ltr"
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />

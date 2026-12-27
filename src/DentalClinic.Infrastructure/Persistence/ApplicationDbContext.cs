@@ -62,6 +62,9 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
         base.OnModelCreating(builder);
         builder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
 
+        // Exclude soft-deleted attachments by default across all EF Core queries (DCMS-080 / DB-017)
+        builder.Entity<PatientAttachment>().HasQueryFilter(a => !a.IsDeleted);
+
         if (_fieldEncryptor is not null)
         {
             var enc = new EncryptedStringConverter(_fieldEncryptor);
@@ -125,18 +128,23 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
         if (Database.CurrentTransaction is not null)
             return await operation(ct);
 
-        await using var transaction = await Database.BeginTransactionAsync(ct);
-        try
+        // Execution-strategy wrapper keeps user-initiated transactions compatible with EnableRetryOnFailure (DCMS-084 / DB-021)
+        var strategy = Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
         {
-            var result = await operation(ct);
-            await transaction.CommitAsync(ct);
-            return result;
-        }
-        catch
-        {
-            await transaction.RollbackAsync(ct);
-            throw;
-        }
+            await using var transaction = await Database.BeginTransactionAsync(ct);
+            try
+            {
+                var result = await operation(ct);
+                await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(ct);
+                throw;
+            }
+        });
     }
 
     public async Task AcquireBookingLockAsync(int doctorId, int? operatoryId, CancellationToken ct = default)
@@ -144,10 +152,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
         if (!Database.IsSqlServer())
             return;
 
-        await AcquireAppLockAsync($"DCMS_DoctorBooking_{doctorId}", ct);
+        await AcquireAppLockAsync($"DCMS_DoctorBooking_{doctorId}", 5000, "The requested schedule slot is currently locked by another booking request. Please try again.", ct);
         if (operatoryId.HasValue)
         {
-            await AcquireAppLockAsync($"DCMS_OperatoryBooking_{operatoryId.Value}", ct);
+            await AcquireAppLockAsync($"DCMS_OperatoryBooking_{operatoryId.Value}", 5000, "The requested schedule slot is currently locked by another booking request. Please try again.", ct);
         }
     }
 
@@ -156,10 +164,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
         if (!Database.IsSqlServer())
             return;
 
-        await AcquireAppLockAsync(resourceName, ct);
+        await AcquireAppLockAsync(resourceName, 5000, "The requested schedule slot is currently locked by another booking request. Please try again.", ct);
     }
 
-    private async Task AcquireAppLockAsync(string resourceName, CancellationToken ct)
+    internal async Task AcquireAppLockAsync(string resourceName, int timeoutMs, string conflictMessage, CancellationToken ct)
     {
         var resultParam = new Microsoft.Data.SqlClient.SqlParameter
         {
@@ -168,17 +176,25 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
             Direction = System.Data.ParameterDirection.Output
         };
 
-        var resourceParam = new Microsoft.Data.SqlClient.SqlParameter("@Resource", resourceName);
+        var resourceParam = new Microsoft.Data.SqlClient.SqlParameter("@Resource", System.Data.SqlDbType.NVarChar, 255)
+        {
+            Value = resourceName
+        };
+
+        var timeoutParam = new Microsoft.Data.SqlClient.SqlParameter("@LockTimeout", System.Data.SqlDbType.Int)
+        {
+            Value = timeoutMs
+        };
 
         await Database.ExecuteSqlRawAsync(
-            "EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 5000;",
-            [resultParam, resourceParam],
+            "EXEC @Result = sp_getapplock @Resource = @Resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = @LockTimeout;",
+            [resultParam, resourceParam, timeoutParam],
             ct);
 
         var code = (int)(resultParam.Value ?? -999);
         if (code < 0)
         {
-            throw new ConflictException("The requested schedule slot is currently locked by another booking request. Please try again.");
+            throw new ConflictException(conflictMessage);
         }
     }
 }
@@ -186,15 +202,23 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
 internal sealed class UtcDateTimeConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>
 {
     public UtcDateTimeConverter() : base(
-        v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+        v => ToUtc(v),
         v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
     { }
+
+    // Convert Local timestamps via ToUniversalTime() instead of relabeling wall-clock time as UTC (DCMS-085 / DB-022)
+    internal static DateTime ToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 }
 
 internal sealed class NullableUtcDateTimeConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?>
 {
     public NullableUtcDateTimeConverter() : base(
-        v => v.HasValue ? (v.Value.Kind == DateTimeKind.Utc ? v.Value : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc)) : null,
+        v => v.HasValue ? UtcDateTimeConverter.ToUtc(v.Value) : null,
         v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null)
     { }
 }

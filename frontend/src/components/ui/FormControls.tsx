@@ -1,7 +1,15 @@
-import React, { useId } from 'react';
-import { ChevronDown, Search, X } from 'lucide-react';
+import React, { createContext, useContext, useId, useState } from 'react';
+import { ChevronDown, Eye, EyeOff, Search, X } from 'lucide-react';
 import { useLanguage } from '../../i18n';
 import { cn } from './cn';
+
+interface FormFieldContextValue {
+  controlId: string;
+  hasError: boolean;
+  describedBy?: string;
+}
+
+export const FormFieldContext = createContext<FormFieldContextValue | null>(null);
 
 const BASE_CONTROL_STYLE =
   'w-full bg-white text-ink-900 placeholder:text-ink-400 border rounded-[10px] text-sm transition-colors duration-150 ' +
@@ -32,30 +40,42 @@ export function FormField({
   className,
   children
 }: FormFieldProps) {
+  const autoId = useId();
+  const controlId = htmlFor ?? autoId;
+  const msgId = `${controlId}-msg`;
+  const hasError = Boolean(error);
+  const describedBy = error || hint ? msgId : undefined;
+
   return (
-    <div className={cn('space-y-1.5', className)}>
-      {label && (
-        <label
-          htmlFor={htmlFor}
-          className="block text-xs font-semibold text-ink-700 tracking-[0.01em]"
-        >
-          {label}
-          {required && (
-            <span className="text-alert-600 ms-1" aria-hidden="true">
-              *
-            </span>
-          )}
-        </label>
-      )}
-      {children}
-      {error ? (
-        <p role="alert" className="text-xs font-medium text-alert-700">
-          {error}
-        </p>
-      ) : (
-        hint && <p className="text-xs text-ink-500">{hint}</p>
-      )}
-    </div>
+    <FormFieldContext.Provider value={{ controlId, hasError, describedBy }}>
+      <div className={cn('space-y-1.5', className)}>
+        {label && (
+          <label
+            htmlFor={controlId}
+            className="block text-xs font-semibold text-ink-700 ltr:tracking-[0.01em]"
+          >
+            {label}
+            {required && (
+              <span className="text-alert-600 ms-1" aria-hidden="true">
+                *
+              </span>
+            )}
+          </label>
+        )}
+        {children}
+        {error ? (
+          <p id={msgId} role="alert" className="text-xs font-medium text-alert-700">
+            {error}
+          </p>
+        ) : (
+          hint && (
+            <p id={msgId} className="text-xs text-ink-500">
+              {hint}
+            </p>
+          )
+        )}
+      </div>
+    </FormFieldContext.Provider>
   );
 }
 
@@ -66,9 +86,14 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
-  { hasError, startAdornment, endAdornment, className, ...props },
+  { hasError, startAdornment, endAdornment, id, className, ...props },
   ref
 ) {
+  const fieldCtx = useContext(FormFieldContext);
+  const resolvedId = id ?? fieldCtx?.controlId;
+  const resolvedError = hasError ?? fieldCtx?.hasError ?? false;
+  const describedBy = props['aria-describedby'] ?? fieldCtx?.describedBy;
+
   if (startAdornment || endAdornment) {
     return (
       <div className="relative flex items-center">
@@ -79,19 +104,21 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
         )}
         <input
           ref={ref}
-          aria-invalid={hasError || undefined}
+          id={resolvedId}
+          aria-invalid={resolvedError || undefined}
+          aria-describedby={describedBy}
           className={cn(
             BASE_CONTROL_STYLE,
-            hasError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
+            resolvedError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
             'min-h-9 py-2 px-3',
             startAdornment ? 'ps-9' : '',
-            endAdornment ? 'pe-9' : '',
+            endAdornment ? 'pe-10' : '',
             className
           )}
           {...props}
         />
         {endAdornment && (
-          <span className="absolute end-2.5 inline-flex items-center text-ink-400">
+          <span className="absolute end-1.5 inline-flex items-center text-ink-400">
             {endAdornment}
           </span>
         )}
@@ -102,10 +129,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
   return (
     <input
       ref={ref}
-      aria-invalid={hasError || undefined}
+      id={resolvedId}
+      aria-invalid={resolvedError || undefined}
+      aria-describedby={describedBy}
       className={cn(
         BASE_CONTROL_STYLE,
-        hasError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
+        resolvedError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
         'min-h-9 px-3 py-2',
         className
       )}
@@ -114,23 +143,76 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
   );
 });
 
+export interface PasswordInputProps extends Omit<InputProps, 'type' | 'endAdornment'> {
+  showLabel?: string;
+  hideLabel?: string;
+}
+
+export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
+  function PasswordInput({ showLabel, hideLabel, dir = 'ltr', className, ...props }, ref) {
+    const { t } = useLanguage();
+    const [visible, setVisible] = useState(false);
+
+    const toggleLabel = visible
+      ? hideLabel ?? t('login.hidePassword')
+      : showLabel ?? t('login.showPassword');
+
+    return (
+      <div dir={dir} className="w-full">
+        <Input
+          ref={ref}
+          dir={dir}
+          type={visible ? 'text' : 'password'}
+          className={className}
+          endAdornment={
+            <button
+              type="button"
+              onClick={() => setVisible((prev) => !prev)}
+              aria-label={toggleLabel}
+              aria-pressed={visible}
+              disabled={props.disabled}
+              className="w-8 h-8 max-md:w-9 max-md:h-9 rounded-[8px] inline-flex items-center justify-center text-ink-400 hover:text-ink-700 hover:bg-porcelain-100 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {visible ? (
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Eye className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          }
+          {...props}
+        />
+      </div>
+    );
+  }
+);
+
 export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   hasError?: boolean;
+  selectClassName?: string;
 }
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { hasError, className, children, ...props },
+  { hasError, id, className, selectClassName, children, ...props },
   ref
 ) {
+  const fieldCtx = useContext(FormFieldContext);
+  const resolvedId = id ?? fieldCtx?.controlId;
+  const resolvedError = hasError ?? fieldCtx?.hasError ?? false;
+  const describedBy = props['aria-describedby'] ?? fieldCtx?.describedBy;
+
   return (
     <div className={cn('relative w-full', className)}>
       <select
         ref={ref}
-        aria-invalid={hasError || undefined}
+        id={resolvedId}
+        aria-invalid={resolvedError || undefined}
+        aria-describedby={describedBy}
         className={cn(
           BASE_CONTROL_STYLE,
-          hasError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
-          'appearance-none min-h-9 ps-3 pe-9 py-2 cursor-pointer'
+          resolvedError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
+          'appearance-none min-h-9 ps-3 pe-9 py-2 cursor-pointer',
+          selectClassName
         )}
         {...props}
       >
@@ -149,17 +231,24 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
 }
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
-  { hasError, rows = 3, className, ...props },
+  { hasError, id, rows = 3, className, ...props },
   ref
 ) {
+  const fieldCtx = useContext(FormFieldContext);
+  const resolvedId = id ?? fieldCtx?.controlId;
+  const resolvedError = hasError ?? fieldCtx?.hasError ?? false;
+  const describedBy = props['aria-describedby'] ?? fieldCtx?.describedBy;
+
   return (
     <textarea
       ref={ref}
+      id={resolvedId}
       rows={rows}
-      aria-invalid={hasError || undefined}
+      aria-invalid={resolvedError || undefined}
+      aria-describedby={describedBy}
       className={cn(
         BASE_CONTROL_STYLE,
-        hasError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
+        resolvedError ? ERROR_CONTROL_STYLE : DEFAULT_BORDER_STYLE,
         'px-3 py-2 resize-y leading-relaxed',
         className
       )}
@@ -211,10 +300,12 @@ export interface SearchInputProps extends Omit<React.InputHTMLAttributes<HTMLInp
 }
 
 export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
-  { value, onClear, clearLabel, className, ...props },
+  { value, onClear, clearLabel, id, className, ...props },
   ref
 ) {
   const { t } = useLanguage();
+  const fieldCtx = useContext(FormFieldContext);
+  const resolvedId = id ?? fieldCtx?.controlId;
   const resolvedClearLabel = clearLabel ?? t('common.clearSearch');
 
   return (
@@ -225,13 +316,14 @@ export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
       />
       <input
         ref={ref}
+        id={resolvedId}
         type="search"
         value={value}
         className={cn(
           BASE_CONTROL_STYLE,
           DEFAULT_BORDER_STYLE,
           'min-h-9 py-2 ps-9',
-          value && onClear ? 'pe-9' : 'pe-3'
+          value && onClear ? 'pe-10' : 'pe-3'
         )}
         {...props}
       />
@@ -240,9 +332,9 @@ export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
           type="button"
           onClick={onClear}
           aria-label={resolvedClearLabel}
-          className="absolute end-2 inline-flex items-center justify-center w-6 h-6 rounded-md text-ink-400 hover:text-ink-900 hover:bg-porcelain-100 cursor-pointer"
+          className="absolute end-0.5 inline-flex items-center justify-center w-8 h-8 max-md:w-9 max-md:h-9 rounded-md text-ink-400 hover:text-ink-900 hover:bg-porcelain-100 cursor-pointer"
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       )}
     </div>

@@ -1,6 +1,7 @@
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Enums;
+using DentalClinic.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace DentalClinic.Application.Features.Reports;
@@ -17,7 +18,8 @@ public sealed record DashboardSummaryDto(
     int TodayNoShowCount,
     decimal? MonthlyBilledRevenue,
     decimal? MonthlyCollectedRevenue,
-    decimal? TotalOutstandingBalance);
+    decimal? TotalOutstandingBalance,
+    int TodayRejectedCount = 0);
 
 public sealed record RevenuePointDto(
     string Period,
@@ -74,13 +76,21 @@ public class ReportsService : IReportsService
     public async Task<DashboardSummaryDto> GetDashboardAsync(CancellationToken ct = default)
     {
         var now = _dateTime.UtcNow;
-        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstAsync(ct);
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
         var tz = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(now, tz);
 
-        var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(localNow.Date, tz);
-        var todayEndUtc = todayStartUtc.AddDays(1);
-        var monthStartUtc = TimeZoneInfo.ConvertTimeToUtc(new DateTime(localNow.Year, localNow.Month, 1), tz);
+        var todayLocal = DateTime.SpecifyKind(localNow.Date, DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(todayLocal)) todayLocal = todayLocal.AddHours(1);
+        var tomorrowLocal = DateTime.SpecifyKind(localNow.Date.AddDays(1), DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(tomorrowLocal)) tomorrowLocal = tomorrowLocal.AddHours(1);
+
+        var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(todayLocal, tz);
+        var todayEndUtc = TimeZoneInfo.ConvertTimeToUtc(tomorrowLocal, tz);
+        var monthLocal = DateTime.SpecifyKind(new DateTime(localNow.Year, localNow.Month, 1), DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(monthLocal)) monthLocal = monthLocal.AddHours(1);
+        var monthStartUtc = TimeZoneInfo.ConvertTimeToUtc(monthLocal, tz);
 
         bool canSeePatients = !_currentUser.IsInRole(ClinicRoles.Accountant) || _currentUser.IsInRole(ClinicRoles.Admin);
         bool canSeeFinancials = _currentUser.IsInRole(ClinicRoles.Admin) || _currentUser.IsInRole(ClinicRoles.Accountant);
@@ -89,15 +99,25 @@ public class ReportsService : IReportsService
                             !_currentUser.IsInRole(ClinicRoles.Receptionist);
 
         int? totalPatients = canSeePatients ? await _db.Patients.CountAsync(p => p.IsActive, ct) : null;
-        int? newPatientsMonth = canSeePatients ? await _db.Patients.CountAsync(p => p.CreatedAtUtc >= monthStartUtc, ct) : null;
+        int? newPatientsMonth = canSeePatients ? await _db.Patients.CountAsync(p => p.IsActive && p.CreatedAtUtc >= monthStartUtc, ct) : null;
 
         var todayApptQuery = _db.Appointments.AsNoTracking()
             .Where(a => a.StartAtUtc >= todayStartUtc && a.StartAtUtc < todayEndUtc);
 
-        if (isDoctorOnly && _currentUser.DoctorId.HasValue)
-            todayApptQuery = todayApptQuery.Where(a => a.DoctorId == _currentUser.DoctorId.Value);
+        if (isDoctorOnly)
+        {
+            var ownDoctorId = _currentUser.DoctorId
+                ?? throw new ForbiddenException("Your account is not linked to an active doctor profile.");
+            todayApptQuery = todayApptQuery.Where(a => a.DoctorId == ownDoctorId);
+        }
 
-        var todayStatuses = await todayApptQuery.Select(a => a.Status).ToListAsync(ct);
+        // Aggregate status counts in SQL rather than materializing every row
+        var statusCounts = await todayApptQuery
+            .GroupBy(a => a.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Status, x => x.Count, ct);
+
+        int totalToday = statusCounts.Values.Sum();
 
         decimal? monthlyBilled = null;
         decimal? monthlyCollected = null;
@@ -121,23 +141,37 @@ public class ReportsService : IReportsService
         return new DashboardSummaryDto(
             totalPatients,
             newPatientsMonth,
-            todayStatuses.Count,
-            todayStatuses.Count(s => s == AppointmentStatus.Scheduled),
-            todayStatuses.Count(s => s == AppointmentStatus.Confirmed),
-            todayStatuses.Count(s => s == AppointmentStatus.CheckedIn),
-            todayStatuses.Count(s => s == AppointmentStatus.Completed),
-            todayStatuses.Count(s => s == AppointmentStatus.Cancelled),
-            todayStatuses.Count(s => s == AppointmentStatus.NoShow),
+            totalToday,
+            statusCounts.GetValueOrDefault(AppointmentStatus.Scheduled),
+            statusCounts.GetValueOrDefault(AppointmentStatus.Confirmed),
+            statusCounts.GetValueOrDefault(AppointmentStatus.CheckedIn),
+            statusCounts.GetValueOrDefault(AppointmentStatus.Completed),
+            statusCounts.GetValueOrDefault(AppointmentStatus.Cancelled),
+            statusCounts.GetValueOrDefault(AppointmentStatus.NoShow),
             monthlyBilled,
             monthlyCollected,
-            totalOutstanding);
+            totalOutstanding,
+            statusCounts.GetValueOrDefault(AppointmentStatus.Rejected));
     }
 
     public async Task<RevenueReportDto> GetRevenueReportAsync(DateTime? fromUtc, DateTime? toUtc, string groupBy = "month", CancellationToken ct = default)
     {
+        var normalizedGroupBy = string.IsNullOrWhiteSpace(groupBy) ? "month" : groupBy.Trim().ToLowerInvariant();
+        if (normalizedGroupBy is not ("day" or "month" or "year"))
+            throw new ValidationAppException("groupBy", "Allowed groupBy values are: day, month, year.");
+
         var now = _dateTime.UtcNow;
-        var start = fromUtc ?? new DateTime(now.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        var end = toUtc ?? now;
+        var start = fromUtc.HasValue ? NormalizeUtc(fromUtc.Value) : new DateTime(now.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var end = toUtc.HasValue ? NormalizeUtc(toUtc.Value) : now;
+
+        if (start > end)
+            throw new ValidationAppException("fromUtc", "Start date must be on or before end date.");
+        if ((end - start).TotalDays > 1830)
+            throw new ValidationAppException("toUtc", "Report date range cannot exceed 5 years (1830 days).");
+
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
 
         var invoices = await _db.Invoices.AsNoTracking()
             .Where(i => i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Voided && i.IssuedAtUtc >= start && i.IssuedAtUtc <= end)
@@ -149,12 +183,16 @@ public class ReportsService : IReportsService
             .Select(p => new { p.PaidAtUtc, p.Amount, p.PaymentMethod })
             .ToListAsync(ct);
 
-        string FormatKey(DateTime dt) => groupBy.ToLowerInvariant() switch
+        string FormatKey(DateTime utcDt)
         {
-            "day" => dt.ToString("yyyy-MM-dd"),
-            "year" => dt.ToString("yyyy"),
-            _ => dt.ToString("yyyy-MM")
-        };
+            var localDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcDt, DateTimeKind.Utc), tz);
+            return normalizedGroupBy switch
+            {
+                "day" => localDt.ToString("yyyy-MM-dd"),
+                "year" => localDt.ToString("yyyy"),
+                _ => localDt.ToString("yyyy-MM")
+            };
+        }
 
         var billedGroups = invoices.GroupBy(i => FormatKey(i.IssuedAt)).ToDictionary(g => g.Key, g => g.Sum(x => x.TotalAmount));
         var paidGroups = payments.GroupBy(p => FormatKey(p.PaidAtUtc)).ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
@@ -188,36 +226,64 @@ public class ReportsService : IReportsService
     public async Task<IReadOnlyList<DoctorPerformanceDto>> GetDoctorPerformanceAsync(DateTime? fromUtc, DateTime? toUtc, CancellationToken ct = default)
     {
         var now = _dateTime.UtcNow;
-        var start = fromUtc ?? new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-        var end = toUtc ?? now;
+        var settings = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
+            ?? throw new NotFoundException("ClinicSettings", 1);
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+        var localNow = TimeZoneInfo.ConvertTimeFromUtc(now, tz);
+        var defaultMonthLocal = DateTime.SpecifyKind(new DateTime(localNow.Year, localNow.Month, 1), DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(defaultMonthLocal)) defaultMonthLocal = defaultMonthLocal.AddHours(1);
+
+        var start = fromUtc.HasValue ? NormalizeUtc(fromUtc.Value) : TimeZoneInfo.ConvertTimeToUtc(defaultMonthLocal, tz);
+        var end = toUtc.HasValue ? NormalizeUtc(toUtc.Value) : now;
+
+        if (start > end)
+            throw new ValidationAppException("fromUtc", "Start date must be on or before end date.");
+        if ((end - start).TotalDays > 1830)
+            throw new ValidationAppException("toUtc", "Report date range cannot exceed 5 years (1830 days).");
 
         var docsQuery = _db.Doctors.AsNoTracking().Where(d => d.IsActive);
-        if (_currentUser.IsInRole(ClinicRoles.Doctor) && !_currentUser.IsInRole(ClinicRoles.Admin) && _currentUser.DoctorId.HasValue)
+        if (_currentUser.IsInRole(ClinicRoles.Doctor) && !_currentUser.IsInRole(ClinicRoles.Admin))
         {
-            docsQuery = docsQuery.Where(d => d.Id == _currentUser.DoctorId.Value);
+            var ownDoctorId = _currentUser.DoctorId
+                ?? throw new ForbiddenException("Your account is not linked to an active doctor profile.");
+            docsQuery = docsQuery.Where(d => d.Id == ownDoctorId);
         }
 
         var doctors = await docsQuery.OrderBy(d => d.FullName).ToListAsync(ct);
         var docIds = doctors.Select(d => d.Id).ToList();
 
-        var appts = await _db.Appointments.AsNoTracking()
+        var apptAgg = await _db.Appointments.AsNoTracking()
             .Where(a => docIds.Contains(a.DoctorId) && a.StartAtUtc >= start && a.StartAtUtc <= end)
-            .Select(a => new { a.DoctorId, a.Status })
-            .ToListAsync(ct);
+            .GroupBy(a => a.DoctorId)
+            .Select(g => new
+            {
+                DoctorId = g.Key,
+                Total = g.Count(),
+                Completed = g.Count(a => a.Status == AppointmentStatus.Completed),
+                Cancelled = g.Count(a => a.Status == AppointmentStatus.Cancelled),
+                NoShow = g.Count(a => a.Status == AppointmentStatus.NoShow)
+            })
+            .ToDictionaryAsync(x => x.DoctorId, ct);
 
-        var items = await _db.TreatmentItems.AsNoTracking()
+        var itemAgg = await _db.TreatmentItems.AsNoTracking()
             .Where(ti => ti.AssignedDoctorId != null && docIds.Contains(ti.AssignedDoctorId.Value) &&
                          ti.Status == TreatmentItemStatus.Completed &&
                          ti.CompletedAtUtc >= start && ti.CompletedAtUtc <= end)
-            .Select(ti => new { DoctorId = ti.AssignedDoctorId!.Value, Net = ti.UnitPrice - ti.DiscountAmount })
-            .ToListAsync(ct);
+            .GroupBy(ti => ti.AssignedDoctorId!.Value)
+            .Select(g => new
+            {
+                DoctorId = g.Key,
+                Count = g.Count(),
+                Value = g.Sum(ti => ti.UnitPrice > ti.DiscountAmount ? ti.UnitPrice - ti.DiscountAmount : 0m)
+            })
+            .ToDictionaryAsync(x => x.DoctorId, ct);
 
         return doctors.Select(d =>
         {
-            var docAppts = appts.Where(a => a.DoctorId == d.Id).ToList();
-            var docItems = items.Where(i => i.DoctorId == d.Id).ToList();
-            int total = docAppts.Count;
-            int noShows = docAppts.Count(a => a.Status == AppointmentStatus.NoShow);
+            apptAgg.TryGetValue(d.Id, out var aStats);
+            itemAgg.TryGetValue(d.Id, out var iStats);
+            int total = aStats?.Total ?? 0;
+            int noShows = aStats?.NoShow ?? 0;
             decimal noShowRate = total == 0 ? 0m : Math.Round((decimal)noShows / total * 100m, 2);
 
             return new DoctorPerformanceDto(
@@ -226,12 +292,20 @@ public class ReportsService : IReportsService
                 d.FullName,
                 d.Specialization,
                 total,
-                docAppts.Count(a => a.Status == AppointmentStatus.Completed),
-                docAppts.Count(a => a.Status == AppointmentStatus.Cancelled),
+                aStats?.Completed ?? 0,
+                aStats?.Cancelled ?? 0,
                 noShows,
                 noShowRate,
-                docItems.Count,
-                docItems.Sum(i => i.Net));
+                iStats?.Count ?? 0,
+                iStats?.Value ?? 0m);
         }).ToList();
     }
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
 }

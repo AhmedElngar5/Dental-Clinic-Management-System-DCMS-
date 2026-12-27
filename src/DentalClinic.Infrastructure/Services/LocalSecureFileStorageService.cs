@@ -50,9 +50,7 @@ public class LocalSecureFileStorageService : IFileStorageService
         if (length > _options.MaxFileSizeBytes)
             throw new ValidationAppException("file", $"File exceeds maximum allowed size of {_options.MaxFileSizeBytes / (1024 * 1024)} MB.");
 
-        var sanitizedName = Path.GetFileName(originalFileName ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(sanitizedName))
-            sanitizedName = "upload";
+        var sanitizedName = SanitizeDisplayFileName(originalFileName);
 
         var ext = Path.GetExtension(sanitizedName);
         if (string.IsNullOrWhiteSpace(ext) || !_allowedFormats.TryGetValue(ext, out var formatInfo))
@@ -111,6 +109,42 @@ public class LocalSecureFileStorageService : IFileStorageService
         if (File.Exists(path))
             File.Delete(path);
         return Task.CompletedTask;
+    }
+
+    private static string SanitizeDisplayFileName(string? originalFileName)
+    {
+        if (string.IsNullOrWhiteSpace(originalFileName))
+            return "upload";
+
+        // Strip both POSIX '/' and Windows '\' separators regardless of host OS
+        var raw = originalFileName.Replace('\\', '/');
+        var leaf = raw.Split('/').LastOrDefault() ?? string.Empty;
+
+        // Strip ASCII control characters and Unicode bidi override/isolate characters (extension spoofing)
+        var filtered = new System.Text.StringBuilder(leaf.Length);
+        foreach (var ch in leaf)
+        {
+            if (char.IsControl(ch)) continue;
+            if (ch is >= '\u202A' and <= '\u202E') continue;
+            if (ch is >= '\u2066' and <= '\u2069') continue;
+            if (ch == '\u200E' || ch == '\u200F' || ch == '\u061C') continue;
+            filtered.Append(ch);
+        }
+
+        var cleaned = filtered.ToString().Trim();
+        if (string.IsNullOrWhiteSpace(cleaned))
+            return "upload";
+
+        const int maxLen = 180;
+        if (cleaned.Length > maxLen)
+        {
+            var ext = Path.GetExtension(cleaned);
+            var maxBase = Math.Max(1, maxLen - ext.Length);
+            var baseName = Path.GetFileNameWithoutExtension(cleaned);
+            cleaned = (baseName.Length > maxBase ? baseName[..maxBase] : baseName) + ext;
+        }
+
+        return cleaned;
     }
 
     private string GetPatientFolder(int patientId) =>

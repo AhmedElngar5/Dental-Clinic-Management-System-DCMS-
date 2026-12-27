@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -20,8 +20,10 @@ import {
   Card,
   Checkbox,
   CodePill,
+  ConfirmDialog,
   EmptyState,
   FormField,
+  getContrastTextColor,
   IconButton,
   Input,
   LoadingState,
@@ -32,37 +34,22 @@ import {
   StatCard
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useLanguage, type TranslationKey } from '../i18n';
-import { DENTAL_SPECIALTIES, type Doctor, type Operatory, type UserSummary } from '../types/api';
-
-const DAY_KEYS: TranslationKey[] = [
-  'days.0',
-  'days.1',
-  'days.2',
-  'days.3',
-  'days.4',
-  'days.5',
-  'days.6'
-];
-
-interface TimeOffItem {
-  id: number;
-  doctorId: number;
-  startAtUtc: string;
-  endAtUtc: string;
-  reason: string;
-  isApproved: boolean;
-}
-
-interface AvailabilitySlot {
-  startAtUtc: string;
-  endAtUtc: string;
-  suggestedOperatoryId: number | null;
-}
-
-function parseUtc(iso: string) {
-  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
-}
+import { useLanguage } from '../i18n';
+import {
+  DENTAL_SPECIALTIES,
+  type Doctor,
+  type DoctorTimeOff,
+  type Operatory,
+  type UserSummary
+} from '../types/api';
+import {
+  DAY_KEYS,
+  parseUtc,
+  toLocalIsoDate,
+  translateSpecialty,
+  useDebouncedValue,
+  type OpenSlot
+} from '../utils/clinical';
 
 export function DoctorsPage() {
   const { user, hasRole } = useAuth();
@@ -77,10 +64,11 @@ export function DoctorsPage() {
   const [allSpecializations, setAllSpecializations] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [specializationFilter, setSpecializationFilter] = useState('');
   const [doctorUsers, setDoctorUsers] = useState<UserSummary[]>([]);
   const [operatories, setOperatories] = useState<Operatory[]>([]);
-  const [timeOffMap, setTimeOffMap] = useState<Record<number, TimeOffItem[]>>({});
+  const [timeOffMap, setTimeOffMap] = useState<Record<number, DoctorTimeOff[]>>({});
   const [currency, setCurrency] = useState('EGP');
 
   const [showAdd, setShowAdd] = useState(false);
@@ -88,6 +76,7 @@ export function DoctorsPage() {
   const [schedDoc, setSchedDoc] = useState<Doctor | null>(null);
   const [schedRows, setSchedRows] = useState<
     {
+      _rowId: string;
       dayOfWeek: number;
       startTime: string;
       endTime: string;
@@ -96,16 +85,20 @@ export function DoctorsPage() {
     }[]
   >([]);
   const [timeOffDoc, setTimeOffDoc] = useState<Doctor | null>(null);
+  const [deletingTimeOff, setDeletingTimeOff] = useState<{ docId: number; item: DoctorTimeOff } | null>(null);
   const [timeOffForm, setTimeOffForm] = useState({ startAt: '', endAt: '', reason: '' });
   const [availDoc, setAvailDoc] = useState<Doctor | null>(null);
-  const [availDate, setAvailDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [availDate, setAvailDate] = useState(() => toLocalIsoDate());
   const [availDuration, setAvailDuration] = useState(30);
-  const [availSlots, setAvailSlots] = useState<AvailabilitySlot[]>([]);
+  const [availSlots, setAvailSlots] = useState<OpenSlot[]>([]);
   const [availLoading, setAvailLoading] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const availAbortRef = useRef<AbortController | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const [addForm, setAddForm] = useState({
     userId: '',
@@ -128,14 +121,18 @@ export function DoctorsPage() {
   });
 
   const load = useCallback(
-    (searchTerm = search, specTerm = specializationFilter) => {
+    (searchTerm = debouncedSearch, specTerm = specializationFilter) => {
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
       setLoading(true);
       const q = new URLSearchParams();
       if (searchTerm.trim()) q.set('search', searchTerm.trim());
       if (specTerm.trim()) q.set('specialization', specTerm.trim());
       const qs = q.toString() ? `?${q.toString()}` : '';
-      apiFetch<Doctor[]>(`/api/doctors${qs}`)
+      apiFetch<Doctor[]>(`/api/doctors${qs}`, { signal: controller.signal })
         .then((list) => {
+          if (controller.signal.aborted) return;
           setDoctors(list);
           if (!searchTerm.trim() && !specTerm.trim()) {
             const specs = Array.from(
@@ -145,33 +142,51 @@ export function DoctorsPage() {
           }
           if (canViewTimeOff) {
             list.forEach((doc) => {
-              apiFetch<TimeOffItem[]>(`/api/doctors/${doc.id}/time-off`)
-                .then((items) => setTimeOffMap((prev) => ({ ...prev, [doc.id]: items })))
+              apiFetch<DoctorTimeOff[]>(`/api/doctors/${doc.id}/time-off`, {
+                signal: controller.signal
+              })
+                .then((items) => {
+                  if (!controller.signal.aborted) {
+                    setTimeOffMap((prev) => ({ ...prev, [doc.id]: items }));
+                  }
+                })
                 .catch(() => {});
             });
           }
         })
-        .catch((e) => setError(e.message))
-        .finally(() => setLoading(false));
+        .catch((e) => {
+          if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t('common.loadFailed'));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
     },
-    [search, specializationFilter, canViewTimeOff]
+    [debouncedSearch, specializationFilter, canViewTimeOff, t]
   );
 
   useEffect(() => {
-    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true')
-      .then(setOperatories)
+    const controller = new AbortController();
+    apiFetch<Operatory[]>('/api/clinic/operatories?isActive=true', { signal: controller.signal })
+      .then((res) => !controller.signal.aborted && setOperatories(res))
       .catch(() => {});
-    apiFetch<{ currencyCode?: string }>('/api/clinic/settings')
-      .then((s) => s.currencyCode && setCurrency(s.currencyCode))
+    apiFetch<{ currencyCode?: string }>('/api/clinic/settings', { signal: controller.signal })
+      .then((s) => !controller.signal.aborted && s.currencyCode && setCurrency(s.currencyCode))
       .catch(() => {});
     if (isAdmin) {
-      apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
+      apiFetch<UserSummary[]>('/api/users?role=Doctor', { signal: controller.signal })
+        .then((res) => !controller.signal.aborted && setDoctorUsers(res))
+        .catch(() => {});
     }
+    return () => {
+      controller.abort();
+      availAbortRef.current?.abort();
+      loadAbortRef.current?.abort();
+    };
   }, [isAdmin]);
 
   useEffect(() => {
-    load(search, specializationFilter);
-  }, [search, specializationFilter, load]);
+    load(debouncedSearch, specializationFilter);
+  }, [debouncedSearch, specializationFilter, load]);
 
   const unlinkedDoctorUsers = doctorUsers.filter((u) => !u.doctorId);
   const activeDoctorsCount = doctors.filter((d) => d.isActive).length;
@@ -180,6 +195,7 @@ export function DoctorsPage() {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -211,13 +227,14 @@ export function DoctorsPage() {
         apiFetch<UserSummary[]>('/api/users?role=Doctor').then(setDoctorUsers).catch(() => {});
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('doctors.addFailed'));
+      setModalError(err instanceof Error ? err.message : t('doctors.addFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const openEditDoctor = (d: Doctor) => {
+    setModalError(null);
     setEditingDoc(d);
     setEditForm({
       fullName: d.fullName,
@@ -234,6 +251,7 @@ export function DoctorsPage() {
     e.preventDefault();
     if (!editingDoc || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
@@ -253,24 +271,35 @@ export function DoctorsPage() {
       setSuccessMsg(t('doctors.updatedSuccess'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('doctors.updateFailed'));
+      setModalError(err instanceof Error ? err.message : t('doctors.updateFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const openScheduleEditor = (d: Doctor) => {
+    setModalError(null);
     setSchedDoc(d);
     setSchedRows(
       d.schedules.length > 0
         ? d.schedules.map((s) => ({
+            _rowId: `s-${s.id}`,
             dayOfWeek: s.dayOfWeek,
             startTime: s.startTime.slice(0, 5),
             endTime: s.endTime.slice(0, 5),
             defaultOperatoryId: s.defaultOperatoryId ? String(s.defaultOperatoryId) : '',
             isActive: s.isActive
           }))
-        : [{ dayOfWeek: 1, startTime: '09:00', endTime: '17:00', defaultOperatoryId: '', isActive: true }]
+        : [
+            {
+              _rowId: `new-${Date.now()}`,
+              dayOfWeek: 1,
+              startTime: '09:00',
+              endTime: '17:00',
+              defaultOperatoryId: '',
+              isActive: true
+            }
+          ]
     );
   };
 
@@ -278,7 +307,15 @@ export function DoctorsPage() {
     e.preventDefault();
     if (!schedDoc || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    const invalidRow = schedRows.some(
+      (r) => !r.startTime || !r.endTime || r.endTime <= r.startTime
+    );
+    if (invalidRow) {
+      setModalError(t('doctors.validationScheduleTime'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${schedDoc.id}/schedules`, {
@@ -297,7 +334,7 @@ export function DoctorsPage() {
       setSuccessMsg(t('doctors.scheduleSaved'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('doctors.scheduleFailed'));
+      setModalError(err instanceof Error ? err.message : t('doctors.scheduleFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -307,14 +344,21 @@ export function DoctorsPage() {
     e.preventDefault();
     if (!timeOffDoc || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    const startDt = new Date(timeOffForm.startAt);
+    const endDt = new Date(timeOffForm.endAt);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt <= startDt) {
+      setModalError(t('doctors.validationTimeOffRange'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch(`/api/doctors/${timeOffDoc.id}/time-off`, {
         method: 'POST',
         body: JSON.stringify({
-          startAtUtc: new Date(timeOffForm.startAt).toISOString(),
-          endAtUtc: new Date(timeOffForm.endAt).toISOString(),
+          startAtUtc: startDt.toISOString(),
+          endAtUtc: endDt.toISOString(),
           reason: timeOffForm.reason
         })
       });
@@ -323,39 +367,63 @@ export function DoctorsPage() {
       setSuccessMsg(t('doctors.timeOffAdded'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('doctors.timeOffFailed'));
+      setModalError(err instanceof Error ? err.message : t('doctors.timeOffFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDeleteTimeOff = async (docId: number, timeOffId: number) => {
+  const handleConfirmDeleteTimeOff = async () => {
+    if (!deletingTimeOff || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/doctors/${docId}/time-off/${timeOffId}`, { method: 'DELETE' });
+      await apiFetch(
+        `/api/doctors/${deletingTimeOff.docId}/time-off/${deletingTimeOff.item.id}`,
+        { method: 'DELETE' }
+      );
+      setDeletingTimeOff(null);
       setSuccessMsg(t('doctors.timeOffDeleted'));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('doctors.timeOffDeleteFailed'));
+      setModalError(err instanceof Error ? err.message : t('doctors.timeOffDeleteFailed'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const fetchDoctorAvailability = useCallback(
     (docId: number, dateStr: string, durationMin: number) => {
+      availAbortRef.current?.abort();
+      const controller = new AbortController();
+      availAbortRef.current = controller;
       setAvailLoading(true);
-      apiFetch<AvailabilitySlot[]>(
-        `/api/doctors/${docId}/availability?date=${dateStr}&durationMinutes=${durationMin}`
+      setModalError(null);
+      apiFetch<OpenSlot[]>(
+        `/api/doctors/${docId}/availability?date=${dateStr}&durationMinutes=${durationMin}`,
+        { signal: controller.signal }
       )
-        .then(setAvailSlots)
-        .catch((e) => setError(e.message))
-        .finally(() => setAvailLoading(false));
+        .then((res) => {
+          if (!controller.signal.aborted) setAvailSlots(res);
+        })
+        .catch((e) => {
+          if (!controller.signal.aborted) {
+            setAvailSlots([]);
+            setModalError(e instanceof Error ? e.message : t('findDentist.slotsError'));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setAvailLoading(false);
+        });
     },
-    []
+    [t]
   );
 
   const openAvailabilityModal = (d: Doctor) => {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toLocalIsoDate();
+    setModalError(null);
     setAvailDoc(d);
     setAvailDate(todayStr);
     setAvailDuration(30);
@@ -375,7 +443,10 @@ export function DoctorsPage() {
               variant="primary"
               size="sm"
               leftIcon={<Plus className="w-4 h-4" />}
-              onClick={() => setShowAdd(true)}
+              onClick={() => {
+                setModalError(null);
+                setShowAdd(true);
+              }}
             >
               {t('doctors.addButton')}
             </Button>
@@ -433,6 +504,7 @@ export function DoctorsPage() {
       <Card padding="sm">
         <div className="flex flex-wrap items-center gap-3">
           <SearchInput
+            aria-label={t('doctors.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onClear={() => setSearch('')}
@@ -440,6 +512,7 @@ export function DoctorsPage() {
             className="w-full sm:w-80"
           />
           <Select
+            aria-label={t('doctors.allSpecializations')}
             value={specializationFilter}
             onChange={(e) => setSpecializationFilter(e.target.value)}
             className="w-full sm:w-60"
@@ -447,7 +520,7 @@ export function DoctorsPage() {
             <option value="">{t('doctors.allSpecializations')}</option>
             {allSpecializations.map((spec) => (
               <option key={spec} value={spec}>
-                {spec}
+                {translateSpecialty(t, spec)}
               </option>
             ))}
           </Select>
@@ -501,8 +574,11 @@ export function DoctorsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-2.5">
                   <div className="flex items-center gap-3 min-w-[180px] flex-1">
                     <div
-                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] flex items-center justify-center text-white font-bold shrink-0 shadow-xs"
-                      style={{ backgroundColor: d.colorHex || '#0F766E' }}
+                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] flex items-center justify-center font-bold shrink-0 shadow-xs"
+                      style={{
+                        backgroundColor: d.colorHex || '#0F766E',
+                        color: getContrastTextColor(d.colorHex || '#0F766E')
+                      }}
                     >
                       <Stethoscope className="w-5 h-5" />
                     </div>
@@ -511,7 +587,7 @@ export function DoctorsPage() {
                         {d.fullName}
                       </h2>
                       <p className="text-xs text-clinical-700 font-semibold truncate">
-                        {d.specialization}
+                        {translateSpecialty(t, d.specialization)}
                       </p>
                     </div>
                   </div>
@@ -657,10 +733,12 @@ export function DoctorsPage() {
                                 label={t('doctors.deleteTimeOffLabel')}
                                 variant="danger"
                                 size="sm"
-                                onClick={() => void handleDeleteTimeOff(d.id, to.id)}
-                                className="w-7 h-7"
+                                onClick={() => {
+                                  setModalError(null);
+                                  setDeletingTimeOff({ docId: d.id, item: to });
+                                }}
                               >
-                                <Trash2 className="w-3 h-3" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </IconButton>
                             )}
                           </div>
@@ -675,12 +753,26 @@ export function DoctorsPage() {
         </div>
       )}
 
+      {/* Hoisted shared specialties datalist so both Add & Edit modals autocomplete */}
+      <datalist id="dental-specialties-datalist">
+        {DENTAL_SPECIALTIES.map((spec) => (
+          <option key={spec} value={spec} />
+        ))}
+      </datalist>
+
       {/* ====================================================================
           MODALS: ADD DOCTOR, EDIT DOCTOR, WEEKLY SCHEDULE, TIME OFF
          ==================================================================== */}
       <Modal
         open={showAdd && isAdmin}
-        onClose={() => setShowAdd(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowAdd(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('doctors.addModalTitle')}
         description={t('doctors.addModalDesc')}
         size="lg"
@@ -754,6 +846,8 @@ export function DoctorsPage() {
           <FormField label={t('doctors.phone')} htmlFor="doc-add-phone" required>
             <Input
               id="doc-add-phone"
+              type="tel"
+              dir="ltr"
               required
               value={addForm.phone}
               onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
@@ -783,7 +877,14 @@ export function DoctorsPage() {
 
       <Modal
         open={Boolean(editingDoc)}
-        onClose={() => setEditingDoc(null)}
+        onClose={() => {
+          if (!submitting) {
+            setEditingDoc(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={editingDoc ? t('doctors.editModalTitle', { code: editingDoc.doctorCode }) : ''}
         size="lg"
         footer={
@@ -820,15 +921,12 @@ export function DoctorsPage() {
               value={editForm.specialization}
               onChange={(e) => setEditForm({ ...editForm, specialization: e.target.value })}
             />
-            <datalist id="dental-specialties-datalist">
-              {DENTAL_SPECIALTIES.map((spec) => (
-                <option key={spec} value={spec} />
-              ))}
-            </datalist>
           </FormField>
           <FormField label={t('doctors.phone')} htmlFor="doc-edit-phone" required>
             <Input
               id="doc-edit-phone"
+              type="tel"
+              dir="ltr"
               required
               value={editForm.phone}
               onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
@@ -877,7 +975,14 @@ export function DoctorsPage() {
 
       <Modal
         open={Boolean(schedDoc)}
-        onClose={() => setSchedDoc(null)}
+        onClose={() => {
+          if (!submitting) {
+            setSchedDoc(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={schedDoc ? t('doctors.schedModalTitle', { name: schedDoc.fullName }) : ''}
         description={t('doctors.schedModalDesc')}
         size="lg"
@@ -890,14 +995,21 @@ export function DoctorsPage() {
               onClick={() =>
                 setSchedRows([
                   ...schedRows,
-                  { dayOfWeek: 0, startTime: '09:00', endTime: '17:00', defaultOperatoryId: '', isActive: true }
+                  {
+                    _rowId: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    dayOfWeek: 0,
+                    startTime: '09:00',
+                    endTime: '17:00',
+                    defaultOperatoryId: '',
+                    isActive: true
+                  }
                 ])
               }
             >
               {t('doctors.addDayWindow')}
             </Button>
             <div className="flex-1" />
-            <Button variant="outline" size="sm" onClick={() => setSchedDoc(null)}>
+            <Button variant="outline" size="sm" disabled={submitting} onClick={() => setSchedDoc(null)}>
               {t('common.cancel')}
             </Button>
             <Button
@@ -913,18 +1025,26 @@ export function DoctorsPage() {
         }
       >
         <form id="doctors-sched-form" onSubmit={handleSaveSchedules} className="space-y-2.5">
-          {schedRows.map((row, idx) => (
+          <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-2.5 text-[11px] font-bold text-ink-500">
+            <span className="sm:col-span-3">{t('doctors.colDay')}</span>
+            <span className="sm:col-span-3">{t('doctors.colStart')}</span>
+            <span className="sm:col-span-3">{t('doctors.colEnd')}</span>
+            <span className="sm:col-span-2">{t('doctors.colChair')}</span>
+            <span className="sm:col-span-1" />
+          </div>
+          {schedRows.map((row) => (
             <div
-              key={idx}
+              key={row._rowId}
               className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center p-2.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200"
             >
               <div className="col-span-1 sm:col-span-3">
                 <Select
+                  aria-label={t('doctors.colDay')}
                   value={row.dayOfWeek}
                   onChange={(e) =>
                     setSchedRows(
-                      schedRows.map((r, i) =>
-                        i === idx ? { ...r, dayOfWeek: Number(e.target.value) } : r
+                      schedRows.map((r) =>
+                        r._rowId === row._rowId ? { ...r, dayOfWeek: Number(e.target.value) } : r
                       )
                     )
                   }
@@ -938,33 +1058,42 @@ export function DoctorsPage() {
               </div>
               <div className="col-span-1 sm:col-span-3">
                 <Input
+                  aria-label={t('doctors.colStart')}
                   type="time"
+                  required
                   value={row.startTime}
                   onChange={(e) =>
                     setSchedRows(
-                      schedRows.map((r, i) => (i === idx ? { ...r, startTime: e.target.value } : r))
+                      schedRows.map((r) =>
+                        r._rowId === row._rowId ? { ...r, startTime: e.target.value } : r
+                      )
                     )
                   }
                 />
               </div>
               <div className="col-span-1 sm:col-span-3">
                 <Input
+                  aria-label={t('doctors.colEnd')}
                   type="time"
+                  required
                   value={row.endTime}
                   onChange={(e) =>
                     setSchedRows(
-                      schedRows.map((r, i) => (i === idx ? { ...r, endTime: e.target.value } : r))
+                      schedRows.map((r) =>
+                        r._rowId === row._rowId ? { ...r, endTime: e.target.value } : r
+                      )
                     )
                   }
                 />
               </div>
               <div className="col-span-1 sm:col-span-2">
                 <Select
+                  aria-label={t('doctors.colChair')}
                   value={row.defaultOperatoryId}
                   onChange={(e) =>
                     setSchedRows(
-                      schedRows.map((r, i) =>
-                        i === idx ? { ...r, defaultOperatoryId: e.target.value } : r
+                      schedRows.map((r) =>
+                        r._rowId === row._rowId ? { ...r, defaultOperatoryId: e.target.value } : r
                       )
                     )
                   }
@@ -982,7 +1111,7 @@ export function DoctorsPage() {
                   label={t('common.remove')}
                   variant="danger"
                   size="sm"
-                  onClick={() => setSchedRows(schedRows.filter((_, i) => i !== idx))}
+                  onClick={() => setSchedRows(schedRows.filter((r) => r._rowId !== row._rowId))}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </IconButton>
@@ -994,7 +1123,14 @@ export function DoctorsPage() {
 
       <Modal
         open={Boolean(timeOffDoc)}
-        onClose={() => setTimeOffDoc(null)}
+        onClose={() => {
+          if (!submitting) {
+            setTimeOffDoc(null);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={timeOffDoc ? t('doctors.timeOffModalTitle', { name: timeOffDoc.fullName }) : ''}
         description={t('doctors.timeOffModalDesc')}
         size="md"
@@ -1048,9 +1184,30 @@ export function DoctorsPage() {
         </form>
       </Modal>
 
+      <ConfirmDialog
+        open={Boolean(deletingTimeOff)}
+        onClose={() => {
+          if (!submitting) {
+            setDeletingTimeOff(null);
+            setModalError(null);
+          }
+        }}
+        onConfirm={handleConfirmDeleteTimeOff}
+        title={t('doctors.deleteTimeOffLabel')}
+        description={deletingTimeOff?.item.reason}
+        confirmLabel={t('common.delete')}
+        confirmVariant="danger"
+        submitting={submitting}
+        error={modalError}
+      />
+
       <Modal
         open={Boolean(availDoc)}
-        onClose={() => setAvailDoc(null)}
+        onClose={() => {
+          setAvailDoc(null);
+          setModalError(null);
+        }}
+        error={modalError}
         title={availDoc ? t('doctors.availModalTitle', { name: availDoc.fullName }) : ''}
         description={t('doctors.availModalDesc')}
         size="md"

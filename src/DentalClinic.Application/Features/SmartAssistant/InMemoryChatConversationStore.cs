@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DentalClinic.Domain.Exceptions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -6,8 +7,8 @@ namespace DentalClinic.Application.Features.SmartAssistant;
 
 /// <summary>
 /// Server-side ownership- and role-enforced conversation store backed by IMemoryCache.
-/// Isolates authenticated users, guest sessions, and role modes; expires abandoned booking drafts;
-/// and tracks booking idempotency keys to prevent duplicate appointment creation on retries.
+/// Isolates authenticated users, guest sessions, and role modes; serializes concurrent turns
+/// per conversationId; expires abandoned booking drafts; and tracks booking idempotency keys.
 /// </summary>
 public sealed class InMemoryChatConversationStore : IChatConversationStore
 {
@@ -16,11 +17,39 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
 
     private readonly IMemoryCache _cache;
     private readonly GeminiOptions _options;
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionLocks = new(StringComparer.Ordinal);
 
     public InMemoryChatConversationStore(IMemoryCache cache, IOptions<GeminiOptions> options)
     {
         _cache = cache;
         _options = options.Value;
+    }
+
+    public async Task<IDisposable> AcquireSessionLockAsync(string? conversationId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(conversationId))
+            return NoOpReleaser.Instance;
+
+        var key = conversationId.Trim();
+        var sem = _sessionLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        await sem.WaitAsync(ct);
+        return new SemaphoreReleaser(sem);
+    }
+
+    private sealed class NoOpReleaser : IDisposable
+    {
+        public static readonly NoOpReleaser Instance = new();
+        public void Dispose() { }
+    }
+
+    private sealed class SemaphoreReleaser(SemaphoreSlim semaphore) : IDisposable
+    {
+        private int _disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                semaphore.Release();
+        }
     }
 
     public ConversationSession GetOrCreate(
@@ -91,7 +120,8 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             new MemoryCacheEntryOptions
             {
                 SlidingExpiration = ttl,
-                AbsoluteExpirationRelativeToNow = ttl * 2
+                AbsoluteExpirationRelativeToNow = ttl * 2,
+                Size = 1
             });
     }
 
@@ -106,6 +136,7 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
 
         EnsureOwnershipOnly(existing, ownerUserId, ownerGuestKey);
         _cache.Remove(key);
+        _sessionLocks.TryRemove(conversationId.Trim(), out _);
         return true;
     }
 
@@ -129,7 +160,8 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             appointment,
             new MemoryCacheEntryOptions
             {
-                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15)
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
+                Size = 1
             });
     }
 
@@ -142,8 +174,8 @@ public sealed class InMemoryChatConversationStore : IChatConversationStore
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(session.OwnerGuestKey) &&
-            !ownerUserId.HasValue &&
+        if (string.IsNullOrWhiteSpace(session.OwnerGuestKey) ||
+            string.IsNullOrWhiteSpace(ownerGuestKey) ||
             !string.Equals(session.OwnerGuestKey, ownerGuestKey, StringComparison.Ordinal))
         {
             throw new ForbiddenException("You are not authorized to access this conversation session.");

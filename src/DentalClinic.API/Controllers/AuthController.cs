@@ -1,6 +1,7 @@
 using DentalClinic.API.Extensions;
 using DentalClinic.Application.Features.Auth;
 using DentalClinic.Application.Interfaces;
+using DentalClinic.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -50,6 +51,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("change-password")]
     [Authorize]
+    [EnableRateLimiting(ServiceExtensions.AuthRateLimitPolicy)]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
     {
         await _authService.ChangePasswordAsync(request, ct);
@@ -61,6 +63,8 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<IdentityUserSummary>> Me(CancellationToken ct)
     {
         var user = await _identity.GetUserByIdAsync(_currentUser.UserIdRequired, ct);
-        return user is null || !user.IsActive ? Unauthorized() : Ok(user);
+        if (user is null || !user.IsActive)
+            throw new UnauthorizedException("User account is inactive or no longer exists.");
+        return Ok(user);
     }
 }

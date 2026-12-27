@@ -1,7 +1,9 @@
 using DentalClinic.Application.Common;
+using DentalClinic.Application.Features.SmartAssistant;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Domain.Constants;
 using DentalClinic.Domain.Entities;
+using DentalClinic.Domain.Enums;
 using DentalClinic.Domain.Exceptions;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +23,7 @@ public sealed class CreateUserRequestValidator : AbstractValidator<CreateUserReq
         RuleFor(x => x.Email).NotEmpty().EmailAddress().MaximumLength(256);
         RuleFor(x => x.FullName).NotEmpty().MaximumLength(150);
         RuleFor(x => x.Password).NotEmpty().MinimumLength(8).MaximumLength(128);
-        RuleFor(x => x.Roles).NotEmpty().Must(r => r.All(role => ClinicRoles.All.Contains(role)))
+        RuleFor(x => x.Roles).NotEmpty().Must(r => r.All(role => ClinicRoles.All.Contains(role, StringComparer.OrdinalIgnoreCase)))
             .WithMessage($"Allowed roles: {string.Join(", ", ClinicRoles.All)}.");
     }
 }
@@ -117,7 +119,7 @@ public sealed class UpsertEmployeeRequestValidator : AbstractValidator<UpsertEmp
         RuleFor(x => x.JobTitle).NotEmpty().MaximumLength(80);
         RuleFor(x => x.Phone).NotEmpty().MaximumLength(30);
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(150);
-        RuleFor(x => x.BaseSalary).GreaterThanOrEqualTo(0m);
+        RuleFor(x => x.BaseSalary).GreaterThanOrEqualTo(0m).LessThanOrEqualTo(10_000_000m).PrecisionScale(18, 2, true);
     }
 }
 
@@ -198,7 +200,7 @@ public class EmployeeService : IEmployeeService
                 Phone = request.Phone.Trim(),
                 Email = request.Email?.Trim(),
                 HireDate = request.HireDate,
-                BaseSalary = request.BaseSalary,
+                BaseSalary = Math.Round(request.BaseSalary, 2, MidpointRounding.AwayFromZero),
                 IsActive = request.IsActive
             };
 
@@ -226,7 +228,7 @@ public class EmployeeService : IEmployeeService
         entity.Phone = request.Phone.Trim();
         entity.Email = request.Email?.Trim();
         entity.HireDate = request.HireDate;
-        entity.BaseSalary = request.BaseSalary;
+        entity.BaseSalary = Math.Round(request.BaseSalary, 2, MidpointRounding.AwayFromZero);
         entity.IsActive = request.IsActive;
 
         await _db.SaveChangesAsync(ct);
@@ -300,11 +302,22 @@ public class ClinicAdminService : IClinicAdminService
 {
     private readonly IApplicationDbContext _db;
     private readonly IAuditService _audit;
+    private readonly ICurrentUserService _currentUser;
+    private readonly IDateTimeProvider _dateTime;
+    private readonly IDentalKnowledgeBase _knowledgeBase;
 
-    public ClinicAdminService(IApplicationDbContext db, IAuditService audit)
+    public ClinicAdminService(
+        IApplicationDbContext db,
+        IAuditService audit,
+        ICurrentUserService currentUser,
+        IDateTimeProvider dateTime,
+        IDentalKnowledgeBase knowledgeBase)
     {
         _db = db;
         _audit = audit;
+        _currentUser = currentUser;
+        _dateTime = dateTime;
+        _knowledgeBase = knowledgeBase;
     }
 
     public async Task<ClinicSettingsDto> GetSettingsAsync(CancellationToken ct = default)
@@ -312,9 +325,20 @@ public class ClinicAdminService : IClinicAdminService
         var s = await _db.ClinicSettings.AsNoTracking().OrderBy(c => c.Id).FirstOrDefaultAsync(ct)
             ?? throw new NotFoundException("ClinicSettings", 1);
 
+        bool isPatientOnly = _currentUser.IsInRole(ClinicRoles.Patient) &&
+                             !ClinicRoles.Staff.Any(r => _currentUser.IsInRole(r));
+
         return new ClinicSettingsDto(
-            s.Id, s.ClinicName, s.Phone, s.Email, s.Address,
-            s.TaxRegistrationNumber, s.TimeZoneId, s.DefaultSlotMinutes, s.CurrencyCode, s.DefaultTaxRatePercent);
+            s.Id,
+            s.ClinicName,
+            s.Phone,
+            isPatientOnly ? null : s.Email,
+            s.Address,
+            isPatientOnly ? null : s.TaxRegistrationNumber,
+            s.TimeZoneId,
+            s.DefaultSlotMinutes,
+            s.CurrencyCode,
+            isPatientOnly ? 0m : s.DefaultTaxRatePercent);
     }
 
     public async Task<ClinicSettingsDto> UpdateSettingsAsync(UpdateClinicSettingsRequest request, CancellationToken ct = default)
@@ -333,8 +357,8 @@ public class ClinicAdminService : IClinicAdminService
             throw new ValidationAppException("currencyCode", "Currency code is required and cannot exceed 10 characters.");
         if (request.DefaultSlotMinutes is <= 0 or > 120)
             throw new ValidationAppException("defaultSlotMinutes", "Slot minutes must be between 1 and 120.");
-        if (request.DefaultTaxRatePercent is < 0 or > 100)
-            throw new ValidationAppException("defaultTaxRatePercent", "Tax rate percent must be between 0 and 100.");
+        if (request.DefaultTaxRatePercent is < 0 or > 100 || decimal.Round(request.DefaultTaxRatePercent, 2) != request.DefaultTaxRatePercent)
+            throw new ValidationAppException("defaultTaxRatePercent", "Tax rate percent must be between 0 and 100 with at most 2 decimal places.");
 
         try
         {
@@ -356,9 +380,10 @@ public class ClinicAdminService : IClinicAdminService
         s.TimeZoneId = request.TimeZoneId.Trim();
         s.DefaultSlotMinutes = request.DefaultSlotMinutes;
         s.CurrencyCode = request.CurrencyCode.Trim().ToUpperInvariant();
-        s.DefaultTaxRatePercent = request.DefaultTaxRatePercent;
+        s.DefaultTaxRatePercent = Math.Round(request.DefaultTaxRatePercent, 2, MidpointRounding.AwayFromZero);
 
         await _db.SaveChangesAsync(ct);
+        _knowledgeBase.Invalidate();
         await _audit.LogAsync("ClinicSettingsUpdated", nameof(ClinicSettings), s.Id.ToString(), ct: ct);
         return await GetSettingsAsync(ct);
     }
@@ -412,6 +437,19 @@ public class ClinicAdminService : IClinicAdminService
         var name = request.Name.Trim();
         if (await _db.Operatories.AnyAsync(o => o.Id != id && (o.RoomCode == code || o.Name == name), ct))
             throw new ConflictException("Another operatory already uses this code or name.");
+
+        if (op.IsActive && !request.IsActive)
+        {
+            var hasFutureBookings = await _db.Appointments.AnyAsync(a =>
+                a.OperatoryId == id &&
+                a.StartAtUtc >= _dateTime.UtcNow &&
+                a.Status != AppointmentStatus.Cancelled &&
+                a.Status != AppointmentStatus.NoShow &&
+                a.Status != AppointmentStatus.Rejected &&
+                a.Status != AppointmentStatus.Completed, ct);
+            if (hasFutureBookings)
+                throw new ConflictException("Cannot deactivate an operatory that has future active appointments. Reassign or cancel them first.");
+        }
 
         op.RoomCode = code;
         op.Name = name;

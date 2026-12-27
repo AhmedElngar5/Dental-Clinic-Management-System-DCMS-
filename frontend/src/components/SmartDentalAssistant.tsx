@@ -20,43 +20,35 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { useLanguage, type TranslationKey } from '../i18n';
-import type {
-  AssistantAppointmentItem,
-  AssistantBookingSummary,
-  AssistantDentistCard,
-  AssistantDoctorAppointmentDetail,
-  AssistantDoctorAppointmentItem,
-  AssistantDoctorScheduleSummary,
-  AssistantRoleMode,
-  AssistantSlotOption,
-  ChatSessionInfoDto,
-  ChatStructuredAction,
-  ChatTurnRequest,
-  ChatTurnResponse
+import { useLanguage } from '../i18n';
+import {
+  DENTAL_SERVICES,
+  type AssistantAppointmentItem,
+  type AssistantBookingSummary,
+  type AssistantDentistCard,
+  type AssistantDoctorAppointmentDetail,
+  type AssistantDoctorAppointmentItem,
+  type AssistantDoctorScheduleSummary,
+  type AssistantRoleMode,
+  type AssistantSlotOption,
+  type ChatSessionInfoDto,
+  type ChatStructuredAction,
+  type ChatTurnRequest,
+  type ChatTurnResponse
 } from '../types/api';
+import {
+  toLocalIsoDate,
+  translateService as translateDentalService,
+  translateSpecialty as translateDentalSpecialty
+} from '../utils/clinical';
 import { AppointmentStatusBadge, Badge, Button, DentalMarkIcon, IconButton } from './ui';
 
 const GUEST_SESSION_STORAGE_KEY = 'dcms_chat_guest_session';
-
-const DENTAL_SERVICE_OPTIONS = [
-  'Dental Examination',
-  'Teeth Cleaning',
-  'Tooth Filling',
-  'Root Canal Treatment',
-  'Tooth Extraction',
-  'Dental Crowns',
-  'Dental Bridges',
-  'Orthodontic Treatment',
-  'Dental Implants',
-  'Teeth Whitening'
-] as const;
 
 interface ChatMessageItem {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  timestamp: string;
   isError?: boolean;
   requiresLogin?: boolean;
   fallbackNavigationUrl?: string | null;
@@ -90,11 +82,7 @@ function getOrCreateGuestSessionKey(): string {
 }
 
 function getTodayIso(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return toLocalIsoDate(new Date());
 }
 
 function getNextWorkingDayIso(): string {
@@ -103,10 +91,7 @@ function getNextWorkingDayIso(): string {
   if (d.getDay() === 5) {
     d.setDate(d.getDate() + 1);
   }
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return toLocalIsoDate(d);
 }
 
 export function SmartDentalAssistant({
@@ -115,7 +100,7 @@ export function SmartDentalAssistant({
   desktopPlacement?: 'end' | 'start';
 } = {}) {
   const { user, hasRole } = useAuth();
-  const { lang: language, t } = useLanguage();
+  const { lang: language, t, formatCurrency } = useLanguage();
 
   // Initial local UI hint — ALWAYS superseded by server-authoritative /api/chat/session-info & turn responses
   const localRoleHint = useMemo<AssistantRoleMode>(() => {
@@ -139,15 +124,25 @@ export function SmartDentalAssistant({
   const [draftService, setDraftService] = useState<string>('Dental Examination');
   const [draftNotes, setDraftNotes] = useState<string>('');
   const [quickSuggestions, setQuickSuggestions] = useState<string[]>([]);
+  const [showAllSlots, setShowAllSlots] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const launcherRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const sessionGenRef = useRef(0);
+  const turnAbortRef = useRef<AbortController | null>(null);
 
   const effectiveRoleMode: AssistantRoleMode = serverSessionInfo?.roleMode ?? serverRoleMode;
   const isEnabled = effectiveRoleMode !== 'Disabled';
 
-  // Reset conversation state immediately on user/role switch (strict cross-user & cross-role isolation)
+  // Reset conversation state & abort any in-flight turn immediately on user/role switch
   useEffect(() => {
+    sessionGenRef.current += 1;
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    setIsSending(false);
     setServerRoleMode(localRoleHint);
     setServerSessionInfo(null);
     setConversationId(null);
@@ -156,10 +151,19 @@ export function SmartDentalAssistant({
     setActiveDentistId(null);
     setQuickSuggestions([]);
     setDraftNotes('');
+    setShowAllSlots(false);
     if (localRoleHint === 'Disabled') {
       setIsOpen(false);
     }
   }, [user?.id, localRoleHint]);
+
+  // Abort any pending turn on unmount
+  useEffect(() => {
+    return () => {
+      sessionGenRef.current += 1;
+      turnAbortRef.current?.abort();
+    };
+  }, []);
 
   // Refresh localized quick chips immediately whenever the UI language switches
   useEffect(() => {
@@ -197,12 +201,39 @@ export function SmartDentalAssistant({
     }
   }, [messages, isSending, isOpen]);
 
-  // Focus input on drawer open & close on Escape
+  // Focus input on drawer open, trap Tab focus, close on Escape, and restore focus to launcher
   useEffect(() => {
-    if (!isOpen) return;
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 100);
+    if (!isOpen) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        window.setTimeout(() => launcherRef.current?.focus(), 0);
+      }
+      return;
+    }
+    wasOpenRef.current = true;
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 60);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+        return;
+      }
+      if (e.key === 'Tab' && drawerRef.current) {
+        const focusable = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -226,8 +257,7 @@ export function SmartDentalAssistant({
     return {
       id: `welcome-${effectiveRoleMode}-${language}-${user?.id ?? 'guest'}`,
       role: 'assistant',
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      text
     };
   }, [effectiveRoleMode, language, serverSessionInfo, t, user?.id]);
 
@@ -268,20 +298,12 @@ export function SmartDentalAssistant({
   }, [effectiveRoleMode, language, serverSessionInfo, t]);
 
   const localizeSpecialty = useCallback(
-    (spec: string) => {
-      const key = `dentalSpecialty.${spec}` as TranslationKey;
-      const translated = t(key);
-      return translated === key ? spec : translated;
-    },
+    (spec: string) => translateDentalSpecialty(t, spec),
     [t]
   );
 
   const localizeService = useCallback(
-    (svc: string) => {
-      const key = `dentalService.${svc}` as TranslationKey;
-      const translated = t(key);
-      return translated === key ? svc : translated;
-    },
+    (svc: string) => translateDentalService(t, svc),
     [t]
   );
 
@@ -295,7 +317,6 @@ export function SmartDentalAssistant({
       const trimmed = opts.message?.trim() ?? null;
       if (!trimmed && !opts.action) return;
 
-      const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const userBubbleText = opts.displayUserLabel ?? trimmed;
 
       if (userBubbleText) {
@@ -304,11 +325,15 @@ export function SmartDentalAssistant({
           {
             id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             role: 'user',
-            text: userBubbleText,
-            timestamp: nowStr
+            text: userBubbleText
           }
         ]);
       }
+
+      const myGen = sessionGenRef.current;
+      turnAbortRef.current?.abort();
+      const controller = new AbortController();
+      turnAbortRef.current = controller;
 
       setIsSending(true);
       try {
@@ -327,8 +352,13 @@ export function SmartDentalAssistant({
         const resp = await apiFetch<ChatTurnResponse>('/api/chat/message', {
           method: 'POST',
           headers,
+          signal: controller.signal,
           body: JSON.stringify(payload)
         });
+
+        if (controller.signal.aborted || myGen !== sessionGenRef.current) {
+          return;
+        }
 
         setConversationId(resp.conversationId || null);
         if (resp.roleMode) {
@@ -339,9 +369,13 @@ export function SmartDentalAssistant({
           setQuickSuggestions(resp.quickSuggestions);
         }
 
+        if (opts.action?.date) {
+          setActiveDate(opts.action.date);
+        }
         if (resp.slots && resp.slots.length > 0) {
           setActiveDentistId(resp.slots[0].dentistId);
           setActiveDate(resp.slots[0].clinicDate);
+          setShowAllSlots(false);
         } else if (opts.action?.dentistId) {
           setActiveDentistId(opts.action.dentistId);
         }
@@ -357,7 +391,6 @@ export function SmartDentalAssistant({
             id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             role: 'assistant',
             text: resp.reply,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             requiresLogin: resp.requiresLogin,
             fallbackNavigationUrl: resp.fallbackNavigationUrl,
             dentists: resp.dentists,
@@ -375,6 +408,9 @@ export function SmartDentalAssistant({
           }
         ]);
       } catch (err) {
+        if (controller.signal.aborted || myGen !== sessionGenRef.current) {
+          return;
+        }
         const errMsg =
           err instanceof Error && err.message ? err.message : t('assistant.errorFallback');
         setMessages((prev) => [
@@ -383,13 +419,17 @@ export function SmartDentalAssistant({
             id: `err-${Date.now()}`,
             role: 'assistant',
             text: errMsg,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             isError: true,
             fallbackNavigationUrl: effectiveRoleMode === 'Doctor' ? '/appointments' : '/find-dentist'
           }
         ]);
       } finally {
-        setIsSending(false);
+        if (myGen === sessionGenRef.current) {
+          setIsSending(false);
+        }
+        if (turnAbortRef.current === controller) {
+          turnAbortRef.current = null;
+        }
       }
     },
     [activeDate, activeDentistId, conversationId, effectiveRoleMode, isSending, language, t, user]
@@ -405,12 +445,17 @@ export function SmartDentalAssistant({
 
   const handleReset = async () => {
     const oldId = conversationId;
+    sessionGenRef.current += 1;
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    setIsSending(false);
     setConversationId(null);
     setMessages([]);
     setGeminiDegraded(false);
     setActiveDentistId(null);
     setQuickSuggestions([]);
     setDraftNotes('');
+    setShowAllSlots(false);
 
     if (oldId) {
       try {
@@ -464,11 +509,13 @@ export function SmartDentalAssistant({
       {/* Floating Ceramic & Deep Cypress Launcher */}
       {!isOpen && (
         <button
+          ref={launcherRef}
           type="button"
           data-testid="assistant-launcher"
           data-role-mode={effectiveRoleMode}
           aria-label={t('assistant.openLabel')}
           aria-expanded={false}
+          aria-controls="dcms-assistant-drawer"
           onClick={() => setIsOpen(true)}
           className={`no-print fixed bottom-3 end-3 sm:bottom-5 sm:end-5 ${
             desktopPlacement === 'start' ? 'lg:end-auto lg:start-6 lg:bottom-6' : ''
@@ -487,7 +534,10 @@ export function SmartDentalAssistant({
       {/* Responsive Bilingual Role-Aware Chat Drawer */}
       {isOpen && (
         <section
+          ref={drawerRef}
+          id="dcms-assistant-drawer"
           role="dialog"
+          aria-modal="true"
           aria-label={t('assistant.name')}
           data-testid="assistant-drawer"
           data-role-mode={effectiveRoleMode}
@@ -512,7 +562,7 @@ export function SmartDentalAssistant({
                   <span className="truncate">{headerSubtitle}</span>
                   <span
                     data-testid="assistant-role-badge"
-                    className="px-1.5 py-0.2 rounded bg-cypress-800 border border-cypress-700 text-[10px] font-semibold text-clinical-200 shrink-0"
+                    className="px-1.5 py-0.5 rounded bg-cypress-800 border border-cypress-700 text-[11px] font-semibold text-clinical-200 shrink-0"
                   >
                     {roleBadgeLabel}
                   </span>
@@ -552,7 +602,12 @@ export function SmartDentalAssistant({
           )}
 
           {/* Scrollable Message Stream */}
-          <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3 bg-porcelain-50/70">
+          <div
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions"
+            className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3 bg-porcelain-50/70"
+          >
             {visibleMessages.map((msg) => {
               const isUser = msg.role === 'user';
               const isLatest = msg.id === latestMessageId;
@@ -596,7 +651,7 @@ export function SmartDentalAssistant({
                           <div className="text-sm font-bold text-ink-950 tabular-nums">
                             {msg.doctorScheduleSummary.totalCount}
                           </div>
-                          <div className="text-[10px] text-ink-500">
+                          <div className="text-[11px] text-ink-500">
                             {t('assistant.doctorStatTotal')}
                           </div>
                         </div>
@@ -604,7 +659,7 @@ export function SmartDentalAssistant({
                           <div className="text-sm font-bold text-amber-900 tabular-nums">
                             {msg.doctorScheduleSummary.pendingCount}
                           </div>
-                          <div className="text-[10px] text-amber-700">
+                          <div className="text-[11px] text-amber-700">
                             {t('assistant.doctorStatPending')}
                           </div>
                         </div>
@@ -612,7 +667,7 @@ export function SmartDentalAssistant({
                           <div className="text-sm font-bold text-clinical-900 tabular-nums">
                             {msg.doctorScheduleSummary.confirmedCount}
                           </div>
-                          <div className="text-[10px] text-clinical-700">
+                          <div className="text-[11px] text-clinical-700">
                             {t('assistant.doctorStatConfirmed')}
                           </div>
                         </div>
@@ -620,7 +675,7 @@ export function SmartDentalAssistant({
                           <div className="text-sm font-bold text-emerald-900 tabular-nums">
                             {msg.doctorScheduleSummary.completedCount}
                           </div>
-                          <div className="text-[10px] text-emerald-700">
+                          <div className="text-[11px] text-emerald-700">
                             {t('assistant.doctorStatCompleted')}
                           </div>
                         </div>
@@ -706,7 +761,7 @@ export function SmartDentalAssistant({
                       </div>
                       <dl className="grid grid-cols-2 gap-2 text-xs bg-porcelain-50 rounded-[10px] p-2.5 border border-porcelain-200">
                         <div className="col-span-2">
-                          <dt className="text-[10px] text-ink-500">
+                          <dt className="text-[11px] text-ink-500">
                             {t('assistant.doctorFieldPatient')}
                           </dt>
                           <dd className="font-bold text-ink-950">
@@ -717,20 +772,20 @@ export function SmartDentalAssistant({
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-[10px] text-ink-500">{t('assistant.fieldDate')}</dt>
+                          <dt className="text-[11px] text-ink-500">{t('assistant.fieldDate')}</dt>
                           <dd dir="ltr" className="font-semibold text-ink-900 text-start">
                             {msg.doctorAppointmentDetail.clinicDate}
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-[10px] text-ink-500">{t('assistant.fieldTime')}</dt>
+                          <dt className="text-[11px] text-ink-500">{t('assistant.fieldTime')}</dt>
                           <dd dir="ltr" className="font-semibold text-ink-900 text-start">
                             {msg.doctorAppointmentDetail.startTimeDisplay} –{' '}
                             {msg.doctorAppointmentDetail.endTimeDisplay}
                           </dd>
                         </div>
                         <div className="col-span-2">
-                          <dt className="text-[10px] text-ink-500">{t('assistant.fieldService')}</dt>
+                          <dt className="text-[11px] text-ink-500">{t('assistant.fieldService')}</dt>
                           <dd className="font-medium text-ink-900">
                             {localizeService(msg.doctorAppointmentDetail.service)}
                             {msg.doctorAppointmentDetail.operatoryName
@@ -740,7 +795,7 @@ export function SmartDentalAssistant({
                         </div>
                         {msg.doctorAppointmentDetail.notes && (
                           <div className="col-span-2">
-                            <dt className="text-[10px] text-ink-500">
+                            <dt className="text-[11px] text-ink-500">
                               {t('assistant.doctorFieldNotes')}
                             </dt>
                             <dd className="text-ink-800">{msg.doctorAppointmentDetail.notes}</dd>
@@ -771,7 +826,7 @@ export function SmartDentalAssistant({
                                   {localizeSpecialty(doc.specialization)}
                                 </Badge>
                                 <span className="text-[11px] font-semibold text-ink-700 tabular-nums">
-                                  {doc.consultationFee} {doc.currencyCode}
+                                  {formatCurrency(doc.consultationFee, doc.currencyCode)}
                                 </span>
                               </div>
                             </div>
@@ -782,11 +837,18 @@ export function SmartDentalAssistant({
                               {doc.workingDaysSummary.slice(0, 4).map((w) => (
                                 <span
                                   key={w}
-                                  className="px-1.5 py-0.5 rounded bg-porcelain-100 text-ink-700 text-[10px]"
+                                  className="px-1.5 py-0.5 rounded bg-porcelain-100 text-ink-700 text-[11px]"
                                 >
                                   {w}
                                 </span>
                               ))}
+                              {doc.workingDaysSummary.length > 4 && (
+                                <span className="px-1.5 py-0.5 rounded bg-porcelain-100 text-ink-600 text-[11px] font-medium">
+                                  {t('assistant.moreDays', {
+                                    count: doc.workingDaysSummary.length - 4
+                                  })}
+                                </span>
+                              )}
                             </div>
                           )}
 
@@ -875,8 +937,8 @@ export function SmartDentalAssistant({
                             <div className="text-[11px] font-semibold text-ink-500">
                               {t('assistant.availableSlotsTitle')} ({msg.slots.length})
                             </div>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {msg.slots.slice(0, 12).map((slot, idx) => (
+                            <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto">
+                              {(showAllSlots ? msg.slots : msg.slots.slice(0, 12)).map((slot, idx) => (
                                 <button
                                   key={slot.slotToken}
                                   type="button"
@@ -900,6 +962,17 @@ export function SmartDentalAssistant({
                                 </button>
                               ))}
                             </div>
+                            {msg.slots.length > 12 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllSlots((prev) => !prev)}
+                                className="w-full text-center text-[11px] font-semibold text-clinical-700 hover:text-clinical-800 py-1 cursor-pointer"
+                              >
+                                {showAllSlots
+                                  ? t('assistant.showFewerSlots')
+                                  : t('assistant.showAllSlots', { count: msg.slots.length })}
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -929,7 +1002,7 @@ export function SmartDentalAssistant({
 
                       <dl className="grid grid-cols-2 gap-2 text-xs bg-porcelain-50 rounded-[10px] p-2.5 border border-porcelain-200">
                         <div className="col-span-2">
-                          <dt className="text-[10px] text-ink-500">{t('assistant.fieldDentist')}</dt>
+                          <dt className="text-[11px] text-ink-500">{t('assistant.fieldDentist')}</dt>
                           <dd className="font-bold text-ink-950">
                             {msg.pendingBooking.dentistName} ·{' '}
                             <span className="font-medium text-clinical-700">
@@ -938,13 +1011,13 @@ export function SmartDentalAssistant({
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-[10px] text-ink-500">{t('assistant.fieldDate')}</dt>
+                          <dt className="text-[11px] text-ink-500">{t('assistant.fieldDate')}</dt>
                           <dd dir="ltr" className="font-semibold text-ink-900 text-start">
                             {msg.pendingBooking.clinicDate}
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-[10px] text-ink-500">{t('assistant.fieldTime')}</dt>
+                          <dt className="text-[11px] text-ink-500">{t('assistant.fieldTime')}</dt>
                           <dd dir="ltr" className="font-semibold text-ink-900 text-start">
                             {msg.pendingBooking.displayTime}
                           </dd>
@@ -966,7 +1039,7 @@ export function SmartDentalAssistant({
                             onChange={(e) => setDraftService(e.target.value)}
                             className="w-full text-xs px-2.5 py-2 rounded-[9px] border border-porcelain-300 bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-clinical-500/30"
                           >
-                            {DENTAL_SERVICE_OPTIONS.map((svc) => (
+                            {DENTAL_SERVICES.map((svc) => (
                               <option key={svc} value={svc}>
                                 {localizeService(svc)}
                               </option>
@@ -1170,11 +1243,11 @@ export function SmartDentalAssistant({
           {activeChips.length > 0 && (
             <div
               data-testid="assistant-quick-chips"
-              className="px-3 py-2 bg-white border-t border-porcelain-200 flex items-center gap-1.5 overflow-x-auto shrink-0"
+              className="px-3 py-2 bg-white border-t border-porcelain-200 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0"
             >
-              {activeChips.map((chip) => (
+              {activeChips.map((chip, idx) => (
                 <button
-                  key={chip}
+                  key={`${chip}-${idx}`}
                   type="button"
                   disabled={isSending}
                   onClick={() => void sendTurn({ message: chip })}
@@ -1210,7 +1283,7 @@ export function SmartDentalAssistant({
                 <Send className="w-4 h-4 rtl:-scale-x-100" />
               </button>
             </form>
-            <p className="text-[10px] text-ink-400 text-center leading-tight">
+            <p className="text-[11px] text-ink-500 text-center leading-tight">
               {isDoctorMode ? t('assistant.disclaimerDoctor') : t('assistant.disclaimer')}
             </p>
           </div>

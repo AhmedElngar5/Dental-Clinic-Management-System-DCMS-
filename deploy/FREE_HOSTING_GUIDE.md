@@ -7,23 +7,25 @@
 
 ---
 
-## الطريقة الأولى (الأسهل والأسرع مجاناً بدون فيزا): MonsterASP.NET
+> **تحذير أمني:** لا تستخدم بيانات تجريبية أو كلمات مرور معروفة مع أي بيانات مرضى حقيقية، ولا تفعّل `Seed:EnableDemoUsers` على استضافة عامة إلا بحسابات وكلمة مرور قوية خاصة بك يتم تدويرها أو تعطيلها فور الانتهاء.
+
+## الطريقة الأولى (للتجربة على استضافة مجانية): MonsterASP.NET
 
 1. أنشئ حساباً مجانياً على **https://www.monsterasp.net/** (الخطة المجانية تعطيك Website + SQL Server Database مجاناً).
 2. من لوحة التحكم:
    - أنشئ موقعاً جديداً (Website)، واضبط إعدادات الـ Application Pool على **64-bit** و **.NET Core / No Managed Code**.
-   - أنشئ قاعدة بيانات **SQL Server** جديدة، وانسخ الـ **Connection String** الخاص بها (وتأكد من وجود `;MultipleActiveResultSets=true;TrustServerCertificate=True`).
-3. فك ضغط `DCMS-Demo-Hosting.zip` ثم افتح ملف **`appsettings.Production.json`** وضع الـ Connection String مكان `REPLACE_WITH_YOUR_SQL_SERVER_CONNECTION_STRING`.
+   - أنشئ قاعدة بيانات **SQL Server** جديدة، وانسخ الـ **Connection String** الخاص بها (وتأكد من تفعيل `Encrypt=True;TrustServerCertificate=False;MultipleActiveResultSets=true`).
+3. فك ضغط الحزمة ثم اضبط ملف **`appsettings.Production.json`** (أو متغيرات البيئة) بالتالي:
+   - `ConnectionStrings:DefaultConnection`: نص الاتصال الخاص بقاعدة البيانات.
+   - `Jwt:SigningKey`: مفتاح عشوائي مستقل بطول 32 بايت على الأقل (64 حرف hex).
+   - `Security:DataEncryptionKey`: مفتاح **AES-256-GCM** عشوائي مستقل بصيغة **Base64 بطول 32 بايت** (احتفظ بنسخة احتياطية آمنة منه — فقدانه يمنع قراءة السجلات الطبية المشفرة).
+   - `Seed:InitialAdmin` لإنشاء أول حساب مدير بكلمة مرور قوية خاصة بك (`<your-strong-password>`).
+   - بعد أول تشغيل وإنشاء الجداول وحساب المدير، اضبط `Database:AutoSeedOnStartup = false` وامسح `Seed:InitialAdmin:Password`.
+   - فعّل **HTTPS** (`Server:EnableHttpsRedirection = true`).
 4. ارفع محتويات المجلد (عن طريق File Manager أو FTP في MonsterASP) إلى مجلد الموقع الرئيسي (`wwwroot` الخاصة بالموقع / site root).
-5. افتح رابط موقعك (مثلاً `https://your-site.runasp.net`):
-   - في أول فتحة فقط سيأخذ 10–15 ثانية لإنشاء الجداول والبذور تلقائياً.
-   - ستظهر شاشة الدخول وبها أزرار **Dev Seed Quick-Fill Accounts** لتجربة كل الأدوار فوراً:
-     - **Admin:** `admin@dentalclinic.local` / `ClinicUser@2026!`
-     - **Receptionist:** `reception@dentalclinic.local` / `ClinicUser@2026!`
-     - **Doctor:** `dr.salma@dentalclinic.local` / `ClinicUser@2026!`
-     - **Accountant:** `accountant@dentalclinic.local` / `ClinicUser@2026!`
+5. افتح رابط موقعك عبر `https://` وسجّل الدخول بحساب المدير الذي أنشأته.
 
-*(ملاحظة: إذا رفضت الاستضافة Auto-Migrate، يمكنك استيراد ملف `Database/migrate.sql` يدوياً من أداة SQL في لوحة التحكم.)*
+*(ملاحظة: إذا رفضت الاستضافة Auto-Migrate، يمكنك استيراد ملف `Database/migrate.sql` يدوياً — تأكد من إعادة توليده أولاً عبر `dotnet ef migrations script --idempotent` ليشمل كل الترحيلات.)*
 
 ---
 
@@ -32,6 +34,12 @@
 1. أنشئ **Azure SQL Database** (اختر الخطة المجانية: *Apply free offer*) واضبط جدار الحماية للسماح لـ Azure services.
 2. أنشئ **Azure App Service** على Windows بخطة **F1 (Free)** (واضبط Stack على `.NET` و **64-bit**).
 3. من **Environment variables** في App Service أضف:
-   - Connection String باسم `DefaultConnection`
-   - المتغيرات: `Jwt__SigningKey` (32+ حرف عشوائي)، `Database__AutoMigrateOnStartup = true`، `Seed__EnableDemoUsers = true`، `Seed__DefaultPassword = ClinicUser@2026!`
-4. ارفع ملف `DCMS-Demo-Hosting.zip` عبر Kudu / ZipDeploy (`https://<app-name>.scm.azurewebsites.net/ZipDeployUI`).
+   - Connection String باسم `DefaultConnection` (`Encrypt=True;TrustServerCertificate=False`).
+   - المتغيرات:
+     - `Jwt__SigningKey` (32+ بايت عشوائية مستقلة)
+     - `Security__DataEncryptionKey` (مفتاح Base64 مستقل بطول 32 بايت)
+     - `AllowedHosts` (اسم الدومين الخاص بك)
+     - `Server__EnableHttpsRedirection = true`
+     - `Database__AutoMigrateOnStartup = true` (لأول تشغيل فقط)
+     - `Database__AutoSeedOnStartup = false` (بعد إنشاء أول حساب مدير عبر `Seed__InitialAdmin__*`)
+4. ارفع ملف الحزمة عبر Kudu / ZipDeploy (`https://<app-name>.scm.azurewebsites.net/ZipDeployUI`).

@@ -34,6 +34,7 @@ import {
   CardHeader,
   Checkbox,
   CodePill,
+  ConfirmDialog,
   DataTableContainer,
   EmptyState,
   FormField,
@@ -68,6 +69,22 @@ import type {
   Procedure,
   TreatmentPlan
 } from '../types/api';
+import {
+  computeAgeYears,
+  isValidFdiToothNumber,
+  MAX_ATTACHMENT_BYTES,
+  toLocalIsoDate,
+  translateSpecialty
+} from '../utils/clinical';
+
+interface DiagnosisDraft {
+  _rowId: string;
+  toothNumber: string;
+  surfaces: string;
+  code: string;
+  description: string;
+  severity: number;
+}
 
 type ProfileTab =
   | 'overview'
@@ -104,14 +121,15 @@ const ATTACHMENT_CAT_KEYS: Record<number, TranslationKey> = {
   7: 'status.attachmentCategory.7'
 };
 
-function computeAgeYears(dob: string): number | null {
-  const birth = new Date(dob);
-  if (Number.isNaN(birth.getTime())) return null;
-  const now = new Date();
-  let age = now.getFullYear() - birth.getFullYear();
-  const m = now.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
-  return age >= 0 && age <= 130 ? age : null;
+function createEmptyDiagnosis(): DiagnosisDraft {
+  return {
+    _rowId: `dx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    toothNumber: '',
+    surfaces: '',
+    code: '',
+    description: '',
+    severity: 2
+  };
 }
 
 export function PatientProfilePage() {
@@ -159,7 +177,16 @@ export function PatientProfilePage() {
   const [addendumRecordId, setAddendumRecordId] = useState<number | null>(null);
   const [addendumText, setAddendumText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'finalize'; recordId: number }
+    | { kind: 'deleteAttachment'; att: PatientAttachment }
+    | { kind: 'cancelPlanItem'; planId: number; itemId: number }
+    | null
+  >(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   // Edit Patient Modal
   const [editingPatient, setEditingPatient] = useState(false);
@@ -169,25 +196,33 @@ export function PatientProfilePage() {
     dateOfBirth: '',
     gender: 1,
     phone: '',
+    alternatePhone: '',
     email: '',
+    nationalId: '',
     address: '',
+    emergencyContactName: '',
+    emergencyContactPhone: '',
     allergies: '',
     chronicConditions: '',
     medicalNotes: '',
     isActive: true
   });
 
-  // Medical Record Form (Create or Edit Draft)
+  // Medical Record Form (Create or Edit Draft — preserves ALL diagnoses)
   const [editingRecordId, setEditingRecordId] = useState<number | null>(null);
   const [editingRecordRowVersion, setEditingRecordRowVersion] = useState<string | null>(null);
-  const [mrForm, setMrForm] = useState({
+  const [mrForm, setMrForm] = useState<{
+    chiefComplaint: string;
+    examinationFindings: string;
+    clinicalNotes: string;
+    finalizeNow: boolean;
+    diagnoses: DiagnosisDraft[];
+  }>({
     chiefComplaint: '',
     examinationFindings: '',
     clinicalNotes: '',
     finalizeNow: true,
-    diagTooth: '',
-    diagSurfaces: '',
-    diagDesc: ''
+    diagnoses: []
   });
 
   // Multi-item Treatment Plan Form
@@ -207,6 +242,9 @@ export function PatientProfilePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadAll = useCallback(() => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setError(null);
     if (!isValidPatientId) {
       setLoadingPatient(false);
@@ -218,71 +256,122 @@ export function PatientProfilePage() {
     setNotFoundError(null);
     setLoadingPatient(true);
     const onPatientError = (e: unknown) => {
+      if (controller.signal.aborted) return;
       const msg = e instanceof Error ? e.message : t('p360.loadFailed');
       setNotFoundError(msg);
       setOverview(null);
       setPatientDetail(null);
       setLoadingPatient(false);
     };
+    const onSectionError = (e: unknown) => {
+      if (!controller.signal.aborted) {
+        setError((prev) => prev ?? (e instanceof Error ? e.message : t('common.loadFailed')));
+      }
+    };
 
     if (!isAccountantOnly) {
-      apiFetch<PatientOverview>(`/api/patients/${patientId}/overview`)
+      apiFetch<PatientOverview>(`/api/patients/${patientId}/overview`, { signal: controller.signal })
         .then((ov) => {
+          if (controller.signal.aborted) return;
           setOverview(ov);
           setPatientDetail(ov.patient);
           setLoadingPatient(false);
         })
         .catch(onPatientError);
-      apiFetch<PatientAttachment[]>(`/api/patients/${patientId}/attachments`)
-        .then(setAttachments)
-        .catch(() => {});
+      apiFetch<PatientAttachment[]>(`/api/patients/${patientId}/attachments`, {
+        signal: controller.signal
+      })
+        .then((res) => !controller.signal.aborted && setAttachments(res))
+        .catch(onSectionError);
     } else {
-      apiFetch<PatientDetail>(`/api/patients/${patientId}`)
+      apiFetch<PatientDetail>(`/api/patients/${patientId}`, { signal: controller.signal })
         .then((p) => {
+          if (controller.signal.aborted) return;
           setPatientDetail(p);
           setLoadingPatient(false);
         })
         .catch(onPatientError);
     }
 
-    apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`)
-      .then((r) => setPlans(r.items))
-      .catch(() => {});
-    apiFetch<Procedure[]>('/api/procedures?isActive=true').then(setProcedures).catch(() => {});
-    apiFetch<PagedResult<Invoice>>(`/api/invoices?patientId=${patientId}&pageSize=50`)
-      .then((r) => setInvoices(r.items))
-      .catch(() => {});
+    apiFetch<PagedResult<TreatmentPlan>>(`/api/treatment-plans?patientId=${patientId}&pageSize=50`, {
+      signal: controller.signal
+    })
+      .then((r) => !controller.signal.aborted && setPlans(r.items))
+      .catch(onSectionError);
+    apiFetch<Procedure[]>('/api/procedures?isActive=true', { signal: controller.signal })
+      .then((res) => !controller.signal.aborted && setProcedures(res))
+      .catch(onSectionError);
+    apiFetch<PagedResult<Invoice>>(`/api/invoices?patientId=${patientId}&pageSize=50`, {
+      signal: controller.signal
+    })
+      .then((r) => !controller.signal.aborted && setInvoices(r.items))
+      .catch(onSectionError);
     apiFetch<{ clinicName: string; phone: string; address: string; currencyCode?: string }>(
-      '/api/clinic/settings'
+      '/api/clinic/settings',
+      { signal: controller.signal }
     )
-      .then(setClinicHeader)
+      .then((res) => !controller.signal.aborted && setClinicHeader(res))
       .catch(() => {});
 
     if (isClinicalRead) {
-      apiFetch<MedicalRecord[]>(`/api/patients/${patientId}/medical-records`)
-        .then(setRecords)
-        .catch(() => {});
-      apiFetch<Prescription[]>(`/api/patients/${patientId}/prescriptions`)
-        .then(setPrescriptions)
-        .catch(() => {});
+      apiFetch<MedicalRecord[]>(`/api/patients/${patientId}/medical-records`, {
+        signal: controller.signal
+      })
+        .then((res) => !controller.signal.aborted && setRecords(res))
+        .catch(onSectionError);
+      apiFetch<Prescription[]>(`/api/patients/${patientId}/prescriptions`, {
+        signal: controller.signal
+      })
+        .then((res) => !controller.signal.aborted && setPrescriptions(res))
+        .catch(onSectionError);
     }
   }, [patientId, isValidPatientId, isAccountantOnly, isClinicalRead, t]);
 
   useEffect(() => {
+    setOverview(null);
+    setPatientDetail(null);
+    setRecords([]);
+    setPlans([]);
+    setPrescriptions([]);
+    setAttachments([]);
+    setInvoices([]);
+    setPrintingRx(null);
+    setEditingRecordId(null);
+    setEditingRecordRowVersion(null);
+    setAddendumRecordId(null);
+    setAddendumText('');
+    setUploadFile(null);
     loadAll();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadAll]);
+
+  // Revoke previous/unmounted blob Object URLs to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (previewImgUrl) {
+        URL.revokeObjectURL(previewImgUrl);
+      }
+    };
+  }, [previewImgUrl]);
 
   const openEditPatient = () => {
     if (!overview) return;
     const p = overview.patient;
+    setModalError(null);
     setPatForm({
       firstName: p.firstName,
       lastName: p.lastName,
       dateOfBirth: p.dateOfBirth,
       gender: p.gender,
       phone: p.phone,
+      alternatePhone: p.alternatePhone ?? '',
       email: p.email ?? '',
+      nationalId: p.nationalId ?? '',
       address: p.address ?? '',
+      emergencyContactName: p.emergencyContactName ?? '',
+      emergencyContactPhone: p.emergencyContactPhone ?? '',
       allergies: p.allergies ?? '',
       chronicConditions: p.chronicConditions ?? '',
       medicalNotes: p.medicalNotes ?? '',
@@ -295,26 +384,27 @@ export function PatientProfilePage() {
     e.preventDefault();
     if (!overview || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
       await apiFetch(`/api/patients/${patientId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          firstName: patForm.firstName,
-          lastName: patForm.lastName,
+          firstName: patForm.firstName.trim(),
+          lastName: patForm.lastName.trim(),
           dateOfBirth: patForm.dateOfBirth,
           gender: patForm.gender,
-          phone: patForm.phone,
-          alternatePhone: overview.patient.alternatePhone,
-          email: patForm.email || null,
-          nationalId: overview.patient.nationalId,
-          address: patForm.address || null,
-          emergencyContactName: overview.patient.emergencyContactName,
-          emergencyContactPhone: overview.patient.emergencyContactPhone,
-          allergies: patForm.allergies || null,
-          chronicConditions: patForm.chronicConditions || null,
-          medicalNotes: patForm.medicalNotes || null,
+          phone: patForm.phone.trim(),
+          alternatePhone: patForm.alternatePhone.trim() || null,
+          email: patForm.email.trim() || null,
+          nationalId: patForm.nationalId.trim() || null,
+          address: patForm.address.trim() || null,
+          emergencyContactName: patForm.emergencyContactName.trim() || null,
+          emergencyContactPhone: patForm.emergencyContactPhone.trim() || null,
+          allergies: patForm.allergies.trim() || null,
+          chronicConditions: patForm.chronicConditions.trim() || null,
+          medicalNotes: patForm.medicalNotes.trim() || null,
           isActive: patForm.isActive,
           rowVersion: overview.patient.rowVersion
         })
@@ -323,7 +413,7 @@ export function PatientProfilePage() {
       setSuccessMsg(t('p360.patientUpdated'));
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('p360.patientUpdateFailed'));
+      setModalError(err instanceof Error ? err.message : t('p360.patientUpdateFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -334,20 +424,24 @@ export function PatientProfilePage() {
     if (submitting) return;
     setError(null);
     setSuccessMsg(null);
+
+    const activeDiagnoses = mrForm.diagnoses.filter((d) => d.description.trim());
+    for (const dx of activeDiagnoses) {
+      if (dx.toothNumber.trim() && !isValidFdiToothNumber(dx.toothNumber)) {
+        setError(t('p360.validationFdiTooth'));
+        return;
+      }
+    }
+
+    const diagnosesPayload = activeDiagnoses.map((d) => ({
+      toothNumber: d.toothNumber.trim() ? Number(d.toothNumber.trim()) : null,
+      surfaces: d.surfaces.trim() || null,
+      code: d.code.trim() || null,
+      description: d.description.trim(),
+      severity: d.severity
+    }));
+
     setSubmitting(true);
-
-    const diagnosesPayload = mrForm.diagDesc.trim()
-      ? [
-          {
-            toothNumber: mrForm.diagTooth ? Number(mrForm.diagTooth) : null,
-            surfaces: mrForm.diagSurfaces || null,
-            code: null,
-            description: mrForm.diagDesc,
-            severity: 2
-          }
-        ]
-      : [];
-
     try {
       if (editingRecordId) {
         await apiFetch(`/api/medical-records/${editingRecordId}`, {
@@ -385,9 +479,7 @@ export function PatientProfilePage() {
         examinationFindings: '',
         clinicalNotes: '',
         finalizeNow: true,
-        diagTooth: '',
-        diagSurfaces: '',
-        diagDesc: ''
+        diagnoses: []
       });
       setSuccessMsg(t('p360.recSavedSuccess'));
       loadAll();
@@ -399,7 +491,6 @@ export function PatientProfilePage() {
   };
 
   const startEditDraft = (rec: MedicalRecord) => {
-    const firstDiag = rec.diagnoses[0];
     setEditingRecordId(rec.id);
     setEditingRecordRowVersion(rec.rowVersion);
     setMrForm({
@@ -407,21 +498,48 @@ export function PatientProfilePage() {
       examinationFindings: rec.examinationFindings,
       clinicalNotes: rec.clinicalNotes ?? '',
       finalizeNow: false,
-      diagTooth: firstDiag?.toothNumber ? String(firstDiag.toothNumber) : '',
-      diagSurfaces: firstDiag?.surfaces ?? '',
-      diagDesc: firstDiag?.description ?? ''
+      diagnoses: rec.diagnoses.map((d) => ({
+        _rowId: `dx-${d.id}`,
+        toothNumber: d.toothNumber ? String(d.toothNumber) : '',
+        surfaces: d.surfaces ?? '',
+        code: d.code ?? '',
+        description: d.description,
+        severity: d.severity
+      }))
     });
   };
 
-  const handleFinalizeDraft = async (recordId: number) => {
+  const handleConfirmAction = async () => {
+    if (!confirmAction || submitting) return;
     setError(null);
+    setModalError(null);
     setSuccessMsg(null);
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/medical-records/${recordId}/finalize`, { method: 'POST' });
-      setSuccessMsg(t('p360.recFinalizedSuccess'));
+      if (confirmAction.kind === 'finalize') {
+        await apiFetch(`/api/medical-records/${confirmAction.recordId}/finalize`, { method: 'POST' });
+        setSuccessMsg(t('p360.recFinalizedSuccess'));
+      } else if (confirmAction.kind === 'deleteAttachment') {
+        await apiFetch(`/api/patients/${patientId}/attachments/${confirmAction.att.id}`, {
+          method: 'DELETE'
+        });
+        setSuccessMsg(t('p360.attDeletedSuccess'));
+      } else {
+        await apiFetch(
+          `/api/treatment-plans/${confirmAction.planId}/items/${confirmAction.itemId}/status`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 4, notes: null })
+          }
+        );
+        setSuccessMsg(t('p360.planItemUpdated'));
+      }
+      setConfirmAction(null);
       loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('p360.recFinalizeFailed'));
+      setModalError(err instanceof Error ? err.message : t('common.loadFailed'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -452,6 +570,12 @@ export function PatientProfilePage() {
     if (submitting) return;
     setError(null);
     setSuccessMsg(null);
+    for (const it of planItems) {
+      if (it.toothNumber.trim() && !isValidFdiToothNumber(it.toothNumber)) {
+        setError(t('p360.validationFdiTooth'));
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       await apiFetch('/api/treatment-plans', {
@@ -464,8 +588,8 @@ export function PatientProfilePage() {
           items: planItems.map((it, idx) => ({
             procedureId: Number(it.procedureId),
             assignedDoctorId: null,
-            toothNumber: it.toothNumber ? Number(it.toothNumber) : null,
-            surfaces: it.surfaces || null,
+            toothNumber: it.toothNumber.trim() ? Number(it.toothNumber.trim()) : null,
+            surfaces: it.surfaces.trim() || null,
             customPrice: null,
             discountAmount: 0,
             priorityOrder: idx + 1,
@@ -485,8 +609,11 @@ export function PatientProfilePage() {
   };
 
   const handleUpdateItemStatus = async (planId: number, itemId: number, status: number) => {
+    const key = `ti-${planId}-${itemId}`;
+    if (busyKey === key) return;
     setError(null);
     setSuccessMsg(null);
+    setBusyKey(key);
     try {
       await apiFetch(`/api/treatment-plans/${planId}/items/${itemId}/status`, {
         method: 'PATCH',
@@ -496,6 +623,8 @@ export function PatientProfilePage() {
       loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('p360.planItemUpdateFailed'));
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -539,6 +668,10 @@ export function PatientProfilePage() {
     if (!uploadFile || submitting) return;
     setError(null);
     setSuccessMsg(null);
+    if (uploadFile.size > MAX_ATTACHMENT_BYTES) {
+      setError(t('p360.attFileTooLarge'));
+      return;
+    }
     setSubmitting(true);
     const fd = new FormData();
     fd.append('category', String(uploadCategory));
@@ -565,8 +698,10 @@ export function PatientProfilePage() {
       const a = document.createElement('a');
       a.href = url;
       a.download = att.originalFileName;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('p360.attDownloadFailed'));
     }
@@ -583,20 +718,7 @@ export function PatientProfilePage() {
     }
   };
 
-  const handleDeleteAttachment = async (attId: number) => {
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      await apiFetch(`/api/patients/${patientId}/attachments/${attId}`, { method: 'DELETE' });
-      setSuccessMsg(t('p360.attDeletedSuccess'));
-      loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('p360.attDeleteFailed'));
-    }
-  };
-
   const closePreviewImage = () => {
-    if (previewImgUrl) URL.revokeObjectURL(previewImgUrl);
     setPreviewImgUrl(null);
   };
 
@@ -970,9 +1092,7 @@ export function PatientProfilePage() {
                           examinationFindings: '',
                           clinicalNotes: '',
                           finalizeNow: true,
-                          diagTooth: '',
-                          diagSurfaces: '',
-                          diagDesc: ''
+                          diagnoses: []
                         });
                       }}
                     >
@@ -1007,45 +1127,97 @@ export function PatientProfilePage() {
                 </div>
 
                 <div className="p-3.5 rounded-[10px] bg-porcelain-50 border border-porcelain-200 space-y-3">
-                  <div className="text-xs font-bold text-ink-700">{t('p360.recDiagSection')}</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                    <FormField
-                      label={t('p360.recDiagDesc')}
-                      htmlFor="mr-diag-desc"
-                      className="sm:col-span-6"
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-ink-700">{t('p360.recDiagSection')}</div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      leftIcon={<Plus className="w-3 h-3" />}
+                      onClick={() =>
+                        setMrForm((prev) => ({
+                          ...prev,
+                          diagnoses: [...prev.diagnoses, createEmptyDiagnosis()]
+                        }))
+                      }
                     >
-                      <Input
-                        id="mr-diag-desc"
-                        placeholder={t('p360.recDiagDescPlaceholder')}
-                        value={mrForm.diagDesc}
-                        onChange={(e) => setMrForm({ ...mrForm, diagDesc: e.target.value })}
-                      />
-                    </FormField>
-                    <FormField
-                      label={t('p360.recDiagTooth')}
-                      htmlFor="mr-diag-tooth"
-                      className="sm:col-span-3"
-                    >
-                      <Input
-                        id="mr-diag-tooth"
-                        placeholder="36"
-                        value={mrForm.diagTooth}
-                        onChange={(e) => setMrForm({ ...mrForm, diagTooth: e.target.value })}
-                      />
-                    </FormField>
-                    <FormField
-                      label={t('p360.recDiagSurfaces')}
-                      htmlFor="mr-diag-surf"
-                      className="sm:col-span-3"
-                    >
-                      <Input
-                        id="mr-diag-surf"
-                        placeholder="MO"
-                        value={mrForm.diagSurfaces}
-                        onChange={(e) => setMrForm({ ...mrForm, diagSurfaces: e.target.value })}
-                      />
-                    </FormField>
+                      {t('p360.recAddDiagnosis')}
+                    </Button>
                   </div>
+                  {mrForm.diagnoses.length === 0 ? (
+                    <div className="text-xs text-ink-500">{t('common.none')}</div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {mrForm.diagnoses.map((dx) => (
+                        <div key={dx._rowId} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                          <FormField label={t('p360.recDiagDesc')} className="sm:col-span-6">
+                            <Input
+                              placeholder={t('p360.recDiagDescPlaceholder')}
+                              value={dx.description}
+                              onChange={(e) =>
+                                setMrForm((prev) => ({
+                                  ...prev,
+                                  diagnoses: prev.diagnoses.map((item) =>
+                                    item._rowId === dx._rowId
+                                      ? { ...item, description: e.target.value }
+                                      : item
+                                  )
+                                }))
+                              }
+                            />
+                          </FormField>
+                          <FormField label={t('p360.recDiagTooth')} className="sm:col-span-2">
+                            <Input
+                              dir="ltr"
+                              placeholder="36"
+                              value={dx.toothNumber}
+                              onChange={(e) =>
+                                setMrForm((prev) => ({
+                                  ...prev,
+                                  diagnoses: prev.diagnoses.map((item) =>
+                                    item._rowId === dx._rowId
+                                      ? { ...item, toothNumber: e.target.value }
+                                      : item
+                                  )
+                                }))
+                              }
+                            />
+                          </FormField>
+                          <FormField label={t('p360.recDiagSurfaces')} className="sm:col-span-3">
+                            <Input
+                              dir="ltr"
+                              placeholder="MO"
+                              value={dx.surfaces}
+                              onChange={(e) =>
+                                setMrForm((prev) => ({
+                                  ...prev,
+                                  diagnoses: prev.diagnoses.map((item) =>
+                                    item._rowId === dx._rowId
+                                      ? { ...item, surfaces: e.target.value }
+                                      : item
+                                  )
+                                }))
+                              }
+                            />
+                          </FormField>
+                          <div className="sm:col-span-1 flex justify-end pb-0.5">
+                            <IconButton
+                              label={t('common.remove')}
+                              variant="danger"
+                              size="sm"
+                              onClick={() =>
+                                setMrForm((prev) => ({
+                                  ...prev,
+                                  diagnoses: prev.diagnoses.filter((item) => item._rowId !== dx._rowId)
+                                }))
+                              }
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </IconButton>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <FormField label={t('p360.recNotes')} htmlFor="mr-notes">
@@ -1104,7 +1276,10 @@ export function PatientProfilePage() {
                             size="xs"
                             variant="success"
                             leftIcon={<Lock className="w-3 h-3" />}
-                            onClick={() => void handleFinalizeDraft(rec.id)}
+                            onClick={() => {
+                              setModalError(null);
+                              setConfirmAction({ kind: 'finalize', recordId: rec.id });
+                            }}
                           >
                             {t('p360.recFinalize')}
                           </Button>
@@ -1162,6 +1337,7 @@ export function PatientProfilePage() {
                       className="flex flex-wrap gap-2 pt-2 border-t border-porcelain-200"
                     >
                       <Input
+                        aria-label={t('p360.recAddendumPlaceholder')}
                         required
                         value={addendumText}
                         onChange={(e) => setAddendumText(e.target.value)}
@@ -1247,6 +1423,7 @@ export function PatientProfilePage() {
                     >
                       <div className="sm:col-span-6">
                         <Select
+                          aria-label={t('p360.planSelectProc')}
                           required
                           value={it.procedureId}
                           onChange={(e) =>
@@ -1267,6 +1444,8 @@ export function PatientProfilePage() {
                       </div>
                       <div className="sm:col-span-3">
                         <Input
+                          aria-label={t('p360.recDiagTooth')}
+                          dir="ltr"
                           placeholder={t('p360.recDiagTooth')}
                           value={it.toothNumber}
                           onChange={(e) =>
@@ -1280,6 +1459,8 @@ export function PatientProfilePage() {
                       </div>
                       <div className="sm:col-span-2">
                         <Input
+                          aria-label={t('p360.recDiagSurfaces')}
+                          dir="ltr"
                           placeholder={t('p360.recDiagSurfaces')}
                           value={it.surfaces}
                           onChange={(e) =>
@@ -1421,6 +1602,7 @@ export function PatientProfilePage() {
                                 <Button
                                   size="xs"
                                   variant="outline"
+                                  disabled={busyKey === `ti-${tp.id}-${item.id}`}
                                   onClick={() => void handleUpdateItemStatus(tp.id, item.id, 2)}
                                 >
                                   {t('p360.planStart')}
@@ -1431,6 +1613,7 @@ export function PatientProfilePage() {
                                   <Button
                                     size="xs"
                                     variant="success"
+                                    disabled={busyKey === `ti-${tp.id}-${item.id}`}
                                     leftIcon={<Check className="w-3 h-3" />}
                                     onClick={() => void handleUpdateItemStatus(tp.id, item.id, 3)}
                                   >
@@ -1439,7 +1622,15 @@ export function PatientProfilePage() {
                                   <Button
                                     size="xs"
                                     variant="ghost"
-                                    onClick={() => void handleUpdateItemStatus(tp.id, item.id, 4)}
+                                    disabled={busyKey === `ti-${tp.id}-${item.id}`}
+                                    onClick={() => {
+                                      setModalError(null);
+                                      setConfirmAction({
+                                        kind: 'cancelPlanItem',
+                                        planId: tp.id,
+                                        itemId: item.id
+                                      });
+                                    }}
                                   >
                                     {t('common.cancel')}
                                   </Button>
@@ -1600,71 +1791,18 @@ export function PatientProfilePage() {
             </Card>
           )}
 
-          {/* Print-Clean Clinical Prescription Sheet */}
-          {printingRx && (
-            <Card className="border-2 border-cypress-900 space-y-5 p-6 sm:p-8">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-porcelain-300 pb-4">
-                <div className="space-y-1">
-                  {clinicHeader && (
-                    <div className="text-sm font-bold text-clinical-700">
-                      {clinicHeader.clinicName}
-                    </div>
-                  )}
-                  <h2 className="text-xl font-bold text-ink-950">
-                    {t('p360.rxSheetTitle')} ·{' '}
-                    <span dir="ltr" className="font-mono">
-                      {printingRx.prescriptionNumber}
-                    </span>
-                  </h2>
-                  <p className="text-xs text-ink-500">
-                    {t('p360.rxPrescriber')}: {printingRx.doctorName} ({printingRx.doctorSpecialization})
-                  </p>
-                  {clinicHeader && (
-                    <p className="text-xs text-ink-400">
-                      {clinicHeader.address} · <span dir="ltr">{clinicHeader.phone}</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="text-xs space-y-1 text-end">
-                  <div className="font-bold text-sm text-ink-950">{printingRx.patientName}</div>
-                  <div className="text-ink-500 dcms-tabular">{formatDate(printingRx.issuedAtUtc)}</div>
-                  {meaningfulAllergies && (
-                    <div className="text-alert-700 font-bold">
-                      {t('p360.rxAllergyWarning')}: {meaningfulAllergies}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <ul className="divide-y divide-porcelain-200 text-sm">
-                {printingRx.items.map((m) => (
-                  <li key={m.id} className="py-3 flex flex-wrap items-baseline justify-between gap-2">
-                    <div>
-                      <strong className="text-ink-950">
-                        Rx: {m.medicationName} ({m.dosage})
-                      </strong>
-                      {m.instructions && (
-                        <div className="text-xs text-ink-500 mt-0.5">{m.instructions}</div>
-                      )}
-                    </div>
-                    <span className="text-xs font-semibold text-clinical-700 dcms-tabular">
-                      {t('p360.rxDurationSummary', {
-                        frequency: m.frequency,
-                        days: formatNumber(m.durationDays)
-                      })}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              {printingRx.notes && (
-                <div className="text-xs text-ink-700 pt-2 border-t border-porcelain-200">
-                  {printingRx.notes}
-                </div>
-              )}
-
-              <div className="no-print flex justify-end gap-2 pt-2">
+          {/* Print-Clean Clinical Prescription Modal */}
+          <Modal
+            open={Boolean(printingRx)}
+            onClose={() => setPrintingRx(null)}
+            printable
+            size="lg"
+            title={printingRx ? `${t('p360.rxSheetTitle')} · ${printingRx.prescriptionNumber}` : ''}
+            footer={
+              <>
+                <Button size="sm" variant="outline" onClick={() => setPrintingRx(null)}>
+                  {t('common.close')}
+                </Button>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -1673,12 +1811,74 @@ export function PatientProfilePage() {
                 >
                   {t('p360.rxPrintBtn')}
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => setPrintingRx(null)}>
-                  {t('common.close')}
-                </Button>
+              </>
+            }
+          >
+            {printingRx && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-porcelain-300 pb-4">
+                  <div className="space-y-1">
+                    {clinicHeader && (
+                      <div className="text-sm font-bold text-clinical-700">
+                        {clinicHeader.clinicName}
+                      </div>
+                    )}
+                    <h2 className="text-xl font-bold text-ink-950">
+                      {t('p360.rxSheetTitle')} ·{' '}
+                      <span dir="ltr" className="font-mono">
+                        {printingRx.prescriptionNumber}
+                      </span>
+                    </h2>
+                    <p className="text-xs text-ink-500">
+                      {t('p360.rxPrescriber')}: {printingRx.doctorName} ({translateSpecialty(t, printingRx.doctorSpecialization)})
+                    </p>
+                    {clinicHeader && (
+                      <p className="text-xs text-ink-400">
+                        {clinicHeader.address} · <span dir="ltr">{clinicHeader.phone}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="text-xs space-y-1 text-end">
+                    <div className="font-bold text-sm text-ink-950">{printingRx.patientName}</div>
+                    <div className="text-ink-500 dcms-tabular">{formatDate(printingRx.issuedAtUtc)}</div>
+                    {meaningfulAllergies && (
+                      <div className="text-alert-700 font-bold">
+                        {t('p360.rxAllergyWarning')}: {meaningfulAllergies}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <ul className="divide-y divide-porcelain-200 text-sm">
+                  {printingRx.items.map((m) => (
+                    <li key={m.id} className="py-3 flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <strong className="text-ink-950">
+                          Rx: {m.medicationName} ({m.dosage})
+                        </strong>
+                        {m.instructions && (
+                          <div className="text-xs text-ink-500 mt-0.5">{m.instructions}</div>
+                        )}
+                      </div>
+                      <span className="text-xs font-semibold text-clinical-700 dcms-tabular">
+                        {t('p360.rxDurationSummary', {
+                          frequency: m.frequency,
+                          days: formatNumber(m.durationDays)
+                        })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {printingRx.notes && (
+                  <div className="text-xs text-ink-700 pt-2 border-t border-porcelain-200">
+                    {printingRx.notes}
+                  </div>
+                )}
               </div>
-            </Card>
-          )}
+            )}
+          </Modal>
 
           {prescriptions.length === 0 ? (
             <EmptyState
@@ -1744,6 +1944,7 @@ export function PatientProfilePage() {
             <CardHeader title={t('p360.attUploadTitle')} />
             <form onSubmit={handleUpload} className="flex flex-wrap items-center gap-3">
               <Select
+                aria-label={t('p360.attUploadTitle')}
                 value={uploadCategory}
                 onChange={(e) => setUploadCategory(Number(e.target.value))}
                 className="w-full sm:w-52"
@@ -1758,6 +1959,7 @@ export function PatientProfilePage() {
               </Select>
               <input
                 ref={fileInputRef}
+                aria-label={t('p360.attUploadBtn')}
                 type="file"
                 accept=".jpg,.jpeg,.png,.webp,.pdf,.dcm"
                 onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
@@ -1832,7 +2034,10 @@ export function PatientProfilePage() {
                           label={t('common.delete')}
                           variant="danger"
                           size="sm"
-                          onClick={() => void handleDeleteAttachment(att.id)}
+                          onClick={() => {
+                            setModalError(null);
+                            setConfirmAction({ kind: 'deleteAttachment', att });
+                          }}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </IconButton>
@@ -1851,6 +2056,41 @@ export function PatientProfilePage() {
          ==================================================================== */}
       {tab === 'invoices' && (
         <DataTableContainer>
+          {/* Mobile Patient Invoices Cards (< md) */}
+          <div className="md:hidden divide-y divide-porcelain-200/80">
+            {invoices.length === 0 ? (
+              <div className="px-4 py-10 text-center text-sm text-ink-500">{t('p360.invEmpty')}</div>
+            ) : (
+              invoices.map((inv) => (
+                <div key={inv.id} className="p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <CodePill code={inv.invoiceNumber} />
+                    <InvoiceStatusBadge status={inv.status} />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-porcelain-50 border border-porcelain-200 p-2.5 dcms-tabular">
+                    <div>
+                      <div className="text-[11px] text-ink-500">{t('p360.invColTotal')}</div>
+                      <div className={`font-bold ${inv.status === 5 ? 'text-ink-400 line-through' : 'text-ink-950'}`}>
+                        {formatCurrency(inv.totalAmount, currency)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-ink-500">{t('p360.invColPaid')}</div>
+                      <div className="font-bold text-healthy-700">{formatCurrency(inv.paidAmount, currency)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-ink-500">{t('p360.invColBalance')}</div>
+                      <div className={`font-bold ${inv.status === 5 ? 'text-ink-400' : 'text-caution-700'}`}>
+                        {inv.status === 5 ? '—' : formatCurrency(inv.balanceDue, currency)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block">
           <Table>
             <TableHead>
               <tr>
@@ -1874,14 +2114,14 @@ export function PatientProfilePage() {
                     <TableCell muted className="dcms-tabular">
                       {inv.issuedAtUtc ? formatDate(inv.issuedAtUtc) : t('status.invoice.1')}
                     </TableCell>
-                    <TableCell align="end" numeric>
+                    <TableCell align="end" numeric className={inv.status === 5 ? 'text-ink-400 line-through' : undefined}>
                       {formatCurrency(inv.totalAmount, currency)}
                     </TableCell>
                     <TableCell align="end" numeric className="text-healthy-700">
                       {formatCurrency(inv.paidAmount, currency)}
                     </TableCell>
-                    <TableCell align="end" numeric className="text-caution-700 font-bold">
-                      {formatCurrency(inv.balanceDue, currency)}
+                    <TableCell align="end" numeric className={inv.status === 5 ? 'text-ink-400 font-bold' : 'text-caution-700 font-bold'}>
+                      {inv.status === 5 ? '—' : formatCurrency(inv.balanceDue, currency)}
                     </TableCell>
                     <TableCell>
                       <InvoiceStatusBadge status={inv.status} />
@@ -1891,21 +2131,64 @@ export function PatientProfilePage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </DataTableContainer>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        onClose={() => {
+          if (!submitting) {
+            setConfirmAction(null);
+            setModalError(null);
+          }
+        }}
+        onConfirm={handleConfirmAction}
+        submitting={submitting}
+        error={modalError}
+        confirmVariant={confirmAction?.kind === 'finalize' ? 'success' : 'danger'}
+        title={
+          confirmAction?.kind === 'finalize'
+            ? t('p360.recFinalize')
+            : confirmAction?.kind === 'deleteAttachment'
+            ? t('common.delete')
+            : t('common.cancel')
+        }
+        description={
+          confirmAction?.kind === 'finalize'
+            ? t('p360.recFinalizeHint')
+            : confirmAction?.kind === 'deleteAttachment'
+            ? confirmAction.att.originalFileName
+            : t('p360.planEmptyDesc')
+        }
+        confirmLabel={
+          confirmAction?.kind === 'finalize'
+            ? t('p360.recFinalize')
+            : confirmAction?.kind === 'deleteAttachment'
+            ? t('common.delete')
+            : t('common.confirm')
+        }
+      />
 
       {/* ====================================================================
           MODALS: EDIT PATIENT DEMOGRAPHICS & MEDICAL HISTORY + IMAGE PREVIEW
          ==================================================================== */}
       <Modal
         open={editingPatient}
-        onClose={() => setEditingPatient(false)}
+        onClose={() => {
+          if (!submitting) {
+            setEditingPatient(false);
+            setModalError(null);
+          }
+        }}
+        disableClose={submitting}
+        error={modalError}
         title={t('p360.editModalTitle')}
         description={t('p360.editModalDesc')}
         size="lg"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setEditingPatient(false)}>
+            <Button variant="outline" size="sm" disabled={submitting} onClick={() => setEditingPatient(false)}>
               {t('common.cancel')}
             </Button>
             <Button
@@ -1941,6 +2224,8 @@ export function PatientProfilePage() {
             <FormField label={t('patients.fieldPhone')} htmlFor="ep-phone" required>
               <Input
                 id="ep-phone"
+                type="tel"
+                dir="ltr"
                 required
                 value={patForm.phone}
                 onChange={(e) => setPatForm({ ...patForm, phone: e.target.value })}
@@ -1950,6 +2235,7 @@ export function PatientProfilePage() {
               <Input
                 id="ep-dob"
                 type="date"
+                max={toLocalIsoDate()}
                 required
                 value={patForm.dateOfBirth}
                 onChange={(e) => setPatForm({ ...patForm, dateOfBirth: e.target.value })}
@@ -1969,8 +2255,33 @@ export function PatientProfilePage() {
               <Input
                 id="ep-email"
                 type="email"
+                dir="ltr"
                 value={patForm.email}
                 onChange={(e) => setPatForm({ ...patForm, email: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('p360.fieldNationalId')} htmlFor="ep-natid">
+              <Input
+                id="ep-natid"
+                dir="ltr"
+                value={patForm.nationalId}
+                onChange={(e) => setPatForm({ ...patForm, nationalId: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('p360.fieldEmergencyContact')} htmlFor="ep-ec-name">
+              <Input
+                id="ep-ec-name"
+                value={patForm.emergencyContactName}
+                onChange={(e) => setPatForm({ ...patForm, emergencyContactName: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t('p360.fieldEmergencyPhone')} htmlFor="ep-ec-phone">
+              <Input
+                id="ep-ec-phone"
+                type="tel"
+                dir="ltr"
+                value={patForm.emergencyContactPhone}
+                onChange={(e) => setPatForm({ ...patForm, emergencyContactPhone: e.target.value })}
               />
             </FormField>
             <FormField label={t('patients.fieldAddress')} htmlFor="ep-addr" className="sm:col-span-2">

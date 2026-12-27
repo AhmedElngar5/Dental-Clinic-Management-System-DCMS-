@@ -18,6 +18,34 @@ public static class DatabaseSeeder
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
+        if (db.Database.IsSqlServer())
+        {
+            // Serialize concurrent startup seeding across instances and keep compatible with EnableRetryOnFailure (DCMS-076 / DB-028)
+            await db.ExecuteInTransactionAsync(async innerCt =>
+            {
+                db.ChangeTracker.Clear();
+                await db.AcquireAppLockAsync(
+                    "DCMS_Startup_Seed",
+                    30_000,
+                    "Database startup seeding lock could not be acquired. Please retry startup.",
+                    innerCt);
+                await SeedCoreAsync(db, roleManager, userManager, configuration, innerCt);
+                return true;
+            }, ct);
+        }
+        else
+        {
+            await SeedCoreAsync(db, roleManager, userManager, configuration, ct);
+        }
+    }
+
+    private static async Task SeedCoreAsync(
+        ApplicationDbContext db,
+        RoleManager<ApplicationRole> roleManager,
+        UserManager<ApplicationUser> userManager,
+        IConfiguration configuration,
+        CancellationToken ct)
+    {
         // 1. Seed Roles
         var roleDescriptions = new Dictionary<string, string>
         {
@@ -32,7 +60,9 @@ public static class DatabaseSeeder
         {
             if (!await roleManager.RoleExistsAsync(roleName))
             {
-                await roleManager.CreateAsync(new ApplicationRole { Name = roleName, Description = desc });
+                var roleResult = await roleManager.CreateAsync(new ApplicationRole { Name = roleName, Description = desc });
+                if (!roleResult.Succeeded)
+                    throw new InvalidOperationException($"Failed seeding role '{roleName}': {string.Join(", ", roleResult.Errors.Select(e => e.Description))}");
             }
         }
 
@@ -150,13 +180,22 @@ public static class DatabaseSeeder
         var doc4User = await EnsureUserAsync(userManager, "dr.mostafa@dentalclinic.local", "Dr. Mostafa Hany", ClinicRoles.Doctor, defaultPassword);
         var demoPatientUser = await EnsureUserAsync(userManager, "patient@dentalclinic.local", "Youssef Ibrahim", ClinicRoles.Patient, defaultPassword);
 
-        if (!await db.Employees.AnyAsync(ct))
+        var defaultEmployees = new[]
         {
-            db.Employees.AddRange(
-                new Employee { UserId = recepUser.Id, EmployeeCode = "EMP-001", FullName = recepUser.FullName, JobTitle = "Senior Receptionist", Phone = "+201011112222", Email = recepUser.Email, HireDate = new DateOnly(2024, 3, 1), BaseSalary = 9500m },
-                new Employee { UserId = acctUser.Id, EmployeeCode = "EMP-002", FullName = acctUser.FullName, JobTitle = "Clinic Accountant", Phone = "+201033334444", Email = acctUser.Email, HireDate = new DateOnly(2024, 5, 15), BaseSalary = 12000m },
-                new Employee { UserId = null, EmployeeCode = "EMP-003", FullName = "Mariam Samir", JobTitle = "Chairside Dental Assistant", Phone = "+201055556666", Email = null, HireDate = new DateOnly(2025, 1, 10), BaseSalary = 7000m }
-            );
+            new Employee { UserId = recepUser.Id, EmployeeCode = "EMP-001", FullName = recepUser.FullName, JobTitle = "Senior Receptionist", Phone = "+201011112222", Email = recepUser.Email, HireDate = new DateOnly(2024, 3, 1), BaseSalary = 9500m },
+            new Employee { UserId = acctUser.Id, EmployeeCode = "EMP-002", FullName = acctUser.FullName, JobTitle = "Clinic Accountant", Phone = "+201033334444", Email = acctUser.Email, HireDate = new DateOnly(2024, 5, 15), BaseSalary = 12000m },
+            new Employee { UserId = null, EmployeeCode = "EMP-003", FullName = "Mariam Samir", JobTitle = "Chairside Dental Assistant", Phone = "+201055556666", Email = null, HireDate = new DateOnly(2025, 1, 10), BaseSalary = 7000m }
+        };
+
+        var existingEmpCodes = await db.Employees.Select(e => e.EmployeeCode).ToListAsync(ct);
+        var existingEmpUserIds = await db.Employees.Where(e => e.UserId != null).Select(e => e.UserId!.Value).ToListAsync(ct);
+        var missingEmployees = defaultEmployees
+            .Where(e => !existingEmpCodes.Contains(e.EmployeeCode, StringComparer.OrdinalIgnoreCase) &&
+                        (!e.UserId.HasValue || !existingEmpUserIds.Contains(e.UserId.Value)))
+            .ToList();
+        if (missingEmployees.Count > 0)
+        {
+            db.Employees.AddRange(missingEmployees);
             await db.SaveChangesAsync(ct);
         }
 
@@ -278,7 +317,11 @@ public static class DatabaseSeeder
         }
 
         if (!await userManager.IsInRoleAsync(user, role))
-            await userManager.AddToRoleAsync(user, role);
+        {
+            var roleRes = await userManager.AddToRoleAsync(user, role);
+            if (!roleRes.Succeeded)
+                throw new InvalidOperationException($"Failed assigning role '{role}' to user '{email}': {string.Join(", ", roleRes.Errors.Select(e => e.Description))}");
+        }
 
         return user;
     }

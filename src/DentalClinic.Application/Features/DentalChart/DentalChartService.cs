@@ -142,7 +142,7 @@ public class DentalChartService : IDentalChartService
 
         if (asOfUtc.HasValue)
         {
-            var point = asOfUtc.Value;
+            var point = NormalizeUtc(asOfUtc.Value);
             conditionsQuery = conditionsQuery.Where(tc =>
                 tc.RecordedAtUtc <= point &&
                 (tc.SupersededAtUtc == null || tc.SupersededAtUtc > point));
@@ -159,7 +159,10 @@ public class DentalChartService : IDentalChartService
         var diagnosesQuery = _db.Diagnoses.AsNoTracking()
             .Where(d => d.MedicalRecord.PatientId == patientId && d.ToothNumber != null);
         if (asOfUtc.HasValue)
-            diagnosesQuery = diagnosesQuery.Where(d => d.CreatedAtUtc <= asOfUtc.Value);
+        {
+            var point = NormalizeUtc(asOfUtc.Value);
+            diagnosesQuery = diagnosesQuery.Where(d => d.CreatedAtUtc <= point);
+        }
 
         var diagnoses = await diagnosesQuery
             .Select(d => new { Tooth = d.ToothNumber!.Value, Dto = new ToothChartDiagnosisDto(d.Id, d.MedicalRecordId, d.Surfaces, d.Code, d.Description, d.Severity, d.CreatedAtUtc) })
@@ -171,7 +174,10 @@ public class DentalChartService : IDentalChartService
                 && ti.ToothNumber != null
                 && ti.Status != TreatmentItemStatus.Cancelled);
         if (asOfUtc.HasValue)
-            itemsQuery = itemsQuery.Where(ti => ti.CreatedAtUtc <= asOfUtc.Value);
+        {
+            var point = NormalizeUtc(asOfUtc.Value);
+            itemsQuery = itemsQuery.Where(ti => ti.CreatedAtUtc <= point);
+        }
 
         var items = await itemsQuery
             .Select(ti => new { Tooth = ti.ToothNumber!.Value, Dto = new ToothChartProcedureDto(ti.Id, ti.TreatmentPlanId, ti.ProcedureNameSnapshot, ti.Surfaces, ti.Status, Math.Max(0m, ti.UnitPrice - ti.DiscountAmount), ti.CompletedAtUtc) })
@@ -239,6 +245,9 @@ public class DentalChartService : IDentalChartService
 
         var savedId = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
+            // Serialize concurrent charting on the same patient tooth so IsCurrent=1 supersession chains stay linear
+            await _db.AcquireNamedLockAsync($"DCMS_ToothChart_{patientId}_{request.ToothNumber}", innerCt);
+
             var next = new ToothCondition
             {
                 PatientId = patientId,
@@ -260,6 +269,15 @@ public class DentalChartService : IDentalChartService
             var activeOnTooth = await _db.ToothConditions
                 .Where(tc => tc.PatientId == patientId && tc.ToothNumber == request.ToothNumber && tc.IsCurrent)
                 .ToListAsync(innerCt);
+
+            // Prevent a surface-specific defect (e.g., Caries on M) from silently superseding whole-tooth Missing/Extracted
+            bool isCurrentlyMissing = activeOnTooth.Any(old =>
+                old.ConditionType is ToothConditionType.Missing or ToothConditionType.Extracted);
+            if (isCurrentlyMissing && next.HasAnySurface &&
+                next.ConditionType is not (ToothConditionType.Implant or ToothConditionType.Bridge or ToothConditionType.Crown or ToothConditionType.Healthy))
+            {
+                throw new DomainException($"Tooth #{request.ToothNumber} is currently marked Missing/Extracted. Record a whole-tooth correction (e.g., Healthy, Implant, or Bridge) before charting surface conditions.");
+            }
 
             _db.ToothConditions.Add(next);
             await _db.SaveChangesAsync(innerCt);
@@ -319,6 +337,14 @@ public class DentalChartService : IDentalChartService
             diagnoses,
             procedures);
     }
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
 
     private void EnsurePatientSelfAccess(int targetPatientId)
     {

@@ -81,6 +81,26 @@ public sealed class CreateMedicalRecordValidator : AbstractValidator<CreateMedic
         RuleFor(x => x.MedicalHistoryUpdate).MaximumLength(1000);
         RuleFor(x => x.ExaminationFindings).NotEmpty().MaximumLength(2000);
         RuleFor(x => x.ClinicalNotes).MaximumLength(4000);
+        RuleFor(x => x.Diagnoses).NotNull();
+        RuleForEach(x => x.Diagnoses).ChildRules(d =>
+        {
+            d.RuleFor(i => i.Description).NotEmpty().MaximumLength(500);
+            d.RuleFor(i => i.Code).MaximumLength(30);
+            d.RuleFor(i => i.Surfaces).MaximumLength(10);
+            d.RuleFor(i => i.Severity).IsInEnum();
+        });
+    }
+}
+
+public sealed class UpdateMedicalRecordDraftValidator : AbstractValidator<UpdateMedicalRecordDraftRequest>
+{
+    public UpdateMedicalRecordDraftValidator()
+    {
+        RuleFor(x => x.ChiefComplaint).NotEmpty().MaximumLength(500);
+        RuleFor(x => x.MedicalHistoryUpdate).MaximumLength(1000);
+        RuleFor(x => x.ExaminationFindings).NotEmpty().MaximumLength(2000);
+        RuleFor(x => x.ClinicalNotes).MaximumLength(4000);
+        RuleFor(x => x.Diagnoses).NotNull();
         RuleForEach(x => x.Diagnoses).ChildRules(d =>
         {
             d.RuleFor(i => i.Description).NotEmpty().MaximumLength(500);
@@ -109,19 +129,22 @@ public class MedicalRecordService : IMedicalRecordService
     private readonly IDateTimeProvider _dateTime;
     private readonly IAuditService _audit;
     private readonly IValidator<CreateMedicalRecordRequest> _createValidator;
+    private readonly IValidator<UpdateMedicalRecordDraftRequest> _updateValidator;
 
     public MedicalRecordService(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
         IDateTimeProvider dateTime,
         IAuditService audit,
-        IValidator<CreateMedicalRecordRequest> createValidator)
+        IValidator<CreateMedicalRecordRequest> createValidator,
+        IValidator<UpdateMedicalRecordDraftRequest> updateValidator)
     {
         _db = db;
         _currentUser = currentUser;
         _dateTime = dateTime;
         _audit = audit;
         _createValidator = createValidator;
+        _updateValidator = updateValidator;
     }
 
     public async Task<PagedResult<MedicalRecordDto>> ListAsync(PagedQuery query, int? patientId, int? doctorId, CancellationToken ct = default)
@@ -145,10 +168,12 @@ public class MedicalRecordService : IMedicalRecordService
         if (doctorId.HasValue) q = q.Where(m => m.DoctorId == doctorId.Value);
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
+            // NOTE: ChiefComplaint is AES-256-GCM encrypted with a random nonce; search unencrypted columns only.
             var s = query.Search.Trim().ToLower();
             q = q.Where(m =>
-                m.ChiefComplaint.ToLower().Contains(s) ||
-                (m.Patient.FirstName + " " + m.Patient.LastName).ToLower().Contains(s));
+                (m.Patient.FirstName + " " + m.Patient.LastName).ToLower().Contains(s) ||
+                m.Patient.PatientCode.ToLower().Contains(s) ||
+                m.Doctor.FullName.ToLower().Contains(s));
         }
 
         var paged = await q.OrderByDescending(m => m.VisitDateUtc)
@@ -225,17 +250,29 @@ public class MedicalRecordService : IMedicalRecordService
             if (appt.DoctorId != doctorId)
                 throw new ForbiddenException("Cannot create a medical record linked to another doctor's appointment.");
 
+            if (appt.Status is AppointmentStatus.Cancelled or AppointmentStatus.Rejected or AppointmentStatus.NoShow)
+                throw new DomainException($"Cannot create a medical record for an appointment in status '{appt.Status}'.");
+
             if (await _db.MedicalRecords.AnyAsync(m => m.AppointmentId == request.AppointmentId.Value, ct))
                 throw new ConflictException($"Appointment #{request.AppointmentId.Value} already has a medical record.");
         }
 
         var now = _dateTime.UtcNow;
+        var visitUtc = request.VisitDateUtc.HasValue
+            ? (request.VisitDateUtc.Value.Kind switch
+            {
+                DateTimeKind.Utc => request.VisitDateUtc.Value,
+                DateTimeKind.Local => request.VisitDateUtc.Value.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(request.VisitDateUtc.Value, DateTimeKind.Utc)
+            })
+            : now;
+
         var entity = new MedicalRecord
         {
             PatientId = request.PatientId,
             DoctorId = doctorId,
             AppointmentId = request.AppointmentId,
-            VisitDateUtc = request.VisitDateUtc ?? now,
+            VisitDateUtc = visitUtc,
             ChiefComplaint = request.ChiefComplaint.Trim(),
             MedicalHistoryUpdate = request.MedicalHistoryUpdate?.Trim(),
             ExaminationFindings = request.ExaminationFindings.Trim(),
@@ -250,7 +287,14 @@ public class MedicalRecordService : IMedicalRecordService
             entity.FinalizeRecord(now);
 
         _db.MedicalRecords.Add(entity);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException?.Message.Contains("IX_MedicalRecords_AppointmentId", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            throw new ConflictException($"Appointment #{request.AppointmentId} already has a medical record.");
+        }
 
         await _audit.LogAsync(
             request.FinalizeNow ? "MedicalRecordFinalized" : "MedicalRecordDraftCreated",
@@ -261,16 +305,7 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<MedicalRecordDto> UpdateDraftAsync(int id, UpdateMedicalRecordDraftRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.ChiefComplaint) || request.ChiefComplaint.Trim().Length > 500)
-            throw new ValidationAppException("chiefComplaint", "Chief complaint is required and cannot exceed 500 characters.");
-        if (string.IsNullOrWhiteSpace(request.ExaminationFindings) || request.ExaminationFindings.Trim().Length > 2000)
-            throw new ValidationAppException("examinationFindings", "Examination findings are required and cannot exceed 2000 characters.");
-        if (request.ClinicalNotes is { Length: > 4000 })
-            throw new ValidationAppException("clinicalNotes", "Clinical notes cannot exceed 4000 characters.");
-        if (request.MedicalHistoryUpdate is { Length: > 1000 })
-            throw new ValidationAppException("medicalHistoryUpdate", "Medical history update cannot exceed 1000 characters.");
-        if (request.Diagnoses.Any(d => string.IsNullOrWhiteSpace(d.Description) || d.Description.Trim().Length > 500 || !Enum.IsDefined(d.Severity)))
-            throw new ValidationAppException("diagnoses", "Each diagnosis must have a valid severity and non-empty description (max 500 chars).");
+        await _updateValidator.EnsureValidAsync(request, ct);
 
         var doctorId = await RequireActiveDoctorIdAsync(ct);
         var record = await _db.MedicalRecords
@@ -322,7 +357,14 @@ public class MedicalRecordService : IMedicalRecordService
             throw new ForbiddenException("Only the authoring doctor may finalize this medical record.");
 
         record.FinalizeRecord(_dateTime.UtcNow);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflictException("Medical record was modified concurrently. Please refresh and retry.");
+        }
         await _audit.LogAsync("MedicalRecordFinalized", nameof(MedicalRecord), id.ToString(), ct: ct);
         return await GetByIdAsync(id, ct);
     }
@@ -381,6 +423,10 @@ public class MedicalRecordService : IMedicalRecordService
             {
                 normalizedSurfaces = FdiToothCatalog.ParseSurfaces(input.ToothNumber.Value, input.Surfaces).Normalized;
             }
+        }
+        else if (!string.IsNullOrWhiteSpace(input.Surfaces))
+        {
+            throw new ValidationAppException("surfaces", "Tooth surfaces cannot be specified without a valid FDI tooth number.");
         }
 
         return new Diagnosis

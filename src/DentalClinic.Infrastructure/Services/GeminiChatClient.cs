@@ -87,9 +87,22 @@ public sealed class GeminiChatClient : IGeminiChatClient
         }
     }
 
+    private string ValidateAndGetBaseUrl()
+    {
+        var raw = _options.BaseUrl?.Trim();
+        if (string.IsNullOrWhiteSpace(raw) ||
+            !Uri.TryCreate(raw, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Gemini:BaseUrl must be a valid HTTPS absolute URL.");
+        }
+
+        return raw.TrimEnd('/');
+    }
+
     private async Task<GeminiTurnResult> SendInteractionsAsync(GeminiTurnInput input, CancellationToken ct)
     {
-        var baseUrl = _options.BaseUrl.TrimEnd('/');
+        var baseUrl = ValidateAndGetBaseUrl();
         var url = $"{baseUrl}/v1beta/interactions";
 
         object payloadInput;
@@ -142,7 +155,7 @@ public sealed class GeminiChatClient : IGeminiChatClient
             body["previous_interaction_id"] = input.PreviousInteractionId;
         }
 
-        var response = await PostWithSafeSingleRetryAsync(url, body, ct);
+        using var response = await PostWithSafeSingleRetryAsync(url, body, ct);
         if (!response.IsSuccessStatusCode)
         {
             return MapHttpFailure(response.StatusCode);
@@ -154,7 +167,7 @@ public sealed class GeminiChatClient : IGeminiChatClient
 
     private async Task<GeminiTurnResult> SendGenerateContentAsync(GeminiTurnInput input, CancellationToken ct)
     {
-        var baseUrl = _options.BaseUrl.TrimEnd('/');
+        var baseUrl = ValidateAndGetBaseUrl();
         var url = $"{baseUrl}/v1beta/models/{Uri.EscapeDataString(ActiveModel)}:generateContent";
 
         var contents = new List<object>();
@@ -179,35 +192,73 @@ public sealed class GeminiChatClient : IGeminiChatClient
 
         if (input.PreviousModelCalls is { Count: > 0 } && input.FunctionResults is { Count: > 0 })
         {
-            contents.Add(new
-            {
-                role = "model",
-                parts = input.PreviousModelCalls.Select(fc => new
-                {
-                    functionCall = new
-                    {
-                        name = fc.Name,
-                        args = fc.Arguments
-                    }
-                }).ToArray()
-            });
+            // Pair calls with results by CallId when multiple sequential tool rounds were flattened,
+            // preserving full multi-round model/user turn alternation for Gemini GenerateContent.
+            var resultsByCallId = input.FunctionResults.ToDictionary(fr => fr.CallId, StringComparer.Ordinal);
+            bool allMatchedById = input.PreviousModelCalls.All(fc => resultsByCallId.ContainsKey(fc.CallId));
 
-            contents.Add(new
+            if (allMatchedById && input.PreviousModelCalls.Count > 1)
             {
-                role = "user",
-                parts = input.FunctionResults.Select(fr =>
+                foreach (var fc in input.PreviousModelCalls)
                 {
-                    using var doc = JsonDocument.Parse(fr.ResultJson);
-                    return new
+                    var fr = resultsByCallId[fc.CallId];
+                    contents.Add(new
                     {
-                        functionResponse = new
+                        role = "model",
+                        parts = new object[]
                         {
-                            name = fr.Name,
-                            response = doc.RootElement.Clone()
+                            new
+                            {
+                                functionCall = new { name = fc.Name, args = fc.Arguments }
+                            }
                         }
-                    };
-                }).ToArray()
-            });
+                    });
+                    using var doc = JsonDocument.Parse(fr.ResultJson);
+                    contents.Add(new
+                    {
+                        role = "user",
+                        parts = new object[]
+                        {
+                            new
+                            {
+                                functionResponse = new { name = fr.Name, response = doc.RootElement.Clone() }
+                            }
+                        }
+                    });
+                }
+            }
+            else
+            {
+                contents.Add(new
+                {
+                    role = "model",
+                    parts = input.PreviousModelCalls.Select(fc => new
+                    {
+                        functionCall = new
+                        {
+                            name = fc.Name,
+                            args = fc.Arguments
+                        }
+                    }).ToArray()
+                });
+
+                contents.Add(new
+                {
+                    role = "user",
+                    parts = input.FunctionResults.Select(fr =>
+                    {
+                        using var doc = JsonDocument.Parse(fr.ResultJson);
+                        return new
+                        {
+                            functionResponse = new
+                            {
+                                name = fr.Name,
+                                response = doc.RootElement.Clone()
+                            }
+                        };
+                    }).ToArray()
+                });
+            }
         }
 
         var body = new Dictionary<string, object?>
@@ -233,7 +284,7 @@ public sealed class GeminiChatClient : IGeminiChatClient
             }
         };
 
-        var response = await PostWithSafeSingleRetryAsync(url, body, ct);
+        using var response = await PostWithSafeSingleRetryAsync(url, body, ct);
         if (!response.IsSuccessStatusCode)
         {
             return MapHttpFailure(response.StatusCode);
@@ -262,8 +313,13 @@ public sealed class GeminiChatClient : IGeminiChatClient
             var resp = await _http.SendAsync(req, ct);
             if (attempt == 0 && (resp.StatusCode == HttpStatusCode.TooManyRequests || resp.StatusCode == HttpStatusCode.ServiceUnavailable))
             {
+                var delay = TimeSpan.FromMilliseconds(600);
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests && resp.Headers.RetryAfter?.Delta is TimeSpan retryDelta && retryDelta > TimeSpan.Zero)
+                {
+                    delay = retryDelta > TimeSpan.FromSeconds(2) ? TimeSpan.FromSeconds(2) : retryDelta;
+                }
                 resp.Dispose();
-                await Task.Delay(TimeSpan.FromMilliseconds(600), ct);
+                await Task.Delay(delay, ct);
                 continue;
             }
 

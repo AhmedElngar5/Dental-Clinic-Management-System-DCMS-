@@ -104,8 +104,23 @@ public class PrescriptionService : IPrescriptionService
             .AsQueryable();
 
         if (patientId.HasValue) q = q.Where(p => p.PatientId == patientId.Value);
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var s = query.Search.Trim().ToLower();
+            q = q.Where(p =>
+                p.PrescriptionNumber.ToLower().Contains(s) ||
+                (p.Patient.FirstName + " " + p.Patient.LastName).ToLower().Contains(s) ||
+                p.Patient.PatientCode.ToLower().Contains(s) ||
+                p.Doctor.FullName.ToLower().Contains(s));
+        }
 
-        var paged = await q.OrderByDescending(p => p.IssuedAtUtc)
+        var ordered = query.SortBy?.ToLowerInvariant() == "number"
+            ? (query.SortDescending ? q.OrderByDescending(p => p.PrescriptionNumber) : q.OrderBy(p => p.PrescriptionNumber))
+            : (query.SortDescending || string.IsNullOrWhiteSpace(query.SortBy)
+                ? q.OrderByDescending(p => p.IssuedAtUtc)
+                : q.OrderBy(p => p.IssuedAtUtc));
+
+        var paged = await ordered
             .ToPagedResultAsync(query.PageNumber, query.PageSize, ct);
 
         return new PagedResult<PrescriptionDto>(
@@ -164,12 +179,18 @@ public class PrescriptionService : IPrescriptionService
         if (!await _db.Doctors.AsNoTracking().AnyAsync(d => d.Id == doctorId && d.IsActive, ct))
             throw new ForbiddenException("Your doctor profile is currently inactive. Contact the clinic administrator.");
 
-        if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId, ct))
-            throw new NotFoundException(nameof(Patient), request.PatientId);
+        if (!await _db.Patients.AnyAsync(p => p.Id == request.PatientId && p.IsActive, ct))
+            throw new NotFoundException("Active Patient", request.PatientId);
 
-        if (request.MedicalRecordId.HasValue &&
-            !await _db.MedicalRecords.AnyAsync(m => m.Id == request.MedicalRecordId.Value && m.PatientId == request.PatientId, ct))
-            throw new NotFoundException(nameof(MedicalRecord), request.MedicalRecordId.Value);
+        if (request.MedicalRecordId.HasValue)
+        {
+            var record = await _db.MedicalRecords.AsNoTracking()
+                .FirstOrDefaultAsync(m => m.Id == request.MedicalRecordId.Value && m.PatientId == request.PatientId, ct)
+                ?? throw new NotFoundException(nameof(MedicalRecord), request.MedicalRecordId.Value);
+
+            if (record.DoctorId != doctorId)
+                throw new ForbiddenException("Cannot link a prescription to another doctor's medical record.");
+        }
 
         if (request.AppointmentId.HasValue)
         {
