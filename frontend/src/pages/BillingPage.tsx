@@ -582,6 +582,113 @@ export function BillingPage() {
               />
             }
           >
+            {/* Mobile Invoice Cards (< md) */}
+            <div className="md:hidden divide-y divide-porcelain-200/80">
+              {loadingInvoices ? (
+                <div className="p-4 space-y-3">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="h-28 rounded-[12px] bg-porcelain-100 animate-pulse" />
+                  ))}
+                </div>
+              ) : invoices.length === 0 ? (
+                <div className="px-4 py-10 text-center text-sm text-ink-500">
+                  {t('billing.emptyInvoices')}
+                </div>
+              ) : (
+                invoices.map((inv) => (
+                  <div key={inv.id} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1 min-w-0">
+                        <CodePill code={inv.invoiceNumber} />
+                        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                          <Link
+                            to={`/patients/${inv.patientId}`}
+                            className="font-bold text-clinical-700 hover:underline truncate"
+                          >
+                            {inv.patientName}
+                          </Link>
+                          <CodePill code={inv.patientCode} />
+                        </div>
+                      </div>
+                      <InvoiceStatusBadge status={inv.status} />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-porcelain-50/80 border border-porcelain-200/80 p-2.5 text-xs dcms-tabular">
+                      <div>
+                        <div className="text-[10px] text-ink-500">{t('billing.colTotal')}</div>
+                        <div className="font-bold text-ink-950 mt-0.5">
+                          {formatCurrency(inv.totalAmount, currency)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-ink-500">{t('billing.colPaid')}</div>
+                        <div className="font-bold text-healthy-700 mt-0.5">
+                          {formatCurrency(inv.paidAmount, currency)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-ink-500">{t('billing.colBalance')}</div>
+                        <div className="font-bold text-caution-700 mt-0.5">
+                          {formatCurrency(inv.balanceDue, currency)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {canManageBilling && inv.status === 1 && (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          leftIcon={<Send className="w-3 h-3" />}
+                          onClick={() => void handleIssueDraft(inv.id)}
+                        >
+                          {t('billing.actionIssue')}
+                        </Button>
+                      )}
+                      {canManageBilling && (inv.status === 2 || inv.status === 3) && (
+                        <Button
+                          size="xs"
+                          variant="success"
+                          leftIcon={<CreditCard className="w-3 h-3" />}
+                          onClick={() => {
+                            setPayingInvoice(inv);
+                            setPayForm({
+                              amount: String(inv.balanceDue),
+                              paymentMethod: 1,
+                              referenceNumber: '',
+                              notes: ''
+                            });
+                          }}
+                        >
+                          {t('billing.actionPay')}
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        leftIcon={<Printer className="w-3 h-3" />}
+                        onClick={() => void handleOpenPrintable(inv.id)}
+                      >
+                        {t('billing.actionPrint')}
+                      </Button>
+                      {canManageBilling && inv.paidAmount === 0 && inv.status !== 5 && (
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          leftIcon={<RotateCcw className="w-3 h-3" />}
+                          onClick={() => setVoidingInvoice(inv)}
+                        >
+                          {t('billing.actionVoid')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Invoice Table (>= md) */}
+            <div className="hidden md:block">
             <Table>
               <TableHead>
                 <TableRow interactive={false}>
@@ -683,6 +790,7 @@ export function BillingPage() {
                 )}
               </TableBody>
             </Table>
+            </div>
           </DataTableContainer>
         </div>
       ) : (
@@ -701,6 +809,62 @@ export function BillingPage() {
               />
             }
           >
+            {/* Mobile Payments Cards (< md) */}
+            <div className="md:hidden divide-y divide-porcelain-200/80">
+              {loadingPayments ? (
+                <div className="p-4 space-y-3">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="h-24 rounded-[12px] bg-porcelain-100 animate-pulse" />
+                  ))}
+                </div>
+              ) : payments.length === 0 ? (
+                <div className="px-4 py-10 text-center text-sm text-ink-500">
+                  {t('billing.emptyPayments')}
+                </div>
+              ) : (
+                payments.map((p) => (
+                  <div key={p.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <CodePill code={p.paymentNumber} />
+                        <CodePill code={p.invoiceNumber} />
+                      </div>
+                      <span
+                        className={`text-sm font-bold dcms-tabular ${
+                          p.isReversal ? 'text-alert-700' : 'text-healthy-700'
+                        }`}
+                      >
+                        {formatCurrency(p.amount, currency)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
+                      <span>
+                        {PAYMENT_METHOD_KEYS[p.paymentMethod]
+                          ? t(PAYMENT_METHOD_KEYS[p.paymentMethod])
+                          : `#${p.paymentMethod}`}
+                        {p.referenceNumber ? ` · ${p.referenceNumber}` : ''}
+                      </span>
+                      <span className="dcms-tabular">{formatDateTime(p.paidAtUtc)}</span>
+                    </div>
+                    {!p.isReversal && !payments.some((r) => r.reversedPaymentId === p.id) && (
+                      <div className="pt-1">
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          leftIcon={<RotateCcw className="w-3 h-3" />}
+                          onClick={() => setReversingPayment(p)}
+                        >
+                          {t('billing.actionReverse')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Payments Table (>= md) */}
+            <div className="hidden md:block">
             <Table>
               <TableHead>
                 <TableRow interactive={false}>
@@ -764,6 +928,7 @@ export function BillingPage() {
                 )}
               </TableBody>
             </Table>
+            </div>
           </DataTableContainer>
         </div>
       )}

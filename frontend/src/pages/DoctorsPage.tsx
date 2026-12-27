@@ -385,9 +385,9 @@ export function DoctorsPage() {
 
       {/* Real Doctor & Specialization Summary Strip */}
       <div
-        className={`grid grid-cols-1 ${
-          isAdmin ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-3'
-        } gap-4`}
+        className={`grid grid-cols-2 ${
+          isAdmin ? 'xl:grid-cols-4' : 'sm:grid-cols-3'
+        } gap-3 sm:gap-4`}
       >
         <StatCard
           label={t('doctors.kpiTotal')}
@@ -498,22 +498,24 @@ export function DoctorsPage() {
             const timeOffs = timeOffMap[d.id] ?? [];
             return (
               <Card key={d.id} className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-3 min-w-[180px] flex-1">
                     <div
-                      className="w-11 h-11 rounded-[12px] flex items-center justify-center text-white font-bold shrink-0 shadow-xs"
+                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] flex items-center justify-center text-white font-bold shrink-0 shadow-xs"
                       style={{ backgroundColor: d.colorHex || '#0F766E' }}
                     >
                       <Stethoscope className="w-5 h-5" />
                     </div>
-                    <div className="min-w-0">
-                      <h2 className="font-bold text-base text-ink-950 truncate">{d.fullName}</h2>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-bold text-sm sm:text-base text-ink-950 truncate">
+                        {d.fullName}
+                      </h2>
                       <p className="text-xs text-clinical-700 font-semibold truncate">
                         {d.specialization}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {isDoctor && user?.doctorId === d.id && (
                       <Badge variant="primary" size="xs">
                         {t('doctors.availMyProfileBadge')}

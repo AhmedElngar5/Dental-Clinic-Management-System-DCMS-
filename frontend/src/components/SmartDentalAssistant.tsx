@@ -109,7 +109,11 @@ function getNextWorkingDayIso(): string {
   return `${y}-${m}-${day}`;
 }
 
-export function SmartDentalAssistant() {
+export function SmartDentalAssistant({
+  desktopPlacement = 'end'
+}: {
+  desktopPlacement?: 'end' | 'start';
+} = {}) {
   const { user, hasRole } = useAuth();
   const { lang: language, t } = useLanguage();
 
@@ -466,10 +470,12 @@ export function SmartDentalAssistant() {
           aria-label={t('assistant.openLabel')}
           aria-expanded={false}
           onClick={() => setIsOpen(true)}
-          className="no-print fixed bottom-4 end-4 sm:bottom-5 sm:end-5 z-50 inline-flex items-center gap-2.5 px-4 py-3 rounded-full bg-cypress-900 hover:bg-cypress-800 text-porcelain-50 border border-cypress-700/80 shadow-xl transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+          className={`no-print fixed bottom-3 end-3 sm:bottom-5 sm:end-5 ${
+            desktopPlacement === 'start' ? 'lg:end-auto lg:start-6 lg:bottom-6' : ''
+          } z-50 inline-flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-4 sm:py-3 rounded-full bg-cypress-900 hover:bg-cypress-800 text-porcelain-50 border border-cypress-700/80 shadow-xl transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer`}
         >
-          <span className="relative flex items-center justify-center w-7 h-7 rounded-full bg-clinical-600/25 border border-clinical-400/40">
-            <DentalMarkIcon className="w-4 h-4 text-clinical-200" />
+          <span className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-clinical-600/25 border border-clinical-400/40 shrink-0">
+            <DentalMarkIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-clinical-200" />
             <Sparkles className="w-2.5 h-2.5 text-amber-300 absolute -top-0.5 -end-0.5" />
           </span>
           <span className="text-xs sm:text-sm font-semibold tracking-tight whitespace-nowrap">
@@ -485,7 +491,9 @@ export function SmartDentalAssistant() {
           aria-label={t('assistant.name')}
           data-testid="assistant-drawer"
           data-role-mode={effectiveRoleMode}
-          className="no-print fixed bottom-3 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:end-5 z-50 sm:w-[420px] max-w-[calc(100vw-1.5rem)] h-[min(84vh,650px)] flex flex-col bg-white rounded-[18px] border border-porcelain-200 shadow-2xl overflow-hidden"
+          className={`no-print fixed bottom-2.5 inset-x-2.5 sm:inset-x-auto sm:bottom-5 sm:end-5 ${
+            desktopPlacement === 'start' ? 'lg:end-auto lg:start-6 lg:bottom-6' : ''
+          } z-50 sm:w-[420px] max-w-[calc(100vw-1.25rem)] h-[min(82dvh,650px)] flex flex-col bg-white rounded-[18px] border border-porcelain-200 shadow-2xl overflow-hidden`}
         >
           {/* Deep Cypress Header */}
           <header className="bg-cypress-900 text-porcelain-50 px-4 py-3.5 flex items-center justify-between gap-2 border-b border-cypress-800 shrink-0">

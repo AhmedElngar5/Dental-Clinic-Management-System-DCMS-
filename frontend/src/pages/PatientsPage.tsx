@@ -223,6 +223,88 @@ export function PatientsPage() {
           )
         }
       >
+        {/* Mobile Card View (< md) — Zero Horizontal Scroll */}
+        <div className="md:hidden divide-y divide-porcelain-200/80">
+          {loading && !data ? (
+            <div className="p-4 space-y-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-24 rounded-[12px] bg-porcelain-100 animate-pulse" />
+              ))}
+            </div>
+          ) : !data || data.items.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-ink-500 space-y-2.5">
+              <p>{t('patients.empty')}</p>
+              {hasFilters && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setSearch('');
+                    setGenderFilter('');
+                    setAlertsOnly(false);
+                    setPage(1);
+                  }}
+                >
+                  {t('common.clearFilters')}
+                </Button>
+              )}
+            </div>
+          ) : (
+            data.items.map((p) => (
+              <div key={p.id} className="p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-9 h-9 rounded-full bg-clinical-50 border border-clinical-200 text-clinical-700 flex items-center justify-center shrink-0">
+                      <User className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-ink-950 truncate">{p.fullName}</div>
+                      {p.email && (
+                        <div className="text-xs text-ink-500 truncate">
+                          <span dir="ltr" className="inline-block">
+                            {p.email}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <CodePill code={p.patientCode} />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-500 dcms-tabular">
+                  <span dir="ltr">{p.phone}</span>
+                  <span>·</span>
+                  <span>
+                    {formatDate(p.dateOfBirth)} · {p.gender === 1 ? t('gender.1') : t('gender.2')}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {canSeeAlerts && p.hasMedicalAlerts ? (
+                    <Badge variant="danger" size="xs" icon={<ShieldAlert className="w-3 h-3" />}>
+                      {t('safety.medicalAlert')}
+                    </Badge>
+                  ) : (
+                    <span />
+                  )}
+                  <Link to={`/patients/${p.id}`} className="w-full sm:w-auto">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      fullWidth
+                      rightIcon={<ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />}
+                    >
+                      {t('patients.openProfile')}
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table View (>= md) */}
+        <div className="hidden md:block">
         <Table>
           <TableHead>
             <tr>
@@ -320,6 +402,7 @@ export function PatientsPage() {
             )}
           </TableBody>
         </Table>
+        </div>
       </DataTableContainer>
 
       <Modal

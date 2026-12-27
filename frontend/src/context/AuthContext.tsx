@@ -54,6 +54,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
+  // Keep auth state synchronized across browser tabs on logout/login
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'dcms_access_token' && !e.newValue) {
+        setUser(null);
+      } else if (e.key === 'dcms_user') {
+        if (!e.newValue) {
+          setUser(null);
+        } else {
+          try {
+            setUser(JSON.parse(e.newValue) as UserSummary);
+          } catch {
+            setUser(null);
+          }
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const login = async (email: string, password: string) => {
     const res = await apiFetch<AuthResponse>('/api/auth/login', {
       method: 'POST',

@@ -2,9 +2,11 @@ using DentalClinic.Application.Features.SmartAssistant;
 using DentalClinic.Application.Interfaces;
 using DentalClinic.Infrastructure.Identity;
 using DentalClinic.Infrastructure.Persistence;
+using DentalClinic.Infrastructure.Security;
 using DentalClinic.Infrastructure.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -17,11 +19,24 @@ public static class DependencyInjection
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("Connection string 'DefaultConnection' is not configured.");
 
+        var fieldEncryptor = AesGcmFieldEncryptor.CreateFromConfiguration(configuration);
+        services.AddSingleton<IFieldEncryptor>(fieldEncryptor);
+
         services.AddDbContext<ApplicationDbContext>(options =>
+        {
             options.UseSqlServer(connectionString, sql =>
-                sql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName)));
+                sql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName));
+            options.ReplaceService<IModelCacheKeyFactory, EncryptedModelCacheKeyFactory>();
+        });
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
+
+        // OWASP 2025/2026 PBKDF2-HMAC-SHA512 standard (210,000 iterations, 128-bit random salt, 256-bit subkey)
+        services.Configure<PasswordHasherOptions>(options =>
+        {
+            options.CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV3;
+            options.IterationCount = 210_000;
+        });
 
         services.AddIdentityCore<ApplicationUser>(options =>
         {

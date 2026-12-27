@@ -493,6 +493,177 @@ export function AppointmentsPage() {
           />
         }
       >
+        {/* Mobile Appointment Cards (< md) — All Details & Actions Tappable */}
+        <div className="md:hidden divide-y divide-porcelain-200/80">
+          {loading && appointments.length === 0 ? (
+            <div className="p-4 space-y-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-32 rounded-[12px] bg-porcelain-100 animate-pulse" />
+              ))}
+            </div>
+          ) : appointments.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-ink-500 space-y-2.5">
+              <p>{t('appts.empty')}</p>
+              {hasFilters && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setFilterDoctorId('');
+                    setFilterStatus('');
+                    setFilterDate('');
+                    setPage(1);
+                  }}
+                >
+                  {t('common.clearFilters')}
+                </Button>
+              )}
+            </div>
+          ) : (
+            appointments.map((a) => {
+              const startDt = parseUtc(a.startAtUtc);
+              const isActive = a.status <= 3;
+              return (
+                <div key={a.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-ink-950 dcms-tabular">
+                        {formatDate(startDt)} · {formatTime(startDt)}
+                      </div>
+                      <div className="text-xs text-ink-500 mt-0.5">
+                        {a.visitType} ·{' '}
+                        <span className="dcms-tabular">
+                          {t('common.minutesShort', { count: formatNumber(a.durationMinutes) })}
+                        </span>
+                      </div>
+                    </div>
+                    <AppointmentStatusBadge status={a.status} />
+                  </div>
+
+                  <div className="rounded-[10px] bg-porcelain-50/80 border border-porcelain-200/80 p-2.5 space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Link
+                        to={`/patients/${a.patientId}`}
+                        className="font-bold text-clinical-700 hover:underline"
+                      >
+                        {a.patientName}
+                      </Link>
+                      <CodePill code={a.patientCode} />
+                      {canSeeAlerts && a.patientHasMedicalAlerts && (
+                        <Badge
+                          variant="danger"
+                          size="xs"
+                          icon={<ShieldAlert className="w-3 h-3" />}
+                        >
+                          {t('safety.medicalAlert')}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-ink-600">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-ink-900">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: a.doctorColorHex || '#0F766E' }}
+                        />
+                        {a.doctorName}
+                      </span>
+                      <span className="text-ink-400">·</span>
+                      <span>{a.operatoryName ?? t('appts.unassignedChair')}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      leftIcon={<Eye className="w-3 h-3" />}
+                      onClick={() => setSelectedAppt(a)}
+                    >
+                      {t('appts.detailsAction')}
+                    </Button>
+                    {isActive && canBook && a.status <= 2 && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        leftIcon={<CalendarClock className="w-3 h-3" />}
+                        onClick={() => openReschedule(a)}
+                      >
+                        {t('appts.actionReschedule')}
+                      </Button>
+                    )}
+                    {isActive &&
+                      a.status === 1 &&
+                      (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => void changeStatus(a.id, 2)}
+                        >
+                          {t('appts.actionConfirm')}
+                        </Button>
+                      )}
+                    {isActive &&
+                      (a.status === 1 || a.status === 2) &&
+                      (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                        <Button
+                          size="xs"
+                          variant="warning"
+                          onClick={() => void changeStatus(a.id, 3)}
+                        >
+                          {t('appts.actionCheckIn')}
+                        </Button>
+                      )}
+                    {a.status === 3 &&
+                      (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
+                        <Button
+                          size="xs"
+                          variant="success"
+                          leftIcon={<Check className="w-3 h-3" />}
+                          onClick={() => void changeStatus(a.id, 4)}
+                        >
+                          {t('appts.actionComplete')}
+                        </Button>
+                      )}
+                    {(a.status === 1 || a.status === 2) &&
+                      (hasRole('Admin') || (isDoctor && user?.doctorId === a.doctorId)) && (
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          leftIcon={<XCircle className="w-3 h-3" />}
+                          onClick={() => void changeStatus(a.id, 7)}
+                        >
+                          {t('appts.actionReject')}
+                        </Button>
+                      )}
+                    {(a.status === 1 || a.status === 2) &&
+                      (canBook || (isDoctor && user?.doctorId === a.doctorId)) && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => void changeStatus(a.id, 6)}
+                        >
+                          {t('appts.actionNoShow')}
+                        </Button>
+                      )}
+                    {isActive && canBook && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        leftIcon={<XCircle className="w-3 h-3" />}
+                        onClick={() => void changeStatus(a.id, 5)}
+                      >
+                        {t('appts.actionCancel')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View (>= md) */}
+        <div className="hidden md:block">
         <Table>
           <TableHead>
             <tr>
@@ -676,6 +847,7 @@ export function AppointmentsPage() {
             )}
           </TableBody>
         </Table>
+        </div>
       </DataTableContainer>
 
       {/* ====================================================================

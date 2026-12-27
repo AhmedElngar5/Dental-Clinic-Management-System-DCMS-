@@ -20,9 +20,10 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.Property(x => x.Address).HasMaxLength(300);
         builder.Property(x => x.EmergencyContactName).HasMaxLength(120);
         builder.Property(x => x.EmergencyContactPhone).HasMaxLength(30);
-        builder.Property(x => x.Allergies).HasMaxLength(500);
-        builder.Property(x => x.ChronicConditions).HasMaxLength(500);
-        builder.Property(x => x.MedicalNotes).HasMaxLength(1000);
+        // Encrypted at rest with AES-256-GCM (nvarchar(max) accommodates ciphertext + nonce + tag; business lengths validated via FluentValidation)
+        builder.Property(x => x.Allergies).HasColumnType("nvarchar(max)");
+        builder.Property(x => x.ChronicConditions).HasColumnType("nvarchar(max)");
+        builder.Property(x => x.MedicalNotes).HasColumnType("nvarchar(max)");
         builder.Property(x => x.RowVersion).IsRowVersion();
 
         builder.HasIndex(x => x.PatientCode).IsUnique();

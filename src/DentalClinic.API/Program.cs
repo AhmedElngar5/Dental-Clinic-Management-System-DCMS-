@@ -2,6 +2,7 @@ using DentalClinic.API.Extensions;
 using DentalClinic.Application;
 using DentalClinic.Infrastructure;
 using DentalClinic.Infrastructure.Persistence;
+using DentalClinic.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 using Serilog;
@@ -48,6 +49,10 @@ app.Use(async (context, next) =>
         context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
         context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
         context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+        if (context.Request.IsHttps)
+        {
+            context.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+        }
         return Task.CompletedTask;
     });
     await next();
@@ -71,12 +76,16 @@ app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "DentalClinic.API" }))
    .AllowAnonymous();
 
+// Return clean JSON 404 for unmatched /api/* endpoints instead of falling through to SPA HTML
+app.Map("/api/{**slug}", () => Results.NotFound(new { title = "API endpoint not found.", status = 404 }))
+   .AllowAnonymous();
+
 if (hasSpaIndex)
 {
     app.MapFallbackToFile("index.html").AllowAnonymous();
 }
 
-// Apply EF Core migrations & seed on startup (Development always; Production controlled via Database:* config flags)
+// Apply EF Core migrations, seed, and encrypt any legacy clinical rows on startup
 if (!app.Environment.IsEnvironment("Testing"))
 {
     var autoMigrate = app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup");
@@ -95,6 +104,13 @@ if (!app.Environment.IsEnvironment("Testing"))
     if (autoSeed)
     {
         await DatabaseSeeder.SeedAsync(app.Services, app.Configuration);
+    }
+
+    using (var encScope = app.Services.CreateScope())
+    {
+        var db = encScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var encryptor = encScope.ServiceProvider.GetRequiredService<IFieldEncryptor>();
+        await DataEncryptionStartupMigrator.EncryptLegacyClinicalFieldsAsync(db, encryptor);
     }
 }
 

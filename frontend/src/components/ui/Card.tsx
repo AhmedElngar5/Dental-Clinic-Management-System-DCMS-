@@ -9,9 +9,9 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 
 const CARD_PADDING = {
   none: '',
-  sm: 'p-4',
-  md: 'p-5',
-  lg: 'p-6'
+  sm: 'p-3 sm:p-4',
+  md: 'p-4 sm:p-5',
+  lg: 'p-4 sm:p-6'
 } as const;
 
 export function Card({ padding = 'md', className, children, ...props }: CardProps) {
@@ -80,25 +80,29 @@ export function StatCard({
   return (
     <div
       className={cn(
-        'relative overflow-hidden bg-white border border-porcelain-200 rounded-[14px] p-4 shadow-[var(--shadow-surface)]',
+        'relative overflow-hidden bg-white border border-porcelain-200 rounded-[14px] p-3 sm:p-4 shadow-[var(--shadow-surface)]',
         className
       )}
     >
       <div className={cn('absolute inset-x-0 top-0 h-[3px]', palette.accent)} aria-hidden="true" />
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs font-semibold text-ink-500 tracking-[0.01em] truncate">
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] sm:text-xs font-semibold text-ink-500 tracking-[0.01em] truncate">
             {label}
           </div>
-          <div className="text-[1.625rem] leading-8 font-bold text-ink-950 dcms-tabular mt-1.5">
+          <div className="text-lg sm:text-[1.625rem] leading-tight sm:leading-8 font-bold text-ink-950 dcms-tabular mt-1 sm:mt-1.5 break-words">
             {value}
           </div>
-          {helper && <div className="text-xs text-ink-500 mt-1 leading-snug">{helper}</div>}
+          {helper && (
+            <div className="text-[11px] sm:text-xs text-ink-500 mt-1 leading-snug line-clamp-2">
+              {helper}
+            </div>
+          )}
         </div>
         {icon && (
           <div
             className={cn(
-              'w-10 h-10 rounded-[10px] border flex items-center justify-center shrink-0',
+              'w-8 h-8 sm:w-10 sm:h-10 rounded-[9px] sm:rounded-[10px] border flex items-center justify-center shrink-0 [&>svg]:w-4 [&>svg]:h-4 sm:[&>svg]:w-5 sm:[&>svg]:h-5',
               palette.iconBg
             )}
           >
@@ -128,12 +132,16 @@ export function PageHeader({
   return (
     <div className={cn('space-y-2', className)}>
       {breadcrumb}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-ink-950 tracking-tight leading-8">{title}</h1>
-          {subtitle && <p className="text-sm text-ink-500 mt-1">{subtitle}</p>}
+          <h1 className="text-xl sm:text-2xl font-bold text-ink-950 tracking-tight leading-7 sm:leading-8">
+            {title}
+          </h1>
+          {subtitle && <p className="text-xs sm:text-sm text-ink-500 mt-1">{subtitle}</p>}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2 max-w-full">{actions}</div>}
+        {actions && (
+          <div className="flex flex-wrap items-center gap-2 max-w-full sm:shrink-0">{actions}</div>
+        )}
       </div>
     </div>
   );

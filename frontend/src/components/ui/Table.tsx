@@ -25,13 +25,13 @@ export function DataTableContainer({
       {...props}
     >
       {toolbar && (
-        <div className="px-4 py-3 border-b border-porcelain-200 bg-porcelain-50/50 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-3 sm:px-4 py-3 border-b border-porcelain-200 bg-porcelain-50/50 flex flex-col items-stretch sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3">
           {toolbar}
         </div>
       )}
-      <div className="overflow-x-auto">{children}</div>
+      <div className="overflow-x-auto [overscroll-behavior-x:contain]">{children}</div>
       {footer && (
-        <div className="px-4 py-3 border-t border-porcelain-200 bg-porcelain-50/40">
+        <div className="px-3 sm:px-4 py-3 border-t border-porcelain-200 bg-porcelain-50/40">
           {footer}
         </div>
       )}
@@ -237,12 +237,12 @@ export function PaginationBar({
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center justify-between gap-3 text-xs text-ink-500',
+        'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs text-ink-500',
         className
       )}
     >
       <div className="dcms-tabular">{resolvedSummary}</div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between sm:justify-end gap-2">
         <Button
           variant="outline"
           size="sm"

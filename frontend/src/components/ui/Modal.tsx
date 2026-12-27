@@ -66,7 +66,7 @@ export function Modal({
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-cypress-950/60 backdrop-blur-[2px]"
+      className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-cypress-950/60 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (closeOnBackdrop && e.target === e.currentTarget) {
           onClose();
@@ -79,11 +79,11 @@ export function Modal({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         className={cn(
-          'w-full bg-white rounded-[14px] border border-porcelain-200 shadow-[var(--shadow-modal)] flex flex-col max-h-[90vh] overflow-hidden',
+          'w-full bg-white rounded-[16px] sm:rounded-[14px] border border-porcelain-200 shadow-[var(--shadow-modal)] flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden',
           MODAL_SIZE_CLASSES[size]
         )}
       >
-        <div className="px-5 py-4 border-b border-porcelain-200 flex items-start justify-between gap-4 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-porcelain-200 flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h2 id={titleId} className="text-base font-bold text-ink-950 leading-snug">
               {title}
@@ -99,10 +99,10 @@ export function Modal({
           </IconButton>
         </div>
 
-        <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 overflow-y-auto flex-1">{children}</div>
 
         {footer && (
-          <div className="px-5 py-3.5 border-t border-porcelain-200 bg-porcelain-50/70 flex flex-wrap items-center justify-end gap-2 shrink-0">
+          <div className="px-4 sm:px-5 py-3 sm:py-3.5 border-t border-porcelain-200 bg-porcelain-50/70 flex flex-wrap items-center justify-end gap-2 shrink-0">
             {footer}
           </div>
         )}

@@ -137,7 +137,7 @@ export function Layout() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-porcelain-50 text-ink-900">
+    <div className="min-h-[100dvh] flex flex-col lg:flex-row bg-porcelain-50 text-ink-900">
       {/* Mobile Header Bar */}
       <header className="no-print lg:hidden sticky top-0 z-30 h-14 bg-cypress-900 text-porcelain-50 px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-cypress-800">
         <SidebarBrand
@@ -168,7 +168,7 @@ export function Layout() {
 
       {/* Deep Cypress Navigation Rail */}
       <aside
-        className={`no-print w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-transform max-lg:duration-200 lg:sticky lg:top-0 lg:h-screen ${
+        className={`no-print w-[min(18rem,84vw)] lg:w-64 bg-cypress-900 text-porcelain-50 flex flex-col shrink-0 border-e border-cypress-800 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-40 max-lg:transform max-lg:transition-transform max-lg:duration-200 lg:sticky lg:top-0 lg:h-screen ${
           mobileMenuOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full max-lg:rtl:translate-x-full'
         }`}
       >
@@ -247,7 +247,7 @@ export function Layout() {
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+      <main className="flex-1 min-w-0 px-3.5 pt-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 overflow-y-auto">
         <div className="max-w-[var(--dcms-content-max)] mx-auto">
           <Outlet />
         </div>

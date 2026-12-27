@@ -108,9 +108,9 @@ export function LoginPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-porcelain-50 grid grid-cols-1 lg:grid-cols-12">
+    <div className="min-h-[100dvh] bg-porcelain-50 grid grid-cols-1 lg:grid-cols-12">
       {/* Clinical Brand & Capabilities Welcome Panel */}
-      <section className="lg:col-span-6 xl:col-span-7 bg-cypress-900 text-white relative overflow-hidden flex flex-col justify-between p-6 sm:p-10 xl:p-14">
+      <section className="lg:col-span-6 xl:col-span-7 bg-cypress-900 text-white relative overflow-hidden flex flex-col justify-between px-4 py-4 sm:p-8 lg:p-10 xl:p-14">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-24 -end-24 w-96 h-96 rounded-full bg-clinical-600/20 blur-3xl"
@@ -140,12 +140,12 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="relative z-10 my-8 lg:my-10 space-y-6 max-w-2xl">
-          <div className="space-y-3">
-            <h1 className="text-2xl sm:text-3xl xl:text-4xl font-bold tracking-tight text-white leading-tight">
+        <div className="relative z-10 mt-3 mb-1 sm:my-6 lg:my-10 space-y-4 lg:space-y-6 max-w-2xl">
+          <div className="space-y-1.5 sm:space-y-3">
+            <h1 className="text-lg sm:text-3xl xl:text-4xl font-bold tracking-tight text-white leading-snug sm:leading-tight">
               {t('login.heroTitle')}
             </h1>
-            <p className="text-sm sm:text-base text-porcelain-200/85 leading-relaxed">
+            <p className="hidden sm:block text-sm sm:text-base text-porcelain-200/85 leading-relaxed">
               {t('login.heroSubtitle')}
             </p>
           </div>
@@ -168,20 +168,20 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="relative z-10 pt-4 border-t border-cypress-800 flex items-center gap-2 text-xs text-porcelain-300/75">
+        <div className="hidden lg:flex relative z-10 pt-4 pb-16 border-t border-cypress-800 items-center gap-2 text-xs text-porcelain-300/75">
           <ShieldCheck className="w-4 h-4 text-clinical-200 shrink-0" />
           <span>{t('login.securityFooter')}</span>
         </div>
       </section>
 
       {/* Sign-In Form Workspace */}
-      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between p-5 sm:p-10">
+      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-4 pt-4 pb-24 sm:p-8 sm:pb-24 lg:p-10">
         <div className="hidden lg:flex items-center justify-end">
           <LanguageSwitcher variant="surface" />
         </div>
 
-        <div className="w-full max-w-md mx-auto my-auto py-4">
-          <div className="bg-white rounded-[16px] border border-porcelain-200 shadow-[var(--shadow-card)] p-6 sm:p-8 space-y-6">
+        <div className="w-full max-w-md mx-auto my-auto py-2 sm:py-4">
+          <div className="bg-white rounded-[16px] border border-porcelain-200 shadow-[var(--shadow-card)] p-5 sm:p-8 space-y-5 sm:space-y-6">
             <div className="space-y-2">
               <Badge variant="primary" size="xs" icon={<Lock className="w-3 h-3" />}>
                 {t('login.cardBadge')}
@@ -281,11 +281,12 @@ export function LoginPage() {
               <div className="text-xs font-semibold text-clinical-900">
                 {t('login.newPatientPrompt')}
               </div>
-              <Link to="/register" className="shrink-0">
+              <Link to="/register" className="w-full sm:w-auto shrink-0">
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
+                  fullWidth
                   leftIcon={<UserPlus className="w-3.5 h-3.5" />}
                 >
                   {t('login.createPatientAccount')}
@@ -358,7 +359,7 @@ export function LoginPage() {
           {t('app.name')} · {t('app.subtitle')}
         </div>
       </main>
-      <SmartDentalAssistant />
+      <SmartDentalAssistant desktopPlacement="start" />
     </div>
   );
 }

@@ -3,6 +3,7 @@ using DentalClinic.Domain.Common;
 using DentalClinic.Domain.Entities;
 using DentalClinic.Domain.Exceptions;
 using DentalClinic.Infrastructure.Identity;
+using DentalClinic.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,11 +12,18 @@ namespace DentalClinic.Infrastructure.Persistence;
 public class ApplicationDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, int>, IApplicationDbContext
 {
     private readonly IDateTimeProvider _dateTime;
+    private readonly IFieldEncryptor? _fieldEncryptor;
 
-    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, IDateTimeProvider dateTime)
+    internal string EncryptionKeyFingerprint => _fieldEncryptor?.KeyFingerprint ?? "none";
+
+    public ApplicationDbContext(
+        DbContextOptions<ApplicationDbContext> options,
+        IDateTimeProvider dateTime,
+        IFieldEncryptor? fieldEncryptor = null)
         : base(options)
     {
         _dateTime = dateTime;
+        _fieldEncryptor = fieldEncryptor;
     }
 
     public DbSet<ClinicSettings> ClinicSettings => Set<ClinicSettings>();
@@ -53,6 +61,47 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
     {
         base.OnModelCreating(builder);
         builder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
+
+        if (_fieldEncryptor is not null)
+        {
+            var enc = new EncryptedStringConverter(_fieldEncryptor);
+            var encNull = new NullableEncryptedStringConverter(_fieldEncryptor);
+
+            builder.Entity<Patient>(e =>
+            {
+                e.Property(x => x.Allergies).HasConversion(encNull);
+                e.Property(x => x.ChronicConditions).HasConversion(encNull);
+                e.Property(x => x.MedicalNotes).HasConversion(encNull);
+            });
+
+            builder.Entity<MedicalRecord>(e =>
+            {
+                e.Property(x => x.ChiefComplaint).HasConversion(enc);
+                e.Property(x => x.MedicalHistoryUpdate).HasConversion(encNull);
+                e.Property(x => x.ExaminationFindings).HasConversion(enc);
+                e.Property(x => x.ClinicalNotes).HasConversion(encNull);
+            });
+
+            builder.Entity<MedicalRecordAddendum>(e =>
+            {
+                e.Property(x => x.AddendumNote).HasConversion(enc);
+            });
+
+            builder.Entity<Diagnosis>(e =>
+            {
+                e.Property(x => x.Description).HasConversion(enc);
+            });
+
+            builder.Entity<ToothCondition>(e =>
+            {
+                e.Property(x => x.Notes).HasConversion(encNull);
+            });
+
+            builder.Entity<Prescription>(e =>
+            {
+                e.Property(x => x.Notes).HasConversion(encNull);
+            });
+        }
     }
 
     public override Task<int> SaveChangesAsync(CancellationToken ct = default)

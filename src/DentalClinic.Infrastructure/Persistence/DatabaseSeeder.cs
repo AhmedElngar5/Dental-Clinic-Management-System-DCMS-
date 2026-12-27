@@ -59,9 +59,9 @@ public static class DatabaseSeeder
         {
             clinic = new ClinicSettings
             {
-                ClinicName = "BrightSmile Dental Center",
+                ClinicName = "MediCare Dental Clinic",
                 Phone = "+20 100 000 0000",
-                Email = "contact@brightsmile.local",
+                Email = "contact@medicare-dental.local",
                 Address = "14 El-Tahrir St, Dokki, Giza, Egypt",
                 TaxRegistrationNumber = "TAX-100-200-300",
                 TimeZoneId = "Africa/Cairo",

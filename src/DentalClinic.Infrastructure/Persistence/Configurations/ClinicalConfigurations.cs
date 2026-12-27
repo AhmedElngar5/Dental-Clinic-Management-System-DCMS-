@@ -24,10 +24,11 @@ public class MedicalRecordConfiguration : IEntityTypeConfiguration<MedicalRecord
     public void Configure(EntityTypeBuilder<MedicalRecord> builder)
     {
         builder.ToTable("MedicalRecords");
-        builder.Property(x => x.ChiefComplaint).HasMaxLength(500).IsRequired();
-        builder.Property(x => x.MedicalHistoryUpdate).HasMaxLength(1000);
-        builder.Property(x => x.ExaminationFindings).HasMaxLength(2000).IsRequired();
-        builder.Property(x => x.ClinicalNotes).HasMaxLength(4000);
+        // Encrypted at rest with AES-256-GCM (business max lengths validated in FluentValidation)
+        builder.Property(x => x.ChiefComplaint).HasColumnType("nvarchar(max)").IsRequired();
+        builder.Property(x => x.MedicalHistoryUpdate).HasColumnType("nvarchar(max)");
+        builder.Property(x => x.ExaminationFindings).HasColumnType("nvarchar(max)").IsRequired();
+        builder.Property(x => x.ClinicalNotes).HasColumnType("nvarchar(max)");
         builder.Property(x => x.RowVersion).IsRowVersion();
 
         builder.HasOne(x => x.Patient)
@@ -55,7 +56,7 @@ public class MedicalRecordAddendumConfiguration : IEntityTypeConfiguration<Medic
     public void Configure(EntityTypeBuilder<MedicalRecordAddendum> builder)
     {
         builder.ToTable("MedicalRecordAddenda");
-        builder.Property(x => x.AddendumNote).HasMaxLength(2000).IsRequired();
+        builder.Property(x => x.AddendumNote).HasColumnType("nvarchar(max)").IsRequired();
 
         builder.HasOne(x => x.MedicalRecord)
             .WithMany(m => m.Addenda)
@@ -76,7 +77,7 @@ public class DiagnosisConfiguration : IEntityTypeConfiguration<Diagnosis>
         builder.ToTable("Diagnoses");
         builder.Property(x => x.Surfaces).HasMaxLength(10);
         builder.Property(x => x.Code).HasMaxLength(30);
-        builder.Property(x => x.Description).HasMaxLength(500).IsRequired();
+        builder.Property(x => x.Description).HasColumnType("nvarchar(max)").IsRequired();
 
         builder.HasOne(x => x.MedicalRecord)
             .WithMany(m => m.Diagnoses)
@@ -95,7 +96,7 @@ public class ToothConditionConfiguration : IEntityTypeConfiguration<ToothConditi
     public void Configure(EntityTypeBuilder<ToothCondition> builder)
     {
         builder.ToTable("ToothConditions");
-        builder.Property(x => x.Notes).HasMaxLength(500);
+        builder.Property(x => x.Notes).HasColumnType("nvarchar(max)");
 
         builder.HasOne(x => x.Patient)
             .WithMany(p => p.ToothConditions)
@@ -135,7 +136,7 @@ public class PrescriptionConfiguration : IEntityTypeConfiguration<Prescription>
     {
         builder.ToTable("Prescriptions");
         builder.Property(x => x.PrescriptionNumber).HasMaxLength(30).IsRequired();
-        builder.Property(x => x.Notes).HasMaxLength(500);
+        builder.Property(x => x.Notes).HasColumnType("nvarchar(max)");
 
         builder.HasIndex(x => x.PrescriptionNumber).IsUnique();
         builder.HasIndex(x => new { x.PatientId, x.IssuedAtUtc });
